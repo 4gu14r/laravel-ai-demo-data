@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData;
 
+use Aguiar\LaravelAiDemoData\Console\Commands\InstallCommand;
 use Illuminate\Support\ServiceProvider;
 
 class LaravelAiDemoDataServiceProvider extends ServiceProvider
@@ -21,5 +22,11 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->publishes([
             __DIR__.'/../config/demo-data.php' => config_path('demo-data.php'),
         ], 'demo-data-config');
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                InstallCommand::class,
+            ]);
+        }
     }
 }
