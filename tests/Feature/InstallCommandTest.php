@@ -34,6 +34,7 @@ class InstallCommandTest extends TestCase
 
         $this->artisan('demo-data:install', [
             '--provider' => 'gemini',
+            '--no-interaction' => true,
         ])->assertExitCode(1);
     }
 
@@ -41,6 +42,7 @@ class InstallCommandTest extends TestCase
     {
         $this->artisan('demo-data:install', [
             '--provider' => 'unknown',
+            '--no-interaction' => true,
         ])->assertExitCode(1);
     }
 }
