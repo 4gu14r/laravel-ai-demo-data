@@ -8,11 +8,7 @@ Security fixes are applied to the current development line. Before a stable 1.0 
 
 Do not publish API keys, exploit details, or sensitive application data in public Issues.
 
-Use GitHub's private vulnerability reporting feature for this repository when available. If it is unavailable, contact the repository maintainer through a private GitHub channel and include:
-- affected package version or commit;
-- affected component;
-- minimal reproduction steps;
-- potential impact.
+Use GitHub's private vulnerability reporting feature for this repository when available. If unavailable, contact the repository maintainer through a private GitHub channel and include the affected version or commit, component, reproduction steps, and potential impact.
 
 ## Secrets and generated data
 

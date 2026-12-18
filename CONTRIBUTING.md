@@ -10,18 +10,17 @@ cd laravel-ai-demo-data
 composer install
 ~~~
 
-The package tests use Orchestra Testbench and SQLite. CI uses mocked HTTP responses and does not require a real Gemini API key.
+Tests use Orchestra Testbench and SQLite. CI uses mocked HTTP responses and does not require a real Gemini API key.
 
 ## Run checks
 
 ~~~bash
 composer validate --strict
 composer format:check
-composer lint
 composer test
 ~~~
 
-To apply formatting locally:
+Apply formatting locally with:
 
 ~~~bash
 composer format
@@ -34,5 +33,5 @@ composer format
 - Add tests for new behavior and bug fixes.
 - Never commit API keys, `.env` files, real personal data, or database exports.
 - Do not merge feature work directly into `main`.
-- Wait for GitHub Actions checks to pass before merging to `develop`.
+- Wait for GitHub Actions to pass before merging into `develop`.
 - Delete the feature branch after a successful merge.
