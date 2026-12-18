@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Tests\Fixtures;
 
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -13,9 +15,17 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class DemoProduct extends Model
 {
+    use HasFactory;
+
     protected $connection = 'sqlite';
     protected $table = 'demo_products';
     public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoProductFactory::new();
+    }
 
     public function category(): BelongsTo
     {
@@ -40,9 +50,17 @@ class DemoProduct extends Model
 
 class DemoCategory extends Model
 {
+    use HasFactory;
+
     protected $connection = 'sqlite';
     protected $table = 'demo_categories';
     public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoCategoryFactory::new();
+    }
 
     public function owner(): BelongsTo
     {
@@ -52,16 +70,32 @@ class DemoCategory extends Model
 
 class DemoStock extends Model
 {
+    use HasFactory;
+
     protected $connection = 'sqlite';
     protected $table = 'demo_stocks';
     public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoStockFactory::new();
+    }
 }
 
 class DemoTag extends Model
 {
+    use HasFactory;
+
     protected $connection = 'sqlite';
     protected $table = 'demo_tags';
     public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoTagFactory::new();
+    }
 }
 
 class DemoComment extends Model
@@ -69,9 +103,56 @@ class DemoComment extends Model
     protected $connection = 'sqlite';
     protected $table = 'demo_comments';
     public $timestamps = false;
+    protected $guarded = [];
 
     public function commentable(): MorphTo
     {
         return $this->morphTo();
+    }
+}
+
+class DemoProductFactory extends Factory
+{
+    protected $model = DemoProduct::class;
+
+    public function definition(): array
+    {
+        return [
+            'name' => fake()->words(2, true),
+            'sale_price' => fake()->randomFloat(2, 2, 100),
+        ];
+    }
+}
+
+class DemoCategoryFactory extends Factory
+{
+    protected $model = DemoCategory::class;
+
+    public function definition(): array
+    {
+        return ['name' => fake()->word()];
+    }
+}
+
+class DemoStockFactory extends Factory
+{
+    protected $model = DemoStock::class;
+
+    public function definition(): array
+    {
+        return [
+            'product_id' => DemoProduct::factory(),
+            'quantity' => fake()->numberBetween(0, 100),
+        ];
+    }
+}
+
+class DemoTagFactory extends Factory
+{
+    protected $model = DemoTag::class;
+
+    public function definition(): array
+    {
+        return ['name' => fake()->word()];
     }
 }
