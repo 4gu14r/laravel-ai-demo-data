@@ -136,6 +136,8 @@ class ProfileManager
                         $errors[] = "{$class}: fixed field '{$name}' is not a table column.";
                     } elseif ($this->isCredentialField($name)) {
                         $errors[] = "{$class}: credential field '{$name}' cannot be populated by this package.";
+                    } elseif ($this->isManagedField($name)) {
+                        $errors[] = "{$class}: managed field '{$name}' must be handled by Eloquent or a relationship hint.";
                     }
                 }
             }
@@ -227,6 +229,19 @@ class ProfileManager
             if (! $relation instanceof MorphTo && $relation->getRelated()::class !== $related) {
                 $errors[] = "{$class}: relationship '{$name}' does not target {$related}.";
             }
+
+            $strategy = $hint['strategy'] ?? 'auto';
+            if (! is_string($strategy) || ! in_array($strategy, ['auto', 'generated', 'existing'], true)) {
+                $errors[] = "{$class}: relationship '{$name}' strategy must be auto, generated, or existing.";
+            }
+
+            if (isset($hint['count']) && (! is_int($hint['count']) || $hint['count'] < 1 || $hint['count'] > 100)) {
+                $errors[] = "{$class}: relationship '{$name}' count must be an integer between 1 and 100.";
+            }
+
+            if (isset($hint['required']) && ! is_bool($hint['required'])) {
+                $errors[] = "{$class}: relationship '{$name}' required must be a boolean.";
+            }
         }
     }
 
@@ -253,16 +268,12 @@ class ProfileManager
             return 'credential or authentication field';
         }
 
-        if ($field === 'id' || str_ends_with($field, '_id')) {
-            return 'database identifier or foreign key';
+        if ($this->isManagedField($field)) {
+            return 'database identifier, foreign key, or framework-managed field';
         }
 
         if (preg_match('/(^|_)(email|phone|telephone|mobile|cpf|cnpj|ssn|birth|address|postal_code|zip_code|ip_address)(_|$)/', $field) === 1) {
             return 'personal or contact information';
-        }
-
-        if (in_array($field, ['created_at', 'updated_at', 'deleted_at'], true)) {
-            return 'framework-managed timestamp';
         }
 
         if (class_basename($modelClass) === 'User' && in_array($field, ['name', 'first_name', 'last_name', 'username'], true)) {
@@ -277,6 +288,15 @@ class ProfileManager
         $field = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $field));
 
         return preg_match('/(^|_)(password|token|secret|credential|api_key|private_key)(_|$)/', $field) === 1;
+    }
+
+    private function isManagedField(string $field): bool
+    {
+        $field = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $field));
+
+        return $field === 'id'
+            || str_ends_with($field, '_id')
+            || in_array($field, ['created_at', 'updated_at', 'deleted_at'], true);
     }
 
     /**

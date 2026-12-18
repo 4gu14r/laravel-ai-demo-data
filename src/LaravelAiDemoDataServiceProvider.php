@@ -10,6 +10,8 @@ use Aguiar\LaravelAiDemoData\Console\Commands\TestConnectionCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\ValidateProfileCommand;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use Aguiar\LaravelAiDemoData\Providers\Faker\FakerProvider;
@@ -31,6 +33,8 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(ModelDiscovery::class);
         $this->app->singleton(ProfileManager::class);
         $this->app->singleton(DataGenerationService::class);
+        $this->app->singleton(DemoDataPersister::class);
+        $this->app->singleton(DemoDataCleanupService::class);
     }
 
     public function boot(): void
@@ -38,6 +42,8 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->publishes([
             __DIR__.'/../config/demo-data.php' => config_path('demo-data.php'),
         ], 'demo-data-config');
+
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
 
         if ($this->app->runningInConsole()) {
             $this->commands([

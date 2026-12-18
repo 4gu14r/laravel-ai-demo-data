@@ -81,10 +81,10 @@ class DataGenerationService
                 $batchIndex,
             );
 
-            $providerOptions = $options + [
+            $providerOptions = array_merge($options, [
                 'record_count' => $currentBatchSize,
                 'field_definitions' => $fields,
-            ];
+            ]);
 
             if (array_key_exists('seed', $options) || config('demo-data.faker.seed') !== null) {
                 $providerOptions['seed'] = (int) ($options['seed'] ?? config('demo-data.faker.seed')) + $offset;
