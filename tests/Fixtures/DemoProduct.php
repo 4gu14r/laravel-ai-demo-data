@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class DemoProduct extends Model
 {
@@ -28,6 +30,11 @@ class DemoProduct extends Model
     public function tags(): BelongsToMany
     {
         return $this->belongsToMany(DemoTag::class, 'demo_product_tag', 'product_id', 'tag_id');
+    }
+
+    public function comments(): MorphMany
+    {
+        return $this->morphMany(DemoComment::class, 'commentable');
     }
 }
 
@@ -55,4 +62,16 @@ class DemoTag extends Model
     protected $connection = 'sqlite';
     protected $table = 'demo_tags';
     public $timestamps = false;
+}
+
+class DemoComment extends Model
+{
+    protected $connection = 'sqlite';
+    protected $table = 'demo_comments';
+    public $timestamps = false;
+
+    public function commentable(): MorphTo
+    {
+        return $this->morphTo();
+    }
 }

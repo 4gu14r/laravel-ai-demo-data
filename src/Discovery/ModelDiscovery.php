@@ -29,8 +29,11 @@ class ModelDiscovery
      */
     public function discover(?string $path = null, ?string $namespace = null): array
     {
-        $path ??= app_path('Models');
-        $namespace = trim($namespace ?? 'App\\Models', '\\');
+        $configuredPath = (string) config('demo-data.discovery.model_path', 'app/Models');
+        $path ??= str_starts_with($configuredPath, DIRECTORY_SEPARATOR)
+            ? $configuredPath
+            : base_path($configuredPath);
+        $namespace = trim($namespace ?? (string) config('demo-data.discovery.model_namespace', 'App\\Models'), '\\');
 
         if (! is_dir($path)) {
             return ['models' => [], 'warnings' => ["Model directory does not exist: {$path}"]];

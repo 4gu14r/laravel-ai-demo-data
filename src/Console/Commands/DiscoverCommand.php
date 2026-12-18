@@ -13,8 +13,8 @@ class DiscoverCommand extends Command
 {
     protected $signature = 'demo-data:discover
         {--path= : Model directory to scan}
-        {--namespace=App\Models : Namespace prefix for the model directory}
-        {--output=config/demo-data-profile.php : Starter profile output path}
+        {--namespace= : Namespace prefix for the model directory}
+        {--output= : Starter profile output path}
         {--force : Overwrite an existing profile file}';
 
     protected $description = 'Discover application models and create a reviewable demo-data profile';
@@ -23,7 +23,7 @@ class DiscoverCommand extends Command
     {
         $result = $discovery->discover(
             $this->option('path') ?: null,
-            (string) $this->option('namespace'),
+            $this->option('namespace') ?: null,
         );
 
         foreach ($result['warnings'] as $warning) {
@@ -35,7 +35,7 @@ class DiscoverCommand extends Command
             return self::FAILURE;
         }
 
-        $output = (string) $this->option('output');
+        $output = (string) ($this->option('output') ?: config('demo-data.profile_path', 'config/demo-data-profile.php'));
         $outputPath = str_starts_with($output, DIRECTORY_SEPARATOR) ? $output : base_path($output);
 
         if (File::exists($outputPath) && ! $this->option('force')) {
