@@ -1,0 +1,25 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData;
+
+use Illuminate\Support\ServiceProvider;
+
+class LaravelAiDemoDataServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->mergeConfigFrom(
+            __DIR__.'/../config/demo-data.php',
+            'demo-data',
+        );
+    }
+
+    public function boot(): void
+    {
+        $this->publishes([
+            __DIR__.'/../config/demo-data.php' => config_path('demo-data.php'),
+        ], 'demo-data-config');
+    }
+}

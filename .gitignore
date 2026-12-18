@@ -1,0 +1,12 @@
+/vendor/
+/.phpunit.cache/
+/.phpunit.result.cache
+/.phpunit-watcher.yml
+/.env
+/.env.*
+!/.env.example
+/coverage/
+/build/
+/.idea/
+/.vscode/
+.DS_Store
