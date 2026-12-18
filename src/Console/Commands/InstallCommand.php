@@ -46,8 +46,11 @@ class InstallCommand extends Command
         if ($provider === 'gemini') {
             $apiKey = (string) config('demo-data.gemini.api_key', '');
 
-            if ($apiKey !== '' && $this->input->isInteractive() && ! $this->option('force')) {
-                if ($this->confirm('A Gemini API key is already configured. Replace it?', false)) {
+            if ($apiKey !== '' && $this->input->isInteractive()) {
+                $replace = $this->option('force')
+                    || $this->confirm('A Gemini API key is already configured. Replace it?', false);
+
+                if ($replace) {
                     $apiKey = '';
                 }
             }
@@ -98,7 +101,7 @@ class InstallCommand extends Command
             return self::FAILURE;
         }
 
-        if (function_exists('app') && app()->configurationIsCached()) {
+        if (app()->configurationIsCached()) {
             $this->call('config:clear');
         }
 

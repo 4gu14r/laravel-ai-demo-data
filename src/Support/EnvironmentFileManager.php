@@ -37,7 +37,12 @@ class EnvironmentFileManager
             $pattern = '/^(?:export\s+)?'.preg_quote((string) $key, '/').'=.*/m';
 
             if (preg_match($pattern, $contents) === 1) {
-                $contents = (string) preg_replace($pattern, $line, $contents, 1);
+                $contents = (string) preg_replace_callback(
+                    $pattern,
+                    static fn (): string => $line,
+                    $contents,
+                    1,
+                );
             } else {
                 $contents = rtrim($contents, "\r\n");
 
