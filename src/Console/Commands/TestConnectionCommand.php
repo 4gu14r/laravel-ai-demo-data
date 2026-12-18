@@ -22,28 +22,28 @@ class TestConnectionCommand extends Command
             return self::SUCCESS;
         }
 
-        $this->components->task('Testing Gemini connection', function () use ($provider): void {
-            $provider->generateStructured(
-                'Return a successful connection status.',
-                [
-                    'type' => 'OBJECT',
-                    'properties' => [
-                        'status' => [
-                            'type' => 'STRING',
-                            'enum' => ['ok'],
-                            'description' => 'The connection status.',
-                        ],
-                    ],
-                    'required' => ['status'],
-                ],
-                [
-                    'temperature' => 0,
-                    'max_output_tokens' => 32,
-                ],
-            );
-        });
-
         try {
+            $this->components->task('Testing Gemini connection', function () use ($provider): void {
+                $provider->generateStructured(
+                    'Return a successful connection status.',
+                    [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'status' => [
+                                'type' => 'STRING',
+                                'enum' => ['ok'],
+                                'description' => 'The connection status.',
+                            ],
+                        ],
+                        'required' => ['status'],
+                    ],
+                    [
+                        'temperature' => 0,
+                        'max_output_tokens' => 32,
+                    ],
+                );
+            });
+
             $this->components->info('Gemini connection successful.');
 
             return self::SUCCESS;

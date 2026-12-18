@@ -17,8 +17,8 @@ use Aguiar\LaravelAiDemoData\Exceptions\ProviderTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
-use JsonException;
 use InvalidArgumentException;
+use JsonException;
 
 class GeminiProvider implements AiProvider
 {
@@ -92,8 +92,19 @@ class GeminiProvider implements AiProvider
                     continue;
                 }
 
-                throw new ProviderTimeoutException(
-                    'Gemini did not respond before the configured timeout or the connection could not be established.',
+                $message = strtolower($exception->getMessage());
+
+                if (str_contains($message, 'timed out') || str_contains($message, 'timeout') || str_contains($message, 'cURL error 28')) {
+                    throw new ProviderTimeoutException(
+                        'Gemini did not respond before the configured timeout.',
+                        null,
+                        false,
+                        $exception,
+                    );
+                }
+
+                throw new ProviderConnectionException(
+                    'Could not establish a connection to Gemini. Check network access and the configured API endpoint.',
                     null,
                     false,
                     $exception,
@@ -181,6 +192,7 @@ class GeminiProvider implements AiProvider
     {
         $status = $response->status();
         $providerMessage = (string) $response->json('error.message', '');
+        $providerStatus = (string) $response->json('error.status', '');
 
         // Do not include raw response payloads: they may contain sensitive prompt data.
         $safeMessage = $providerMessage !== ''
@@ -195,7 +207,7 @@ class GeminiProvider implements AiProvider
         }
 
         if ($status === 429) {
-            if ($this->isQuotaError($providerMessage)) {
+            if ($this->isQuotaError($providerMessage.' '.$providerStatus)) {
                 return new ProviderQuotaExceededException(
                     "Gemini quota was exhausted (HTTP 429). Check the model's current free-tier limits and try again after the quota resets.",
                     $status,
