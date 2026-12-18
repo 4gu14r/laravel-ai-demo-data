@@ -1,0 +1,351 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Profiles;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use ReflectionMethod;
+use Throwable;
+use InvalidArgumentException;
+
+class ProfileManager
+{
+    private const FIELD_TYPES = ['string', 'integer', 'number', 'boolean', 'date', 'date-time'];
+    private const RELATION_TYPES = ['belongs_to', 'has_one', 'has_many', 'belongs_to_many', 'morph_to', 'morph_one', 'morph_many'];
+
+    /**
+     * @param array<string, mixed> $discovery
+     * @return array<string, mixed>
+     */
+    public function fromDiscovery(array $discovery): array
+    {
+        $models = [];
+
+        foreach (($discovery['models'] ?? []) as $class => $metadata) {
+            $models[$class] = [
+                'count' => 0,
+                'fields' => [],
+                'fixed' => [],
+                'exclude' => array_keys($metadata['excluded_fields'] ?? []),
+                'factory_states' => [],
+                'relationships' => [],
+                'suggested_fields' => $metadata['suggested_fields'] ?? [],
+                'discovered_relationships' => $metadata['relationships'] ?? [],
+            ];
+        }
+
+        return ['name' => 'demo-data', 'models' => $models];
+    }
+
+    /**
+     * @param array<string, mixed> $profile
+     */
+    public function toPhp(array $profile): string
+    {
+        return "<?php\n\n// Review this profile before enabling any generated fields.\n// suggested_fields and discovered_relationships are informational only.\n\nreturn "
+            .var_export($profile, true)
+            .";\n";
+    }
+
+    /**
+     * Validate configured models, columns, and relationship hints, then return creation order.
+     *
+     * @param array<string, mixed> $profile
+     * @return array<int, string>
+     */
+    public function validate(array $profile): array
+    {
+        $models = $profile['models'] ?? null;
+        if (! is_array($models) || $models === []) {
+            throw new InvalidArgumentException('The profile must contain a non-empty models array.');
+        }
+
+        $errors = [];
+
+        foreach ($models as $class => $settings) {
+            if (! is_string($class) || ! class_exists($class) || ! is_subclass_of($class, Model::class)) {
+                $errors[] = "Model '{$class}' must be an existing Eloquent model class.";
+                continue;
+            }
+
+            if (! is_array($settings)) {
+                $errors[] = "Configuration for {$class} must be an array.";
+                continue;
+            }
+
+            $model = new $class();
+
+            try {
+                $schema = $model->getConnection()->getSchemaBuilder();
+                $table = $model->getTable();
+
+                if (! $schema->hasTable($table)) {
+                    $errors[] = "Table '{$table}' for {$class} does not exist.";
+                    continue;
+                }
+
+                $columns = $schema->getColumnListing($table);
+            } catch (Throwable $exception) {
+                $errors[] = "Could not inspect table for {$class}: {$exception->getMessage()}";
+                continue;
+            }
+
+            if (! isset($settings['count']) || ! is_int($settings['count']) || $settings['count'] < 0) {
+                $errors[] = "{$class}: count must be a non-negative integer.";
+            }
+
+            $fields = $settings['fields'] ?? [];
+            if (! is_array($fields)) {
+                $errors[] = "{$class}: fields must be an associative array.";
+            } else {
+                foreach ($fields as $name => $definition) {
+                    if (! is_string($name) || ! in_array($name, $columns, true)) {
+                        $errors[] = "{$class}: generated field '{$name}' is not a table column.";
+                        continue;
+                    }
+
+                    $reason = $this->sensitiveFieldReason($name, $class);
+                    if ($reason !== null) {
+                        $errors[] = "{$class}: generated field '{$name}' is excluded by default ({$reason}).";
+                        continue;
+                    }
+
+                    if (! is_array($definition)
+                        || ! isset($definition['type'])
+                        || ! in_array($definition['type'], self::FIELD_TYPES, true)) {
+                        $errors[] = "{$class}: field '{$name}' must declare a supported generation type.";
+                    }
+                }
+            }
+
+            $fixed = $settings['fixed'] ?? [];
+            if (! is_array($fixed)) {
+                $errors[] = "{$class}: fixed must be an associative array.";
+            } else {
+                foreach (array_keys($fixed) as $name) {
+                    if (! is_string($name) || ! in_array($name, $columns, true)) {
+                        $errors[] = "{$class}: fixed field '{$name}' is not a table column.";
+                    } elseif ($this->isCredentialField($name)) {
+                        $errors[] = "{$class}: credential field '{$name}' cannot be populated by this package.";
+                    }
+                }
+            }
+
+            $excluded = $settings['exclude'] ?? [];
+            if (! is_array($excluded)) {
+                $errors[] = "{$class}: exclude must be an array.";
+            } else {
+                foreach ($excluded as $name) {
+                    if (! is_string($name) || ! in_array($name, $columns, true)) {
+                        $errors[] = "{$class}: excluded field '{$name}' is not a table column.";
+                    }
+                }
+            }
+
+            $states = $settings['factory_states'] ?? [];
+            if (! is_array($states)) {
+                $errors[] = "{$class}: factory_states must be an array.";
+            } else {
+                foreach ($states as $state) {
+                    if (! is_string($state) || ! preg_match('/^[A-Za-z][A-Za-z0-9_]*$/', $state)) {
+                        $errors[] = "{$class}: factory state names must be valid PHP method names.";
+                    }
+                }
+            }
+
+            $this->validateRelationshipHints($class, $model, $settings['relationships'] ?? [], $errors);
+        }
+
+        if ($errors !== []) {
+            throw new InvalidArgumentException("The demo-data profile is invalid:\n- ".implode("\n- ", $errors));
+        }
+
+        return $this->resolveDependencies($models);
+    }
+
+    /**
+     * @param mixed $hints
+     * @param array<int, string> $errors
+     */
+    private function validateRelationshipHints(string $class, Model $model, mixed $hints, array &$errors): void
+    {
+        if (! is_array($hints)) {
+            $errors[] = "{$class}: relationships must be an associative array.";
+            return;
+        }
+
+        $discovered = [];
+        foreach ((new \ReflectionClass($model))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+            if ($method->isStatic() || $method->getNumberOfRequiredParameters() > 0
+                || $method->getDeclaringClass()->getName() !== $model::class) {
+                continue;
+            }
+
+            try {
+                $relation = $method->invoke($model);
+            } catch (Throwable) {
+                continue;
+            }
+
+            if ($relation instanceof Relation) {
+                $discovered[$method->getName()] = $relation;
+            }
+        }
+
+        foreach ($hints as $name => $hint) {
+            if (! is_string($name) || ! is_array($hint) || ! isset($discovered[$name])) {
+                $errors[] = "{$class}: relationship '{$name}' could not be discovered; add a valid relationship method and explicit hint.";
+                continue;
+            }
+
+            $relation = $discovered[$name];
+            $detectedType = $this->relationType($relation);
+            $type = $hint['type'] ?? $detectedType;
+
+            if (! is_string($type) || ! in_array($type, self::RELATION_TYPES, true)
+                || ($detectedType !== 'unknown' && $detectedType !== $type)) {
+                $errors[] = "{$class}: relationship '{$name}' has an invalid or conflicting type hint.";
+                continue;
+            }
+
+            $related = $hint['model'] ?? ($relation instanceof MorphTo ? null : $relation->getRelated()::class);
+
+            if (! is_string($related) || ! class_exists($related) || ! is_subclass_of($related, Model::class)) {
+                $errors[] = "{$class}: relationship '{$name}' needs an explicit valid Eloquent model hint.";
+                continue;
+            }
+
+            if (! $relation instanceof MorphTo && $relation->getRelated()::class !== $related) {
+                $errors[] = "{$class}: relationship '{$name}' does not target {$related}.";
+            }
+        }
+    }
+
+    private function relationType(Relation $relation): string
+    {
+        return match (true) {
+            $relation instanceof MorphTo => 'morph_to',
+            $relation instanceof MorphOne => 'morph_one',
+            $relation instanceof MorphMany => 'morph_many',
+            $relation instanceof BelongsTo => 'belongs_to',
+            $relation instanceof HasOne => 'has_one',
+            $relation instanceof HasMany => 'has_many',
+            $relation instanceof BelongsToMany => 'belongs_to_many',
+            default => 'unknown',
+        };
+    }
+
+    private function sensitiveFieldReason(string $field, string $modelClass): ?string
+    {
+        $field = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $field));
+        $field = trim(preg_replace('/[^a-z0-9]+/', '_', $field) ?? '', '_');
+
+        if ($this->isCredentialField($field)) {
+            return 'credential or authentication field';
+        }
+
+        if ($field === 'id' || str_ends_with($field, '_id')) {
+            return 'database identifier or foreign key';
+        }
+
+        if (preg_match('/(^|_)(email|phone|telephone|mobile|cpf|cnpj|ssn|birth|address|postal_code|zip_code|ip_address)(_|$)/', $field) === 1) {
+            return 'personal or contact information';
+        }
+
+        if (in_array($field, ['created_at', 'updated_at', 'deleted_at'], true)) {
+            return 'framework-managed timestamp';
+        }
+
+        if (class_basename($modelClass) === 'User' && in_array($field, ['name', 'first_name', 'last_name', 'username'], true)) {
+            return 'personal user information';
+        }
+
+        return null;
+    }
+
+    private function isCredentialField(string $field): bool
+    {
+        $field = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $field));
+
+        return preg_match('/(^|_)(password|token|secret|credential|api_key|private_key)(_|$)/', $field) === 1;
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $models
+     * @return array<int, string>
+     */
+    private function resolveDependencies(array $models): array
+    {
+        $known = array_fill_keys(array_keys($models), true);
+        $edges = [];
+        $inDegree = array_fill_keys(array_keys($models), 0);
+
+        foreach ($models as $source => $settings) {
+            foreach (($settings['relationships'] ?? []) as $hint) {
+                if (! is_array($hint)) {
+                    continue;
+                }
+
+                $target = $hint['model'] ?? null;
+                $type = $hint['type'] ?? null;
+
+                if (! is_string($target) || ! isset($known[$target]) || ! is_string($type)) {
+                    continue;
+                }
+
+                [$from, $to] = match ($type) {
+                    'belongs_to', 'morph_to' => [$target, $source],
+                    'has_one', 'has_many', 'morph_one', 'morph_many' => [$source, $target],
+                    'belongs_to_many' => [null, null],
+                    default => [null, null],
+                };
+
+                if ($from === null || $to === null || $from === $to || isset($edges[$from][$to])) {
+                    continue;
+                }
+
+                $edges[$from][$to] = true;
+                $inDegree[$to]++;
+            }
+        }
+
+        $queue = [];
+        foreach ($inDegree as $model => $degree) {
+            if ($degree === 0) {
+                $queue[] = $model;
+            }
+        }
+        sort($queue);
+
+        $ordered = [];
+        while ($queue !== []) {
+            $current = array_shift($queue);
+            $ordered[] = $current;
+
+            foreach (array_keys($edges[$current] ?? []) as $dependent) {
+                $inDegree[$dependent]--;
+
+                if ($inDegree[$dependent] === 0) {
+                    $queue[] = $dependent;
+                    sort($queue);
+                }
+            }
+        }
+
+        if (count($ordered) !== count($models)) {
+            $cycles = array_keys(array_filter($inDegree, static fn (int $degree): bool => $degree > 0));
+            throw new InvalidArgumentException('Circular model dependencies detected: '.implode(', ', $cycles));
+        }
+
+        return $ordered;
+    }
+}
