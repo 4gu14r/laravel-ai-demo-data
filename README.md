@@ -22,7 +22,7 @@ Generate realistic, fictitious demo records for Laravel applications with Google
 ## Requirements
 
 - PHP 8.2+
-- Laravel 11, 12, or 13
+- Laravel 12 or 13
 - A configured database connection
 - For AI generation: your own Gemini API key. Faker requires no external API key.
 
