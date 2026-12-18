@@ -9,7 +9,10 @@ use Aguiar\LaravelAiDemoData\Console\Commands\InstallCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\TestConnectionCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\ValidateProfileCommand;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
+use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
+use Aguiar\LaravelAiDemoData\Providers\Faker\FakerProvider;
 use Aguiar\LaravelAiDemoData\Providers\Gemini\GeminiProvider;
 use Illuminate\Support\ServiceProvider;
 
@@ -23,8 +26,11 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         );
 
         $this->app->singleton(GeminiProvider::class);
+        $this->app->singleton(FakerProvider::class);
+        $this->app->singleton(AiProviderResolver::class);
         $this->app->singleton(ModelDiscovery::class);
         $this->app->singleton(ProfileManager::class);
+        $this->app->singleton(DataGenerationService::class);
     }
 
     public function boot(): void
