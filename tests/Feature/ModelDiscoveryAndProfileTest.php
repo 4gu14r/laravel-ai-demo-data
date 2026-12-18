@@ -21,6 +21,9 @@ class ModelDiscoveryAndProfileTest extends TestCase
     {
         parent::setUp();
 
+        // DemoProduct.php declares all related fixture models.
+        class_exists(DemoProduct::class);
+
         config()->set('database.default', 'sqlite');
         config()->set('database.connections.sqlite', [
             'driver' => 'sqlite',
