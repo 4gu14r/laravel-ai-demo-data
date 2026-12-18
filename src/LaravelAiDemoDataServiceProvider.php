@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData;
 
+use Aguiar\LaravelAiDemoData\Console\Commands\DiscoverCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\InstallCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\TestConnectionCommand;
+use Aguiar\LaravelAiDemoData\Console\Commands\ValidateProfileCommand;
+use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\Gemini\GeminiProvider;
 use Illuminate\Support\ServiceProvider;
 
@@ -19,6 +23,8 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         );
 
         $this->app->singleton(GeminiProvider::class);
+        $this->app->singleton(ModelDiscovery::class);
+        $this->app->singleton(ProfileManager::class);
     }
 
     public function boot(): void
@@ -31,6 +37,8 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
             $this->commands([
                 InstallCommand::class,
                 TestConnectionCommand::class,
+                DiscoverCommand::class,
+                ValidateProfileCommand::class,
             ]);
         }
     }
