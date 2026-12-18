@@ -3,7 +3,7 @@
 ## Requirements
 
 - PHP 8.2+
-- Laravel 11, 12, or 13
+- Laravel 12 or 13
 - A configured database connection
 - Eloquent models autoloaded by Composer
 
