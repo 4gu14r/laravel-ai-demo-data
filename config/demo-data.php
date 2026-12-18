@@ -30,6 +30,8 @@ return [
     'generation' => [
         'batch_size' => (int) env('DEMO_DATA_BATCH_SIZE', 10),
         'max_retries' => (int) env('DEMO_DATA_MAX_RETRIES', 2),
+        'retry_delay_ms' => (int) env('DEMO_DATA_RETRY_DELAY_MS', 250),
+        'max_retry_delay_ms' => (int) env('DEMO_DATA_MAX_RETRY_DELAY_MS', 2000),
         'cache' => env('DEMO_DATA_CACHE', true),
         'cache_store' => env('DEMO_DATA_CACHE_STORE'),
         'cache_prefix' => 'laravel-ai-demo-data',
