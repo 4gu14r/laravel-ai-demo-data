@@ -7,23 +7,23 @@ namespace Aguiar\LaravelAiDemoData\Generation;
 use Aguiar\LaravelAiDemoData\Exceptions\UnsafeCleanupException;
 use Aguiar\LaravelAiDemoData\Exceptions\UnsafeEnvironmentException;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
-use Aguiar\LaravelAiDemoData\Models\DemoDataRunRelation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 class DemoDataCleanupService
 {
     /**
      * Remove only model rows and pivot associations recorded for the selected run.
+     *
+     * @param array<string, mixed> $options
      */
-    public function cleanup(DemoDataRun|int $run): DemoDataRun
+    public function cleanup(DemoDataRun|int $run, array $options = []): DemoDataRun
     {
         $run = $run instanceof DemoDataRun ? $run : DemoDataRun::query()->findOrFail($run);
         $connectionName = $run->getConnectionName() ?: DB::getDefaultConnection();
-        $this->assertEnvironmentAllowed();
+        $this->assertEnvironmentAllowed($options);
         $this->assertTrackingTablesExist($connectionName);
 
         if ($run->status === 'cleaned') {
@@ -35,8 +35,8 @@ class DemoDataCleanupService
         }
 
         DB::connection($connectionName)->transaction(function () use ($run, $connectionName): void {
-            // Detach only pivot associations created by this run.
             $relations = $run->relations()->orderByDesc('id')->get();
+
             foreach ($relations as $tracked) {
                 $ownerClass = $tracked->owner_model;
                 $relatedClass = $tracked->related_model;
@@ -63,8 +63,7 @@ class DemoDataCleanupService
             }
 
             // Items are recorded in dependency order; delete in reverse order.
-            $items = $run->items()->orderByDesc('id')->get();
-            foreach ($items as $item) {
+            foreach ($run->items()->orderByDesc('id')->get() as $item) {
                 $modelClass = $item->model_class;
                 $this->assertModelClass($modelClass);
 
@@ -94,14 +93,21 @@ class DemoDataCleanupService
         return $run->fresh(['items', 'relations']);
     }
 
-    private function assertEnvironmentAllowed(): void
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function assertEnvironmentAllowed(array $options): void
     {
         $environment = app()->environment();
         $allowed = (array) config('demo-data.safety.allowed_environments', ['local', 'testing']);
 
-        if (! in_array($environment, $allowed, true)) {
+        if (in_array($environment, $allowed, true)) {
+            return;
+        }
+
+        if (! (bool) config('demo-data.safety.allow_production', false) || ! (bool) ($options['force'] ?? false)) {
             throw new UnsafeEnvironmentException(
-                "Demo-data cleanup is disabled in the '{$environment}' environment.",
+                "Demo-data cleanup is disabled in the '{$environment}' environment. Explicitly enable DEMO_DATA_ALLOW_PRODUCTION and pass --force to proceed.",
             );
         }
     }
@@ -166,11 +172,7 @@ class DemoDataCleanupService
                     );
                 }
 
-                $hasReferences = $connection->table($table)
-                    ->where($columns[0], $targetValue)
-                    ->exists();
-
-                if ($hasReferences) {
+                if ($connection->table($table)->where($columns[0], $targetValue)->exists()) {
                     throw new UnsafeCleanupException(
                         "Cleanup stopped because '{$table}' still references {$targetTable} #{$targetValue}. The referenced data was not created by this cleanup operation or is still in use.",
                     );

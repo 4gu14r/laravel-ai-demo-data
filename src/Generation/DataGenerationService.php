@@ -85,6 +85,7 @@ class DataGenerationService
                 'record_count' => $currentBatchSize,
                 'field_definitions' => $fields,
             ]);
+            unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only']);
 
             if (array_key_exists('seed', $options) || config('demo-data.faker.seed') !== null) {
                 $providerOptions['seed'] = (int) ($options['seed'] ?? config('demo-data.faker.seed')) + $offset;
@@ -102,7 +103,6 @@ class DataGenerationService
             $records = $this->validatePayload($data, $fields, $currentBatchSize);
 
             foreach ($records as $record) {
-                // Fixed/source-of-truth values are applied after AI/Faker output.
                 $generated[] = array_merge($record, $fixed);
             }
 
@@ -245,7 +245,7 @@ class DataGenerationService
         array $options,
         callable $callback,
     ): array {
-        if (! (bool) config('demo-data.generation.cache', true)) {
+        if (! (bool) config('demo-data.generation.cache', true) || (bool) ($options['refresh_ai'] ?? false)) {
             return $callback();
         }
 

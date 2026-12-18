@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRunItem;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRunRelation;
@@ -17,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
+use JsonException;
 use Throwable;
 
 class DemoDataPersister
@@ -39,22 +41,60 @@ class DemoDataPersister
         $this->assertSingleConnection($order, $connectionName);
         $this->assertTrackingTablesExist($connectionName);
 
+        $profileName = (string) ($profile['name'] ?? 'demo-data');
+        $provider = (string) ($options['provider'] ?? config('demo-data.provider', 'faker'));
+
+        try {
+            $profileHash = hash('sha256', json_encode(
+                $profile,
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+            ));
+        } catch (JsonException $exception) {
+            throw new InvalidArgumentException('Could not calculate the demo-data profile fingerprint.', 0, $exception);
+        }
+
+        if (! (bool) ($options['new_run'] ?? false)) {
+            $existingRun = DemoDataRun::on($connectionName)
+                ->where('profile_name', $profileName)
+                ->where('provider', $provider)
+                ->where('status', 'completed')
+                ->orderByDesc('id')
+                ->get()
+                ->first(fn (DemoDataRun $candidate): bool => ($candidate->metadata['profile_hash'] ?? null) === $profileHash);
+
+            if ($existingRun) {
+                throw new DuplicateDemoDataRunException(
+                    "This profile already has completed run #{$existingRun->getKey()}. Use --new-run to intentionally create another copy.",
+                );
+            }
+        }
+
         $run = new DemoDataRun();
         $run->setConnection($connectionName);
         $run->forceFill([
-            'profile_name' => (string) ($profile['name'] ?? 'demo-data'),
-            'provider' => (string) ($options['provider'] ?? config('demo-data.provider', 'faker')),
+            'profile_name' => $profileName,
+            'provider' => $provider,
             'environment' => app()->environment(),
             'status' => 'generating',
-            'metadata' => ['model_order' => $order],
+            'metadata' => [
+                'model_order' => $order,
+                'profile_hash' => $profileHash,
+            ],
             'started_at' => now(),
         ])->save();
 
         try {
             // External AI calls happen before the database transaction.
+            $generationOptions = array_diff_key($options, array_flip([
+                'force',
+                'new_run',
+                'dry_run',
+                'only',
+            ]));
+
             $payloads = [];
             foreach ($order as $modelClass) {
-                $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $options);
+                $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $generationOptions);
             }
 
             DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName): void {
@@ -128,9 +168,11 @@ class DemoDataPersister
     }
 
     /**
+     * Shared safety check used by both dry-run and persistence commands.
+     *
      * @param array<string, mixed> $options
      */
-    private function assertEnvironmentAllowed(array $options): void
+    public function assertEnvironmentAllowed(array $options = []): void
     {
         $environment = app()->environment();
         $allowed = (array) config('demo-data.safety.allowed_environments', ['local', 'testing']);
@@ -144,7 +186,7 @@ class DemoDataPersister
 
         if (! $productionOptIn || ! $force) {
             throw new \Aguiar\LaravelAiDemoData\Exceptions\UnsafeEnvironmentException(
-                "Demo-data generation is disabled in the '{$environment}' environment. Use an allowed environment or explicitly enable DEMO_DATA_ALLOW_PRODUCTION and pass force=true.",
+                "Demo-data generation is disabled in the '{$environment}' environment. Use an allowed environment or explicitly enable DEMO_DATA_ALLOW_PRODUCTION and pass --force.",
             );
         }
     }
@@ -270,8 +312,6 @@ class DemoDataPersister
     }
 
     /**
-     * Resolve inverse has-one/has-many/morph relations before child insertion.
-     *
      * @param array<string, mixed> $attributes
      * @param array<string, array<string, mixed>> $modelSettings
      * @param array<string, array<int, Model>> $created

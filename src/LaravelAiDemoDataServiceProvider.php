@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData;
 
+use Aguiar\LaravelAiDemoData\Console\Commands\ClearRunCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\DiscoverCommand;
+use Aguiar\LaravelAiDemoData\Console\Commands\GenerateCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\InstallCommand;
+use Aguiar\LaravelAiDemoData\Console\Commands\ListRunsCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\TestConnectionCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\ValidateProfileCommand;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
@@ -51,6 +54,9 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
                 TestConnectionCommand::class,
                 DiscoverCommand::class,
                 ValidateProfileCommand::class,
+                GenerateCommand::class,
+                ListRunsCommand::class,
+                ClearRunCommand::class,
             ]);
         }
     }

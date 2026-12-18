@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Console\Commands;
+
+use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
+use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
+use Illuminate\Console\Command;
+use Throwable;
+
+class GenerateCommand extends Command
+{
+    protected $signature = 'demo-data:generate
+        {--profile= : PHP profile path (defaults to config/demo-data-profile.php)}
+        {--only= : Comma-separated fully-qualified model classes to generate}
+        {--dry-run : Generate and validate data without writing to the database}
+        {--refresh-ai : Ignore cached AI responses and request new data}
+        {--new-run : Allow creating another run for the same profile}
+        {--force : Required together with explicit configuration to generate outside local/testing}';
+
+    protected $description = 'Generate and persist demo data from a reviewed profile';
+
+    public function handle(
+        DataGenerationService $generator,
+        DemoDataPersister $persister,
+    ): int {
+        try {
+            $profile = $this->loadProfile();
+            $profile = $this->filterProfile($profile);
+
+            $options = [
+                'force' => (bool) $this->option('force'),
+                'new_run' => (bool) $this->option('new-run'),
+                'refresh_ai' => (bool) $this->option('refresh-ai'),
+            ];
+
+            $persister->assertEnvironmentAllowed($options);
+
+            if ($this->option('dry-run')) {
+                $total = 0;
+
+                foreach (array_keys($profile['models']) as $modelClass) {
+                    $records = $generator->generate($profile, $modelClass, $options);
+                    $count = count($records);
+                    $total += $count;
+                    $this->line(class_basename($modelClass).': '.$count.' record(s) validated; not saved.');
+                }
+
+                $this->newLine();
+                $this->components->info("Dry run successful. {$total} record(s) generated and validated; the database was not changed.");
+
+                return self::SUCCESS;
+            }
+
+            $run = $persister->generate($profile, $options);
+
+            $this->components->info("Demo-data run #{$run->getKey()} completed.");
+            foreach (($run->metadata['model_counts'] ?? []) as $modelClass => $count) {
+                $this->line(class_basename($modelClass).': '.$count.' record(s)');
+            }
+
+            $this->line('Use php artisan demo-data:runs to list runs and php artisan demo-data:clear --run='.$run->getKey().' to remove this run.');
+
+            return self::SUCCESS;
+        } catch (DuplicateDemoDataRunException $exception) {
+            $this->components->error($exception->getMessage());
+
+            return self::FAILURE;
+        } catch (Throwable $exception) {
+            $this->components->error($exception->getMessage());
+
+            return self::FAILURE;
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function loadProfile(): array
+    {
+        $path = (string) ($this->option('profile') ?: config('demo-data.profile_path', 'config/demo-data-profile.php'));
+        $path = str_starts_with($path, DIRECTORY_SEPARATOR) ? $path : base_path($path);
+
+        if (! is_file($path)) {
+            throw new \InvalidArgumentException("Demo-data profile not found: {$path}. Run php artisan demo-data:discover first.");
+        }
+
+        $profile = require $path;
+
+        if (! is_array($profile)) {
+            throw new \InvalidArgumentException('The demo-data profile file must return a PHP array.');
+        }
+
+        return $profile;
+    }
+
+    /**
+     * @param array<string, mixed> $profile
+     * @return array<string, mixed>
+     */
+    private function filterProfile(array $profile): array
+    {
+        $only = trim((string) $this->option('only'));
+        if ($only === '') {
+            return $profile;
+        }
+
+        $requested = array_values(array_unique(array_filter(array_map('trim', explode(',', $only)))));
+        $available = $profile['models'] ?? [];
+
+        $unknown = array_diff($requested, array_keys($available));
+        if ($unknown !== []) {
+            throw new \InvalidArgumentException('Unknown model(s) in --only: '.implode(', ', $unknown));
+        }
+
+        $profile['models'] = array_intersect_key($available, array_fill_keys($requested, true));
+
+        return $profile;
+    }
+}
