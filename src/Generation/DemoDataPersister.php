@@ -1,0 +1,418 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Generation;
+
+use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
+use Aguiar\LaravelAiDemoData\Models\DemoDataRunItem;
+use Aguiar\LaravelAiDemoData\Models\DemoDataRunRelation;
+use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use Throwable;
+
+class DemoDataPersister
+{
+    public function __construct(
+        private readonly DataGenerationService $generator,
+        private readonly ProfileManager $profiles,
+    ) {}
+
+    /**
+     * Generate and persist one isolated demo-data run.
+     *
+     * @param array<string, mixed> $profile
+     * @param array<string, mixed> $options
+     */
+    public function generate(array $profile, array $options = []): DemoDataRun
+    {
+        $order = $this->profiles->validate($profile);
+        $this->assertEnvironmentAllowed($options);
+
+        $connectionName = DB::getDefaultConnection();
+        $this->assertSingleConnection($order, $connectionName);
+        $this->assertTrackingTablesExist($connectionName);
+
+        $run = new DemoDataRun();
+        $run->setConnection($connectionName);
+        $run->forceFill([
+            'profile_name' => (string) ($profile['name'] ?? 'demo-data'),
+            'provider' => (string) ($options['provider'] ?? config('demo-data.provider', 'faker')),
+            'environment' => app()->environment(),
+            'status' => 'generating',
+            'metadata' => ['model_order' => $order],
+            'started_at' => now(),
+        ])->save();
+
+        try {
+            // External AI calls happen before the database transaction.
+            $payloads = [];
+            foreach ($order as $modelClass) {
+                $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $options);
+            }
+
+            DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName): void {
+                $run->forceFill(['status' => 'persisting'])->save();
+
+                /** @var array<string, array<int, Model>> $created */
+                $created = [];
+
+                foreach ($order as $modelClass) {
+                    $created[$modelClass] = [];
+
+                    foreach ($payloads[$modelClass] as $recordIndex => $attributes) {
+                        $attributes = $this->resolveBelongsToAttributes(
+                            $modelClass,
+                            $attributes,
+                            $profile['models'][$modelClass]['relationships'] ?? [],
+                            $created,
+                            $connectionName,
+                        );
+
+                        $attributes = $this->resolveHasManyParentAttributes(
+                            $modelClass,
+                            $attributes,
+                            $profile['models'] ?? [],
+                            $created,
+                        );
+
+                        $factory = $this->makeFactory($modelClass, $profile['models'][$modelClass]['factory_states'] ?? []);
+                        $model = $factory->count(1)->make($attributes)->first();
+
+                        if (! $model instanceof Model) {
+                            throw new InvalidArgumentException("The factory for {$modelClass} did not produce an Eloquent model.");
+                        }
+
+                        $model->setConnection($connectionName);
+                        $model->save();
+
+                        $created[$modelClass][] = $model;
+
+                        $item = new DemoDataRunItem();
+                        $item->setConnection($connectionName);
+                        $item->forceFill([
+                            'run_id' => $run->getKey(),
+                            'model_class' => $modelClass,
+                            'model_id' => (string) $model->getKey(),
+                        ])->save();
+                    }
+                }
+
+                $this->attachManyToManyRelationships($run, $profile['models'] ?? [], $created, $connectionName);
+
+                $run->forceFill([
+                    'status' => 'completed',
+                    'completed_at' => now(),
+                    'metadata' => array_merge($run->metadata ?? [], [
+                        'model_counts' => array_map('count', $created),
+                    ]),
+                ])->save();
+            }, 3);
+        } catch (Throwable $exception) {
+            $run->forceFill([
+                'status' => 'failed',
+                'error' => mb_substr($exception->getMessage(), 0, 2000),
+            ])->save();
+
+            throw $exception;
+        }
+
+        return $run->fresh(['items', 'relations']);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function assertEnvironmentAllowed(array $options): void
+    {
+        $environment = app()->environment();
+        $allowed = (array) config('demo-data.safety.allowed_environments', ['local', 'testing']);
+
+        if (in_array($environment, $allowed, true)) {
+            return;
+        }
+
+        $productionOptIn = (bool) config('demo-data.safety.allow_production', false);
+        $force = (bool) ($options['force'] ?? false);
+
+        if (! $productionOptIn || ! $force) {
+            throw new \Aguiar\LaravelAiDemoData\Exceptions\UnsafeEnvironmentException(
+                "Demo-data generation is disabled in the '{$environment}' environment. Use an allowed environment or explicitly enable DEMO_DATA_ALLOW_PRODUCTION and pass force=true.",
+            );
+        }
+    }
+
+    /**
+     * @param array<int, string> $order
+     */
+    private function assertSingleConnection(array $order, string $connectionName): void
+    {
+        foreach ($order as $modelClass) {
+            $model = new $modelClass();
+            $modelConnection = $model->getConnectionName() ?: DB::getDefaultConnection();
+
+            if ($modelConnection !== $connectionName) {
+                throw new InvalidArgumentException(
+                    "All models in one demo-data run must use the default database connection '{$connectionName}'. {$modelClass} uses '{$modelConnection}'.",
+                );
+            }
+        }
+    }
+
+    private function assertTrackingTablesExist(string $connectionName): void
+    {
+        $schema = DB::connection($connectionName)->getSchemaBuilder();
+
+        foreach (['demo_data_runs', 'demo_data_run_items', 'demo_data_run_relations'] as $table) {
+            if (! $schema->hasTable($table)) {
+                throw new InvalidArgumentException(
+                    "Demo-data tracking table '{$table}' is missing. Run php artisan migrate before generating data.",
+                );
+            }
+        }
+    }
+
+    /**
+     * @param array<int, string> $states
+     */
+    private function makeFactory(string $modelClass, array $states): Factory
+    {
+        $factory = Factory::factoryForModel($modelClass);
+
+        foreach ($states as $state) {
+            if (! is_string($state) || ! method_exists($factory, $state)) {
+                throw new InvalidArgumentException("Factory state '{$state}' does not exist on the factory for {$modelClass}.");
+            }
+
+            $factory = $factory->{$state}();
+            if (! $factory instanceof Factory) {
+                throw new InvalidArgumentException("Factory state '{$state}' for {$modelClass} must return a Laravel factory.");
+            }
+        }
+
+        return $factory;
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     * @param array<string, mixed> $hints
+     * @param array<string, array<int, Model>> $created
+     * @return array<string, mixed>
+     */
+    private function resolveBelongsToAttributes(
+        string $modelClass,
+        array $attributes,
+        array $hints,
+        array $created,
+        string $connectionName,
+    ): array {
+        $model = new $modelClass();
+        $model->setConnection($connectionName);
+
+        foreach ($hints as $name => $hint) {
+            if (! is_array($hint)) {
+                continue;
+            }
+
+            $type = $hint['type'] ?? null;
+            if (! in_array($type, ['belongs_to', 'morph_to'], true)) {
+                continue;
+            }
+
+            $relation = $model->{$name}();
+            if (! $relation instanceof BelongsTo) {
+                throw new InvalidArgumentException("Relationship {$modelClass}::{$name} is not a supported belongs-to relation.");
+            }
+
+            $relatedClass = (string) ($hint['model'] ?? $relation->getRelated()::class);
+            $related = $this->chooseRelatedModel(
+                $relatedClass,
+                (string) ($hint['strategy'] ?? 'auto'),
+                $created,
+                $connectionName,
+            );
+
+            if (! $related instanceof Model) {
+                if (($hint['required'] ?? true) === false) {
+                    continue;
+                }
+
+                throw new InvalidArgumentException("No related {$relatedClass} record is available for {$modelClass}::{$name}.");
+            }
+
+            $attributes[$relation->getForeignKeyName()] = $related->getAttribute($relation->getOwnerKeyName());
+
+            if ($relation instanceof MorphTo) {
+                $attributes[$relation->getMorphType()] = $related->getMorphClass();
+            }
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * Resolve inverse has-one/has-many/morph relations before child insertion so non-null foreign keys work.
+     *
+     * @param array<string, mixed> $attributes
+     * @param array<string, array<string, mixed>> $modelSettings
+     * @param array<string, array<int, Model>> $created
+     * @return array<string, mixed>
+     */
+    private function resolveHasManyParentAttributes(
+        string $childClass,
+        array $attributes,
+        array $modelSettings,
+        array $created,
+    ): array {
+        foreach ($modelSettings as $ownerClass => $settings) {
+            foreach (($settings['relationships'] ?? []) as $name => $hint) {
+                if (! is_array($hint)
+                    || ($hint['model'] ?? null) !== $childClass
+                    || ! in_array($hint['type'] ?? null, ['has_one', 'has_many', 'morph_one', 'morph_many'], true)) {
+                    continue;
+                }
+
+                $owners = $created[$ownerClass] ?? [];
+                if ($owners === []) {
+                    $owner = $this->chooseRelatedModel(
+                        $ownerClass,
+                        (string) ($hint['strategy'] ?? 'auto'),
+                        $created,
+                        DB::getDefaultConnection(),
+                    );
+
+                    if (! $owner instanceof Model) {
+                        if (($hint['required'] ?? true) === false) {
+                            continue;
+                        }
+
+                        throw new InvalidArgumentException("No parent {$ownerClass} record is available for {$childClass}::{$name}.");
+                    }
+                } else {
+                    $owner = Arr::random($owners);
+                }
+
+                $relation = $owner->{$name}();
+                if (! $relation instanceof HasOneOrMany) {
+                    throw new InvalidArgumentException("Relationship {$ownerClass}::{$name} is not a supported has-one/has-many relation.");
+                }
+
+                $attributes[$relation->getForeignKeyName()] = $owner->getAttribute($relation->getLocalKeyName());
+
+                if (method_exists($relation, 'getMorphType')) {
+                    $attributes[$relation->getMorphType()] = $owner->getMorphClass();
+                }
+            }
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * @param array<string, array<int, Model>> $created
+     */
+    private function chooseRelatedModel(
+        string $relatedClass,
+        string $strategy,
+        array $created,
+        string $connectionName,
+    ): ?Model {
+        if (! in_array($strategy, ['auto', 'generated', 'existing'], true)) {
+            throw new InvalidArgumentException("Unsupported relationship strategy '{$strategy}'.");
+        }
+
+        $generated = $created[$relatedClass] ?? [];
+
+        if ($strategy !== 'existing' && $generated !== []) {
+            return Arr::random($generated);
+        }
+
+        if ($strategy === 'generated') {
+            return null;
+        }
+
+        $query = (new $relatedClass())->setConnection($connectionName)->newQuery();
+        return $query->inRandomOrder()->first();
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $modelSettings
+     * @param array<string, array<int, Model>> $created
+     */
+    private function attachManyToManyRelationships(
+        DemoDataRun $run,
+        array $modelSettings,
+        array $created,
+        string $connectionName,
+    ): void {
+        foreach ($modelSettings as $ownerClass => $settings) {
+            foreach (($settings['relationships'] ?? []) as $name => $hint) {
+                if (! is_array($hint) || ($hint['type'] ?? null) !== 'belongs_to_many') {
+                    continue;
+                }
+
+                $relatedClass = (string) ($hint['model'] ?? '');
+                $strategy = (string) ($hint['strategy'] ?? 'auto');
+                $count = max(1, min(100, (int) ($hint['count'] ?? 1)));
+
+                foreach ($created[$ownerClass] ?? [] as $owner) {
+                    $relation = $owner->{$name}();
+                    if (! $relation instanceof BelongsToMany) {
+                        throw new InvalidArgumentException("Relationship {$ownerClass}::{$name} is not a belongs-to-many relation.");
+                    }
+
+                    $relatedPool = $strategy === 'existing' ? [] : ($created[$relatedClass] ?? []);
+                    if ($relatedPool === []) {
+                        if ($strategy === 'generated') {
+                            throw new InvalidArgumentException("No generated {$relatedClass} records are available for {$ownerClass}::{$name}.");
+                        }
+
+                        $query = (new $relatedClass())->setConnection($connectionName)->newQuery();
+                        $relatedPool = $query->inRandomOrder()->limit($count)->get()->all();
+                    }
+
+                    if ($relatedPool === []) {
+                        if (($hint['required'] ?? true) === false) {
+                            continue;
+                        }
+
+                        throw new InvalidArgumentException("No related {$relatedClass} records are available for {$ownerClass}::{$name}.");
+                    }
+
+                    $selected = collect($relatedPool)->shuffle()->take($count);
+                    $existingIds = $relation->allRelatedIds()->map(fn ($id) => (string) $id)->all();
+
+                    foreach ($selected as $related) {
+                        $relatedId = (string) $related->getKey();
+
+                        if (in_array($relatedId, $existingIds, true)) {
+                            continue;
+                        }
+
+                        $relation->attach($related->getKey());
+
+                        $tracking = new DemoDataRunRelation();
+                        $tracking->setConnection($connectionName);
+                        $tracking->forceFill([
+                            'run_id' => $run->getKey(),
+                            'owner_model' => $ownerClass,
+                            'owner_id' => (string) $owner->getKey(),
+                            'relation_name' => (string) $name,
+                            'related_model' => $relatedClass,
+                            'related_id' => $relatedId,
+                        ])->save();
+                    }
+                }
+            }
+        }
+    }
+}
