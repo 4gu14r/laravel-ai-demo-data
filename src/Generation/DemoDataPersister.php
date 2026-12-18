@@ -13,7 +13,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
-use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -28,8 +27,6 @@ class DemoDataPersister
     ) {}
 
     /**
-     * Generate and persist one isolated demo-data run.
-     *
      * @param array<string, mixed> $profile
      * @param array<string, mixed> $options
      */
@@ -69,7 +66,7 @@ class DemoDataPersister
                 foreach ($order as $modelClass) {
                     $created[$modelClass] = [];
 
-                    foreach ($payloads[$modelClass] as $recordIndex => $attributes) {
+                    foreach ($payloads[$modelClass] as $attributes) {
                         $attributes = $this->resolveBelongsToAttributes(
                             $modelClass,
                             $attributes,
@@ -83,6 +80,7 @@ class DemoDataPersister
                             $attributes,
                             $profile['models'] ?? [],
                             $created,
+                            $connectionName,
                         );
 
                         $factory = $this->makeFactory($modelClass, $profile['models'][$modelClass]['factory_states'] ?? []);
@@ -182,11 +180,23 @@ class DemoDataPersister
     }
 
     /**
+     * Use the model's own factory() method so custom newFactory() implementations are respected.
+     *
      * @param array<int, string> $states
      */
     private function makeFactory(string $modelClass, array $states): Factory
     {
-        $factory = Factory::factoryForModel($modelClass);
+        if (! method_exists($modelClass, 'factory')) {
+            throw new InvalidArgumentException(
+                "{$modelClass} must use Laravel's HasFactory trait and provide a factory before it can be generated.",
+            );
+        }
+
+        $factory = $modelClass::factory();
+
+        if (! $factory instanceof Factory) {
+            throw new InvalidArgumentException("The factory() method on {$modelClass} did not return a Laravel factory.");
+        }
 
         foreach ($states as $state) {
             if (! is_string($state) || ! method_exists($factory, $state)) {
@@ -260,7 +270,7 @@ class DemoDataPersister
     }
 
     /**
-     * Resolve inverse has-one/has-many/morph relations before child insertion so non-null foreign keys work.
+     * Resolve inverse has-one/has-many/morph relations before child insertion.
      *
      * @param array<string, mixed> $attributes
      * @param array<string, array<string, mixed>> $modelSettings
@@ -272,6 +282,7 @@ class DemoDataPersister
         array $attributes,
         array $modelSettings,
         array $created,
+        string $connectionName,
     ): array {
         foreach ($modelSettings as $ownerClass => $settings) {
             foreach (($settings['relationships'] ?? []) as $name => $hint) {
@@ -287,7 +298,7 @@ class DemoDataPersister
                         $ownerClass,
                         (string) ($hint['strategy'] ?? 'auto'),
                         $created,
-                        DB::getDefaultConnection(),
+                        $connectionName,
                     );
 
                     if (! $owner instanceof Model) {
@@ -340,8 +351,10 @@ class DemoDataPersister
             return null;
         }
 
-        $query = (new $relatedClass())->setConnection($connectionName)->newQuery();
-        return $query->inRandomOrder()->first();
+        return (new $relatedClass())->setConnection($connectionName)
+            ->newQuery()
+            ->inRandomOrder()
+            ->first();
     }
 
     /**

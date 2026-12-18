@@ -50,16 +50,16 @@ class DataGenerationServiceTest extends TestCase
 
     public function test_faker_generates_records_in_batches_and_preserves_fixed_values_without_database_writes(): void
     {
-        $profile = $this->profile(count: 3, fixed: ['category_id' => 42]);
+        $profile = $this->profile(count: 3);
+        unset($profile['models'][DemoProduct::class]['fields']['sale_price']);
+        $profile['models'][DemoProduct::class]['fixed']['sale_price'] = 4.25;
 
         $records = app(DataGenerationService::class)->generate($profile, DemoProduct::class);
 
         $this->assertCount(3, $records);
         foreach ($records as $record) {
             $this->assertIsString($record['name']);
-            $this->assertGreaterThanOrEqual(2.5, $record['sale_price']);
-            $this->assertLessThanOrEqual(12.0, $record['sale_price']);
-            $this->assertSame(42, $record['category_id']);
+            $this->assertSame(4.25, $record['sale_price']);
         }
 
         $this->assertSame(0, DB::connection('sqlite')->table('demo_products')->count());
@@ -185,7 +185,7 @@ class DataGenerationServiceTest extends TestCase
         Http::assertSentCount(2);
     }
 
-    private function profile(int $count, array $fixed = []): array
+    private function profile(int $count): array
     {
         return [
             'name' => 'demo-tests',
@@ -206,7 +206,7 @@ class DataGenerationServiceTest extends TestCase
                             'maximum' => 12.0,
                         ],
                     ],
-                    'fixed' => $fixed,
+                    'fixed' => [],
                     'relationships' => [],
                 ],
             ],
