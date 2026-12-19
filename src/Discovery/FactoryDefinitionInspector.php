@@ -117,10 +117,15 @@ class FactoryDefinitionInspector
                     continue;
                 }
 
+                $casts = $model->getCasts();
                 $attributes[$name] = [
                     'type' => $type,
                     'database_type' => (string) ($column['type_name'] ?? $column['type'] ?? 'unknown'),
                     'factory_value_type' => get_debug_type($sample),
+                    'model_cast' => isset($casts[$name]) ? (string) $casts[$name] : null,
+                    'column_comment' => isset($column['comment']) && is_string($column['comment'])
+                        ? trim($column['comment'])
+                        : '',
                     'nullable' => (bool) ($column['nullable'] ?? false),
                     'has_default' => array_key_exists('default', $column) && $column['default'] !== null,
                     'description' => is_string($instructions[$name] ?? null) ? trim($instructions[$name]) : '',
