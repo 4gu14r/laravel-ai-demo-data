@@ -86,7 +86,7 @@ config/demo-data-profile.php
 
 Discovery is read-only for your application data. It inspects Eloquent models, database columns, foreign keys, common relationships, and each model's Laravel factory definition. It does **not** generate or insert records.
 
-The command reports how many models have a usable Laravel factory. A model without a usable factory cannot be generated.
+The command reports how many models have a usable Laravel factory and enables those entries by default. A model without a usable factory is shown as a commented configuration entry and cannot be activated until a factory or custom supported integration is added.
 
 ## 4. Configure the profile
 
