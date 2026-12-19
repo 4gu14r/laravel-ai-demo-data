@@ -1,0 +1,234 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Discovery;
+
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Model;
+use InvalidArgumentException;
+use Throwable;
+
+class FactoryDefinitionInspector
+{
+    private const CREDENTIAL_FIELDS = [
+        'password', 'password_confirmation', 'remember_token', 'token',
+        'api_key', 'access_token', 'refresh_token', 'secret',
+        'client_secret', 'private_key', 'credential', 'credentials',
+    ];
+
+    private const PERSONAL_FIELDS = [
+        'email', 'phone', 'telephone', 'mobile', 'cpf', 'cnpj', 'ssn',
+        'birth', 'date_of_birth', 'address', 'postal_code', 'zip_code',
+        'ip_address',
+    ];
+
+    /**
+     * Inspect the model's real Laravel factory definition without persisting data.
+     *
+     * Factory values are inspected only for their keys and PHP value types.
+     * The values themselves are never sent to Gemini or used as generated output.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    public function inspect(string|Model $subject, array $settings = []): array
+    {
+        $model = is_string($subject) ? new $subject() : $subject;
+        $modelClass = $model::class;
+
+        if (! method_exists($modelClass, 'factory')) {
+            return $this->unavailable("{$modelClass} must use Laravel's HasFactory trait or define a public factory() method.");
+        }
+
+        try {
+            $factory = $modelClass::factory();
+
+            if (! $factory instanceof Factory) {
+                return $this->unavailable("The factory() method on {$modelClass} did not return a Laravel factory.");
+            }
+
+            $definition = $factory->definition();
+
+            if (! is_array($definition) || $definition === []) {
+                return $this->unavailable("The factory definition for {$modelClass} is empty. Add scalar attributes to its definition() method.");
+            }
+
+            $columns = $this->columns($model);
+            $excluded = array_fill_keys(array_map('strval', (array) ($settings['exclude'] ?? [])), true);
+            $fixed = array_fill_keys(array_map('strval', array_keys((array) ($settings['fixed'] ?? []))), true);
+            $instructions = is_array($settings['field_instructions'] ?? null)
+                ? $settings['field_instructions']
+                : [];
+
+            $attributes = [];
+            $skipped = [];
+
+            foreach ($definition as $name => $sample) {
+                if (! is_string($name) || ! isset($columns[$name])) {
+                    continue;
+                }
+
+                $reason = $this->excludedReason($name, $modelClass);
+
+                if ($reason !== null) {
+                    $skipped[$name] = $reason;
+                    continue;
+                }
+
+                if (isset($excluded[$name])) {
+                    $skipped[$name] = 'explicitly excluded by the profile';
+                    continue;
+                }
+
+                if (isset($fixed[$name])) {
+                    $skipped[$name] = 'provided as a fixed profile value';
+                    continue;
+                }
+
+                // Relations, nested factories, closures, arrays, and objects are
+                // factory-managed values, not scalar content for Gemini to invent.
+                if ($sample !== null && ! is_scalar($sample)) {
+                    $skipped[$name] = 'non-scalar factory value; left to Laravel';
+                    continue;
+                }
+
+                $column = $columns[$name];
+                $type = $this->generationType((string) ($column['type_name'] ?? $column['type'] ?? ''))
+                    ?? $this->typeFromSample($sample);
+
+                if ($type === null) {
+                    $skipped[$name] = 'unsupported database or factory value type';
+                    continue;
+                }
+
+                $attributes[$name] = [
+                    'type' => $type,
+                    'database_type' => (string) ($column['type_name'] ?? $column['type'] ?? 'unknown'),
+                    'factory_value_type' => get_debug_type($sample),
+                    'nullable' => (bool) ($column['nullable'] ?? false),
+                    'has_default' => array_key_exists('default', $column) && $column['default'] !== null,
+                    'description' => is_string($instructions[$name] ?? null) ? trim($instructions[$name]) : '',
+                ];
+            }
+
+            return [
+                'available' => true,
+                'factory_class' => $factory::class,
+                'attributes' => $attributes,
+                'skipped_attributes' => $skipped,
+                'error' => null,
+            ];
+        } catch (Throwable $exception) {
+            return $this->unavailable(
+                "Could not inspect the factory definition for {$modelClass}: {$exception->getMessage()}",
+            );
+        }
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function columns(Model $model): array
+    {
+        $schema = $model->getConnection()->getSchemaBuilder();
+        $table = $model->getTable();
+
+        if (! $schema->hasTable($table)) {
+            throw new InvalidArgumentException("Table '{$table}' for {$model::class} does not exist.");
+        }
+
+        $rawColumns = method_exists($schema, 'getColumns')
+            ? $schema->getColumns($table)
+            : array_map(
+                static fn (string $name): array => [
+                    'name' => $name,
+                    'type' => $schema->getColumnType($table, $name),
+                ],
+                $schema->getColumnListing($table),
+            );
+
+        $columns = [];
+
+        foreach ($rawColumns as $column) {
+            $name = (string) ($column['name'] ?? '');
+
+            if ($name !== '') {
+                $columns[$name] = $column;
+            }
+        }
+
+        return $columns;
+    }
+
+    private function generationType(string $databaseType): ?string
+    {
+        $type = strtolower($databaseType);
+
+        return match (true) {
+            preg_match('/bool/', $type) === 1 => 'boolean',
+            preg_match('/(tinyint|smallint|mediumint|bigint|integer|int|serial)/', $type) === 1 => 'integer',
+            preg_match('/(decimal|numeric|float|double|real|money)/', $type) === 1 => 'number',
+            preg_match('/(^|[^a-z])date([^a-z]|$)/', $type) === 1 => 'date',
+            preg_match('/(datetime|timestamp)/', $type) === 1 => 'date-time',
+            preg_match('/(char|varchar|text|string|uuid|enum)/', $type) === 1 => 'string',
+            default => null,
+        };
+    }
+
+    private function typeFromSample(mixed $sample): ?string
+    {
+        return match (true) {
+            is_bool($sample) => 'boolean',
+            is_int($sample) => 'integer',
+            is_float($sample) => 'number',
+            is_string($sample) => 'string',
+            default => null,
+        };
+    }
+
+    private function excludedReason(string $field, string $modelClass): ?string
+    {
+        $field = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $field));
+        $field = trim(preg_replace('/[^a-z0-9]+/', '_', $field) ?? '', '_');
+
+        if (in_array($field, self::CREDENTIAL_FIELDS, true)
+            || preg_match('/(^|_)(password|token|secret|credential|api_key|private_key)(_|$)/', $field) === 1) {
+            return 'credential or authentication field';
+        }
+
+        if ($field === 'id' || str_ends_with($field, '_id')) {
+            return 'database identifier or foreign key';
+        }
+
+        if (in_array($field, self::PERSONAL_FIELDS, true)
+            || preg_match('/(^|_)(email|phone|telephone|mobile|cpf|cnpj|ssn|birth|address|postal_code|zip_code|ip_address)(_|$)/', $field) === 1) {
+            return 'personal or contact information';
+        }
+
+        if (in_array($field, ['created_at', 'updated_at', 'deleted_at'], true)) {
+            return 'framework-managed timestamp';
+        }
+
+        if (class_basename($modelClass) === 'User'
+            && in_array($field, ['name', 'first_name', 'last_name', 'username'], true)) {
+            return 'personal user information';
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function unavailable(string $message): array
+    {
+        return [
+            'available' => false,
+            'factory_class' => null,
+            'attributes' => [],
+            'skipped_attributes' => [],
+            'error' => $message,
+        ];
+    }
+}
