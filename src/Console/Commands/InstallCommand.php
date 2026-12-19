@@ -46,7 +46,7 @@ class InstallCommand extends Command
             }
         }
 
-        $model = (string) config('demo-data.gemini.model', 'gemini-3.1-flash-lite');
+        $model = (string) config('demo-data.gemini.model', 'gemini-3.8-flash');
 
         if ($this->input->isInteractive()) {
             $model = trim((string) $this->ask('Gemini model', $model));
