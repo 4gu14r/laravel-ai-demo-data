@@ -9,7 +9,7 @@ use Aguiar\LaravelAiDemoData\Providers\Gemini\GeminiProvider;
 
 class AiProviderResolver
 {
-    public function resolve(?string $provider = null): AiProvider
+    public function resolve(): AiProvider
     {
         return app(GeminiProvider::class);
     }
