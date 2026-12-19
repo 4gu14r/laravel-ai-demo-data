@@ -157,6 +157,7 @@ Attributes that are excluded or are not eligible for AI generation remain under 
 
 | Setting | Purpose |
 |---|---|
+| `enabled` | Whether the model participates in this run. Use `false` to keep it configured but skip it. |
 | `count` | Number of records to create. Use `0` to skip the model. |
 | `context` | Optional project-level or model-level business context for Gemini. |
 | `fixed` | Values that must be the same for every record of that model. |
