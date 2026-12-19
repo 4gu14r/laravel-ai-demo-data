@@ -51,7 +51,9 @@ class DiscoverCommand extends Command
         $this->components->info('Demo-data starter profile created.');
         $this->line('Models discovered: '.count($result['models']));
         $this->line('Profile: '.$outputPath);
-        $factoryCount = count(array_filter($result['models'], static fn (array $model): bool => (bool) ($model['factory']['available'] ?? false)));\n        $this->line('Models with Laravel factories: '.$factoryCount);\n        $this->comment('Gemini will infer eligible attributes from each factory definition. You only need to set model counts and optional instructions; no fields list is required.');
+        $factoryCount = count(array_filter($result['models'], static fn (array $model): bool => (bool) ($model['factory']['available'] ?? false)));
+        $this->line('Models with Laravel factories: '.$factoryCount);
+        $this->comment('Gemini will infer eligible attributes from each factory definition. You only need to set model counts and optional instructions; no fields list is required.');
 
         return self::SUCCESS;
     }
