@@ -210,7 +210,6 @@ class DataGenerationService
 
         $model = new $modelClass();
         $context = trim((string) ($settings['context'] ?? $profile['context'] ?? ''));
-        $modelName = class_basename($modelClass);
         $table = $model->getTable();
         $factoryClass = (string) ($factory['factory_class'] ?? 'unknown');
 
