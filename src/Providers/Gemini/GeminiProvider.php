@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-namespace Aguiar\LaravelAiDemoData\Providers\Gemini;
+namespace Aguiar\\LaravelAiDemoData\\Providers\\Gemini;
 
-use Aguiar\LaravelAiDemoData\Contracts\AiProvider;
-use Aguiar\LaravelAiDemoData\Data\ProviderResponse;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderAuthenticationException;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderConnectionException;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderException;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderQuotaExceededException;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderRateLimitException;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderResponseException;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderServerException;
-use Aguiar\LaravelAiDemoData\Exceptions\ProviderTimeoutException;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Http;
+use Aguiar\\LaravelAiDemoData\\Contracts\\AiProvider;
+use Aguiar\\LaravelAiDemoData\\Data\\ProviderResponse;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderAuthenticationException;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderConnectionException;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderException;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderQuotaExceededException;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderRateLimitException;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderResponseException;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderServerException;
+use Aguiar\\LaravelAiDemoData\\Exceptions\\ProviderTimeoutException;
+use Illuminate\\Http\\Client\\ConnectionException;
+use Illuminate\\Http\\Client\\Response;
+use Illuminate\\Support\\Facades\\Http;
 use InvalidArgumentException;
 use JsonException;
 
@@ -76,6 +76,20 @@ class GeminiProvider implements AiProvider
                 'maxOutputTokens' => (int) ($options['max_output_tokens'] ?? 2048),
             ],
         ];
+
+        if (isset($options['thinking_level'])) {
+            $thinkingLevel = strtoupper((string) $options['thinking_level']);
+
+            if (! in_array($thinkingLevel, ['LOW', 'MEDIUM', 'HIGH'], true)) {
+                throw new InvalidArgumentException(
+                    'The Gemini thinking_level option must be low, medium, or high.',
+                );
+            }
+
+            $payload['generationConfig']['thinkingConfig'] = [
+                'thinkingLevel' => $thinkingLevel,
+            ];
+        }
 
         $url = "{$baseUrl}/models/{$model}:generateContent";
 
@@ -245,13 +259,13 @@ class GeminiProvider implements AiProvider
 
     private function isQuotaError(string $message): bool
     {
-        return preg_match('/quota|billing|limit:\s*0|resource_exhausted/i', $message) === 1;
+        return preg_match('/quota|billing|limit:\\s*0|resource_exhausted/i', $message) === 1;
     }
 
     private function sanitizeProviderMessage(string $message): string
     {
-        $message = preg_replace('/[\r\n\t]+/', ' ', $message) ?? '';
-        $message = preg_replace('/\s{2,}/', ' ', $message) ?? '';
+        $message = preg_replace('/[\\r\\n\\t]+/', ' ', $message) ?? '';
+        $message = preg_replace('/\\s{2,}/', ' ', $message) ?? '';
 
         return mb_substr(trim($message), 0, 400);
     }
