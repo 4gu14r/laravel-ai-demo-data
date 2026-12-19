@@ -215,10 +215,10 @@ declare(strict_types=1);
 
 namespace Database\Factories;
 
-use Aguiar\\LaravelAiDemoData\\Contracts\\ProvidesDemoDataPayload;
-use App\\Models\\Order;
-use App\\Workflows\\GenerateDemoOrder;
-use Illuminate\\Database\\Eloquent\\Factories\\Factory;
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
+use App\Models\Order;
+use App\Workflows\GenerateDemoOrder;
+use Illuminate\Database\Eloquent\Factories\Factory;
 
 class OrderFactory extends Factory implements ProvidesDemoDataPayload
 {
@@ -297,10 +297,10 @@ For this standalone tutorial, create a small example service at \`app/Services/O
 
 declare(strict_types=1);
 
-namespace App\\Services;
+namespace App\Services;
 
-use App\\Models\\Order;
-use Illuminate\\Support\\Facades\\DB;
+use App\Models\Order;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 class OrderCreationService
@@ -345,11 +345,11 @@ Create \`app/Workflows/GenerateDemoOrder.php\`:
 
 declare(strict_types=1);
 
-namespace App\\Workflows;
+namespace App\Workflows;
 
-use Aguiar\\LaravelAiDemoData\\Contracts\\DemoDataWorkflow;
-use Aguiar\\LaravelAiDemoData\\Generation\\DemoDataRunContext;
-use App\\Services\\OrderCreationService;
+use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
+use App\Services\OrderCreationService;
 
 class GenerateDemoOrder implements DemoDataWorkflow
 {
@@ -427,7 +427,7 @@ Open \`config/demo-data-profile.php\`.
 For this tutorial, the active Order configuration should include the discovered workflow. It will be equivalent to:
 
 ~~~php
-App\\Models\\Order::class => [
+App\Models\Order::class => [
     'enabled' => true,
     'count' => 1,
     'context' => '',
@@ -436,7 +436,7 @@ App\\Models\\Order::class => [
     'exclude' => ['status'],
     'factory_states' => [],
     'relationships' => [],
-    'workflow' => App\\Workflows\\GenerateDemoOrder::class,
+    'workflow' => App\Workflows\GenerateDemoOrder::class,
     // Additional discovery metadata may also be present.
 ],
 ~~~
@@ -513,7 +513,7 @@ php artisan tinker
 Inside Tinker:
 
 ~~~php
-$order = App\\Models\\Order::with('items')->latest('id')->first();
+$order = App\Models\Order::with('items')->latest('id')->first();
 
 $order?->toArray();
 ~~~
