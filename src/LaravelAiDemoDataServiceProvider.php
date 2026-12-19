@@ -15,10 +15,13 @@ use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use Aguiar\LaravelAiDemoData\Providers\Faker\FakerProvider;
 use Aguiar\LaravelAiDemoData\Providers\Gemini\GeminiProvider;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 class LaravelAiDemoDataServiceProvider extends ServiceProvider
@@ -47,6 +50,17 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         ], 'demo-data-config');
 
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+
+        // Capture models created by factories, callbacks, observers, and custom
+        // workflows while a demo-data run is active. This is intentionally
+        // scoped to the run context and ignored for ordinary application work.
+        Event::listen('eloquent.created: *', function (string $eventName, array $payload): void {
+            $model = $payload[0] ?? null;
+
+            if ($model instanceof Model && app()->bound(DemoDataRunContext::class)) {
+                app(DemoDataRunContext::class)->track($model);
+            }
+        });
 
         if ($this->app->runningInConsole()) {
             $this->commands([
