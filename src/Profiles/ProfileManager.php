@@ -83,16 +83,19 @@ class ProfileManager
                 ." |--------------------------------------------------------------------------\n"
                 ." | Discovered models without a usable Laravel factory\n"
                 ." |--------------------------------------------------------------------------\n"
-                ." | These models are intentionally not active profile entries. Create a\n"
-                ." | Laravel factory for a model before adding it to the active models list.\n";
+                ." | These entries are comments, not active configuration. Add a Laravel\n"
+                ." | factory before enabling them. Discovery never writes or expands data.\n"
+                ." */\n\n";
 
             foreach ($withoutFactory as $class => $reason) {
                 $safeReason = str_replace(["*/", "\\r", "\\n"], ['* /', ' ', ' '], (string) $reason);
-                $comments .= " | {$class}\n | Reason: {$safeReason}\n";
-                $comments .= " | Enable later by creating its factory and running discovery again.\n";
+                $classLiteral = '\\\\'.ltrim((string) $class, '\\\\').'::class';
+                $comments .= "// {$classLiteral} => [\n";
+                $comments .= "//     'enabled' => false,\n";
+                $comments .= "//     'count' => 0,\n";
+                $comments .= "//     'reason' => ".var_export($safeReason, true).",\n";
+                $comments .= "// ],\n\n";
             }
-
-            $comments .= " */\n\n";
         }
 
         return "<?php\n\ndeclare(strict_types=1);\n\n"
