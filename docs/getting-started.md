@@ -132,7 +132,7 @@ return [
     'context' => 'A small Brazilian retail catalog. All generated data is fictitious.',
 
     'models' => [
-        App\Models\\Category::class => [
+        App\Models\Category::class => [
             'count' => 5,
             'fields' => [
                 'name' => [
@@ -146,7 +146,7 @@ return [
             'relationships' => [],
         ],
 
-        App\Models\\Product::class => [
+        App\Models\Product::class => [
             'count' => 20,
             'fields' => [
                 'name' => [
@@ -166,7 +166,7 @@ return [
             'relationships' => [
                 'category' => [
                     'type' => 'belongs_to',
-                    'model' => App\Models\\Category::class,
+                    'model' => App\Models\Category::class,
                     'strategy' => 'generated',
                     'required' => true,
                 ],
