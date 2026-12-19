@@ -52,7 +52,7 @@ class DiscoverCommand extends Command
         $this->line('Models discovered: '.count($result['models']));
         $this->line('Profile: '.$outputPath);
         $factoryCount = count(array_filter($result['models'], static fn (array $model): bool => (bool) ($model['factory']['available'] ?? false)));
-        $this->line('Models with Laravel factories (enabled): '.$factoryCount);
+        $this->line('Models with Laravel factories: '.$factoryCount.' (enabled)');
         $this->line('Models without a usable factory (commented out): '.(count($result['models']) - $factoryCount));
         $this->comment('Factory-backed models are enabled with count=1. Review the counts before generation; no fields list is required.');
 
