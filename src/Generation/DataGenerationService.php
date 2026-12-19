@@ -191,7 +191,17 @@ class DataGenerationService
                 "type: {$definition['type']}",
                 "database type: {$definition['database_type']}",
                 "factory default PHP type: {$definition['factory_value_type']}",
+                'nullable: '.((bool) ($definition['nullable'] ?? false) ? 'yes' : 'no'),
+                'has database default: '.((bool) ($definition['has_default'] ?? false) ? 'yes' : 'no'),
             ];
+
+            if (is_string($definition['model_cast'] ?? null) && $definition['model_cast'] !== '') {
+                $details[] = "Eloquent cast: {$definition['model_cast']}";
+            }
+
+            if (is_string($definition['column_comment'] ?? null) && $definition['column_comment'] !== '') {
+                $details[] = "database column comment: {$definition['column_comment']}";
+            }
 
             $description = (string) ($definition['description'] ?? '');
             $instructions[] = "- {$name} (".implode('; ', $details).')'
