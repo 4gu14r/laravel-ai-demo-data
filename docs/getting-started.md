@@ -132,7 +132,7 @@ return [
     'context' => 'A small Brazilian retail catalog. All generated data is fictitious.',
 
     'models' => [
-        App\\Models\\Category::class => [
+        App\Models\\Category::class => [
             'count' => 5,
             'fields' => [
                 'name' => [
@@ -146,7 +146,7 @@ return [
             'relationships' => [],
         ],
 
-        App\\Models\\Product::class => [
+        App\Models\\Product::class => [
             'count' => 20,
             'fields' => [
                 'name' => [
@@ -166,7 +166,7 @@ return [
             'relationships' => [
                 'category' => [
                     'type' => 'belongs_to',
-                    'model' => App\\Models\\Category::class,
+                    'model' => App\Models\\Category::class,
                     'strategy' => 'generated',
                     'required' => true,
                 ],
@@ -280,7 +280,7 @@ Replace `1` with the ID shown by your own command. Cleanup removes only records 
 | `php artisan demo-data:generate --dry-run` | Generate and validate without saving business records. |
 | `php artisan demo-data:generate --refresh-ai` | Ignore cached provider output and ask for fresh values. |
 | `php artisan demo-data:generate --new-run` | Intentionally create another copy of the same completed profile. |
-| `php artisan demo-data:generate --only="App\\Models\\Category,App\\Models\\Product"` | Generate only selected models. Include any generated relationship dependencies they require. |
+| `php artisan demo-data:generate --only="App\Models\\Category,App\Models\\Product"` | Generate only selected models. Include any generated relationship dependencies they require. |
 | `php artisan demo-data:runs --limit=50` | Show more generation history. |
 
 The package blocks a second completed run with the same profile and provider by default. Use `--new-run` only when you really intend to create another copy.
