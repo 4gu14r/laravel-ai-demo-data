@@ -39,7 +39,7 @@ class DataGenerationService
         }
 
         $count = (int) ($settings['count'] ?? 0);
-        if ($count === 0) {
+        if (! (bool) ($settings['enabled'] ?? true) || $count === 0) {
             return [];
         }
 
@@ -54,15 +54,12 @@ class DataGenerationService
         }
 
         $fields = $factory['attributes'];
-        if ($fields === []) {
-            if ($fixed !== []) {
-                return array_fill(0, $count, $fixed);
-            }
+        $payloadSchema = $factory['payload_schema'] ?? [];
 
-            throw new InvalidArgumentException(
-                "No eligible scalar attributes were found in the Laravel factory for {$modelClass}. "
-                ."Add the fields you want Gemini to generate to the factory definition(), or provide fixed values in the profile.",
-            );
+        // A factory can intentionally own all values through callbacks or
+        // relationships. No AI request is needed when it exposes no safe fields.
+        if ($fields === [] && $payloadSchema === []) {
+            return array_fill(0, $count, $fixed);
         }
 
         $batchSize = max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
@@ -74,7 +71,7 @@ class DataGenerationService
 
         while ($offset < $count) {
             $currentBatchSize = min($batchSize, $count - $offset);
-            $schema = $this->buildSchema($fields, $currentBatchSize);
+            $schema = $this->buildSchema($fields, $currentBatchSize, $payloadSchema);
             $prompt = $this->buildPrompt(
                 $profile,
                 $modelClass,
@@ -100,7 +97,7 @@ class DataGenerationService
                 fn () => $provider->generateStructured($prompt, $schema, $providerOptions)->data,
             );
 
-            $records = $this->validatePayload($data, $fields, $currentBatchSize);
+            $records = $this->validatePayload($data, $fields, $payloadSchema, $currentBatchSize);
 
             foreach ($records as $record) {
                 $generated[] = array_merge($record, $fixed);
@@ -117,38 +114,35 @@ class DataGenerationService
      * @param array<string, mixed> $fields
      * @return array<string, mixed>
      */
-    private function buildSchema(array $fields, int $count): array
+    private function buildSchema(array $fields, int $count, array $payloadSchema = []): array
     {
         $properties = [];
         $required = [];
 
         foreach ($fields as $name => $definition) {
-            $type = match ($definition['type']) {
-                'string', 'date', 'date-time' => 'STRING',
-                'integer' => 'INTEGER',
-                'number' => 'NUMBER',
-                'boolean' => 'BOOLEAN',
-                default => throw new InvalidArgumentException("Unsupported generation type for factory attribute {$name}."),
-            };
-
-            $description = (string) ($definition['description'] ?? '');
-            if ($description === '') {
-                $description = "Infer the business meaning of {$name} from its model and factory context. Generate a realistic fictitious value.";
-            }
-
-            $property = [
-                'type' => $type,
-                'description' => $description,
-            ];
-
-            if ($definition['type'] === 'date') {
-                $property['format'] = 'date';
-            } elseif ($definition['type'] === 'date-time') {
-                $property['format'] = 'date-time';
-            }
-
-            $properties[$name] = $property;
+            $properties[$name] = $this->buildStructuredProperty([
+                'type' => $definition['type'],
+                'description' => $definition['description'] ?? '',
+            ], (string) $name);
             $required[] = $name;
+        }
+
+        foreach ($payloadSchema as $name => $definition) {
+            if (! is_string($name) || ! is_array($definition)) {
+                throw new InvalidArgumentException('Factory payload schema entries must be named arrays.');
+            }
+
+            if (array_key_exists($name, $properties)) {
+                throw new InvalidArgumentException("Factory payload attribute '{$name}' conflicts with a database attribute.");
+            }
+
+            $propertyDefinition = $definition;
+            unset($propertyDefinition['required']);
+            $properties[$name] = $this->buildStructuredProperty($propertyDefinition, $name);
+
+            if (($definition['required'] ?? true) === true) {
+                $required[] = $name;
+            }
         }
 
         return [
@@ -167,6 +161,92 @@ class DataGenerationService
             ],
             'required' => ['records'],
         ];
+    }
+
+    /**
+     * Convert a factory-owned schema definition into the provider's structured
+     * output format. Definitions support scalar, object, and array values.
+     *
+     * @param array<string, mixed> $definition
+     * @return array<string, mixed>
+     */
+    private function buildStructuredProperty(array $definition, string $path): array
+    {
+        $type = strtolower((string) ($definition['type'] ?? ''));
+
+        $providerType = match ($type) {
+            'string', 'date', 'date-time' => 'STRING',
+            'integer' => 'INTEGER',
+            'number' => 'NUMBER',
+            'boolean' => 'BOOLEAN',
+            'object' => 'OBJECT',
+            'array' => 'ARRAY',
+            default => throw new InvalidArgumentException("Unsupported factory payload type '{$type}' at '{$path}'."),
+        };
+
+        $property = ['type' => $providerType];
+
+        if (is_string($definition['description'] ?? null) && trim($definition['description']) !== '') {
+            $property['description'] = trim($definition['description']);
+        }
+
+        if ($type === 'date') {
+            $property['format'] = 'date';
+        } elseif ($type === 'date-time') {
+            $property['format'] = 'date-time';
+        } elseif ($type === 'object') {
+            $properties = $definition['properties'] ?? null;
+            if (! is_array($properties)) {
+                throw new InvalidArgumentException("Object payload '{$path}' must declare a properties array.");
+            }
+
+            $nestedProperties = [];
+            foreach ($properties as $name => $nestedDefinition) {
+                if (! is_string($name) || ! is_array($nestedDefinition)) {
+                    throw new InvalidArgumentException("Object payload '{$path}' contains an invalid property definition.");
+                }
+
+                $nestedProperties[$name] = $this->buildStructuredProperty($nestedDefinition, "{$path}.{$name}");
+            }
+
+            $required = $definition['required'] ?? array_keys($nestedProperties);
+            if (! is_array($required)) {
+                throw new InvalidArgumentException("Object payload '{$path}' required must be an array.");
+            }
+
+            $unknownRequired = array_diff($required, array_keys($nestedProperties));
+            if ($unknownRequired !== []) {
+                throw new InvalidArgumentException("Object payload '{$path}' requires unknown properties: ".implode(', ', $unknownRequired));
+            }
+
+            $property['properties'] = $nestedProperties;
+            $property['required'] = array_values($required);
+        } elseif ($type === 'array') {
+            $items = $definition['items'] ?? null;
+            if (! is_array($items)) {
+                throw new InvalidArgumentException("Array payload '{$path}' must declare an items schema.");
+            }
+
+            $property['items'] = $this->buildStructuredProperty($items, "{$path}[]");
+
+            foreach (['min_items' => 'minItems', 'max_items' => 'maxItems'] as $source => $target) {
+                if (isset($definition[$source])) {
+                    $limit = $definition[$source];
+                    if (! is_int($limit) || $limit < 0) {
+                        throw new InvalidArgumentException("Array payload '{$path}' {$source} must be a non-negative integer.");
+                    }
+
+                    $property[$target] = $limit;
+                }
+            }
+
+            if (isset($property['minItems'], $property['maxItems'])
+                && $property['minItems'] > $property['maxItems']) {
+                throw new InvalidArgumentException("Array payload '{$path}' min_items cannot exceed max_items.");
+            }
+        }
+
+        return $property;
     }
 
     /**
@@ -222,7 +302,10 @@ class DataGenerationService
             ."Do not generate primary keys, foreign keys, relationship IDs, credentials, contact details, or framework-managed timestamps; those are managed by the application and are not included in the schema.\n"
             ."Fixed profile values are added after generation and must not be invented or altered.\n"
             .($context !== '' ? "Project context: {$context}\n" : '')
-            ."Model attributes inferred from its Laravel factory definition:\n".implode("\n", $instructions);
+            ."Model attributes inferred from its Laravel factory definition:\n".implode("\n", $instructions)
+            .(($factory['payload_schema'] ?? []) !== []
+                ? "\nAdditional structured workflow payload requested by the factory: ".json_encode($factory['payload_schema'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                : '');
     }
 
     /**
@@ -269,14 +352,27 @@ class DataGenerationService
      * @param array<string, mixed> $fields
      * @return array<int, array<string, mixed>>
      */
-    private function validatePayload(mixed $data, array $fields, int $expectedCount): array
-    {
+    private function validatePayload(
+        mixed $data,
+        array $fields,
+        array $payloadSchema,
+        int $expectedCount,
+    ): array {
         if (! is_array($data) || ! isset($data['records']) || ! is_array($data['records'])) {
             throw new InvalidArgumentException('Generated data must contain a records array.');
         }
 
         if (count($data['records']) !== $expectedCount) {
             throw new InvalidArgumentException("The provider returned ".count($data['records'])." records; {$expectedCount} were requested.");
+        }
+
+        $allowedFields = array_merge(array_keys($fields), array_keys($payloadSchema));
+        $requiredFields = array_keys($fields);
+
+        foreach ($payloadSchema as $name => $definition) {
+            if (($definition['required'] ?? true) === true) {
+                $requiredFields[] = $name;
+            }
         }
 
         $validated = [];
@@ -286,23 +382,103 @@ class DataGenerationService
                 throw new InvalidArgumentException("Generated record {$index} must be a JSON object.");
             }
 
-            $unknown = array_diff(array_keys($record), array_keys($fields));
+            $unknown = array_diff(array_keys($record), $allowedFields);
             if ($unknown !== []) {
                 throw new InvalidArgumentException("Generated record {$index} contains unknown fields: ".implode(', ', $unknown));
             }
 
-            foreach ($fields as $name => $definition) {
+            foreach ($requiredFields as $name) {
                 if (! array_key_exists($name, $record)) {
                     throw new InvalidArgumentException("Generated record {$index} is missing required field '{$name}'.");
                 }
+            }
 
+            foreach ($fields as $name => $definition) {
                 $this->validateFieldValue($name, $record[$name], $definition, $index);
+            }
+
+            foreach ($payloadSchema as $name => $definition) {
+                if (array_key_exists($name, $record)) {
+                    $this->validateStructuredValue($name, $record[$name], $definition, $index);
+                }
             }
 
             $validated[] = $record;
         }
 
         return $validated;
+    }
+
+    /**
+     * Recursively validate factory-owned structured workflow values.
+     *
+     * @param array<string, mixed> $definition
+     */
+    private function validateStructuredValue(string $name, mixed $value, array $definition, int $recordIndex): void
+    {
+        $type = strtolower((string) ($definition['type'] ?? ''));
+
+        if (in_array($type, ['string', 'integer', 'number', 'boolean', 'date', 'date-time'], true)) {
+            $this->validateFieldValue($name, $value, ['type' => $type], $recordIndex);
+
+            return;
+        }
+
+        if ($type === 'object') {
+            if (! is_array($value) || ($value !== [] && array_is_list($value))) {
+                throw new InvalidArgumentException("Generated record {$recordIndex} has an invalid object for '{$name}'.");
+            }
+
+            $properties = $definition['properties'] ?? [];
+            $required = $definition['required'] ?? array_keys($properties);
+            $unknown = array_diff(array_keys($value), array_keys($properties));
+
+            if ($unknown !== []) {
+                throw new InvalidArgumentException("Generated record {$recordIndex} contains unknown '{$name}' properties: ".implode(', ', $unknown));
+            }
+
+            foreach ($required as $property) {
+                if (! array_key_exists($property, $value)) {
+                    throw new InvalidArgumentException("Generated record {$recordIndex} is missing '{$name}.{$property}'.");
+                }
+            }
+
+            foreach ($properties as $property => $propertyDefinition) {
+                if (array_key_exists($property, $value)) {
+                    $this->validateStructuredValue("{$name}.{$property}", $value[$property], $propertyDefinition, $recordIndex);
+                }
+            }
+
+            return;
+        }
+
+        if ($type === 'array') {
+            if (! is_array($value) || ! array_is_list($value)) {
+                throw new InvalidArgumentException("Generated record {$recordIndex} has an invalid array for '{$name}'.");
+            }
+
+            $minimum = (int) ($definition['min_items'] ?? 0);
+            $maximum = (int) ($definition['max_items'] ?? 100);
+
+            if (count($value) < $minimum || count($value) > $maximum) {
+                throw new InvalidArgumentException(
+                    "Generated record {$recordIndex} has an invalid item count for '{$name}' (expected {$minimum} to {$maximum}).",
+                );
+            }
+
+            $items = $definition['items'] ?? null;
+            if (! is_array($items)) {
+                throw new InvalidArgumentException("The items schema for '{$name}' is invalid.");
+            }
+
+            foreach ($value as $index => $item) {
+                $this->validateStructuredValue("{$name}[{$index}]", $item, $items, $recordIndex);
+            }
+
+            return;
+        }
+
+        throw new InvalidArgumentException("Unsupported structured payload type '{$type}' for '{$name}'.");
     }
 
     /**
