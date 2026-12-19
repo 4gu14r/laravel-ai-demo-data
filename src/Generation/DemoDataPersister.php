@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Generation;
 
 use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
@@ -39,6 +40,24 @@ class DemoDataPersister
         $connectionName = DB::getDefaultConnection();
         $this->assertSingleConnection($order, $connectionName);
         $this->assertTrackingTablesExist($connectionName);
+
+        $workflowClasses = [];
+
+        foreach ($order as $modelClass) {
+            $settings = $profile['models'][$modelClass] ?? [];
+            $workflowClass = $workflowClasses[$modelClass] ?? null;
+
+            if ($workflowClass === null) {
+                $factory = $this->makeFactory($modelClass, $settings['factory_states'] ?? []);
+                if ($factory instanceof ProvidesDemoDataPayload) {
+                    $workflowClass = $factory->demoDataWorkflow();
+                }
+            }
+
+            if (is_string($workflowClass) && $workflowClass !== '') {
+                $workflowClasses[$modelClass] = $workflowClass;
+            }
+        }
 
         $profileName = (string) ($profile['name'] ?? 'demo-data');
         $provider = 'gemini';
@@ -78,10 +97,7 @@ class DemoDataPersister
             'metadata' => [
                 'model_order' => $order,
                 'profile_hash' => $profileHash,
-                'workflow_classes' => array_filter(array_map(
-                    static fn (array $settings): ?string => is_string($settings['workflow'] ?? null) ? $settings['workflow'] : null,
-                    $profile['models'] ?? [],
-                )),
+                'workflow_classes' => $workflowClasses,
             ],
             'started_at' => now(),
         ])->save();
@@ -104,7 +120,7 @@ class DemoDataPersister
             app()->instance(DemoDataRunContext::class, $context);
 
             try {
-                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context): void {
+                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context, $workflowClasses): void {
                     $run->forceFill(['status' => 'persisting'])->save();
 
                     /** @var array<string, array<int, Model>> $created */
