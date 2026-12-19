@@ -230,6 +230,58 @@ class DemoDataPersistenceTest extends TestCase
         $this->assertSame(0, DemoProduct::query()->count());
     }
 
+    public function test_models_created_inside_factory_callbacks_are_tracked_and_removed_with_the_run(): void
+    {
+        $profile = $this->profile();
+        $profile['models'][DemoCategory::class]['count'] = 0;
+        $profile['models'][DemoProduct::class]['count'] = 1;
+        $profile['models'][DemoProduct::class]['relationships'] = [];
+        $profile['models'][DemoProduct::class]['factory_states'] = ['createStockAfterCreating'];
+
+        $run = app(DemoDataPersister::class)->generate($profile);
+
+        $this->assertSame(1, DemoProduct::query()->count());
+        $this->assertSame(1, DemoStock::query()->count());
+        $this->assertSame(1, $run->items()->where('model_class', DemoProduct::class)->count());
+        $this->assertSame(1, $run->items()->where('model_class', DemoStock::class)->count());
+
+        app(DemoDataCleanupService::class)->cleanup($run);
+
+        $this->assertSame(0, DemoProduct::query()->count());
+        $this->assertSame(0, DemoStock::query()->count());
+    }
+
+    public function test_factory_only_models_can_run_without_any_gemini_generated_scalar_fields(): void
+    {
+        $profile = [
+            'name' => 'factory-only-lifecycle',
+            'models' => [
+                DemoStock::class => [
+                    'enabled' => true,
+                    'count' => 1,
+                    'fixed' => [],
+                    'exclude' => ['quantity'],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
+
+        $run = app(DemoDataPersister::class)->generate($profile);
+
+        $this->assertSame(1, DemoStock::query()->count());
+        $this->assertSame(1, DemoProduct::query()->count(), 'The nested factory relationship must still execute.');
+        $this->assertSame(1, $run->items()->where('model_class', DemoStock::class)->count());
+        $this->assertSame(1, $run->items()->where('model_class', DemoProduct::class)->count());
+        Http::assertNothingSent();
+
+        app(DemoDataCleanupService::class)->cleanup($run);
+
+        $this->assertSame(0, DemoStock::query()->count());
+        $this->assertSame(0, DemoProduct::query()->count());
+    }
+
     private function profile(): array
     {
         return [
