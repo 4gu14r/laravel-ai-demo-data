@@ -23,7 +23,7 @@ The basic workflow is:
 
 - **Laravel factories define the model structure.** The package inspects scalar attribute names and types from each factory's `definition()` and matches them to database columns.
 - **Gemini interprets the attributes and generates the values.** The model name, factory class, attribute names, database types, PHP types, and optional context help Gemini infer the business meaning.
-- **Generated values override factory defaults.** The package persists through Laravel's `Factory::create()`, so factory callbacks, Eloquent events, observers, casts, and mutators run normally.
+- **The default path preserves the Factory lifecycle.** Generated database attributes override factory defaults through Laravel's `Factory::create()`, so callbacks, Eloquent events, observers, casts, and mutators run normally. Complex aggregates can instead delegate persistence to an explicit application workflow.
 - **Sensitive and system-managed fields are excluded by default.** IDs, foreign keys, credentials, personal/contact details, and framework-managed timestamps are not sent to Gemini.
 - **Application workflows are supported explicitly.** Factories can declare nested structured payloads and the application workflow that calls its real services, builders, calculations, and domain rules.
 - **Creation side effects are tracked.** Eloquent models created by factories, callbacks, observers, and workflows are automatically added to the run history on the run's database connection.
