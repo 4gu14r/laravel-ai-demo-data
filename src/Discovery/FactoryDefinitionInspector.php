@@ -151,8 +151,9 @@ class FactoryDefinitionInspector
                 if (! is_string($workflowClass)
                     || ! class_exists($workflowClass)
                     || ! is_subclass_of($workflowClass, DemoDataWorkflow::class)) {
+                    $factoryClass = $factory::class;
                     throw new InvalidArgumentException(
-                        "The demo-data workflow declared by {$factory::class} must implement ".DemoDataWorkflow::class.".",
+                        "The demo-data workflow declared by {$factoryClass} must implement ".DemoDataWorkflow::class.".",
                     );
                 }
             }
