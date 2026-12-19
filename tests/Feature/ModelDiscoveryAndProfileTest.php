@@ -108,7 +108,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame('belongs_to_many', $relationships['tags']['type']);
     }
 
-    public function test_discovery_profile_does_not_enable_any_ai_fields_by_default(): void
+    public function test_discovery_profile_starts_disabled_and_records_factory_attributes(): void
     {
         $discovery = app(ModelDiscovery::class)->discover(
             dirname(__DIR__).'/Fixtures',
@@ -124,7 +124,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertContains('password', $product['exclude']);
     }
 
-    public function test_profile_validation_accepts_fields_and_orders_belongs_to_dependencies(): void
+    public function test_profile_validation_uses_factories_and_orders_belongs_to_dependencies(): void
     {
         $profile = [
             'models' => [
@@ -161,7 +161,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame([DemoComment::class], app(ProfileManager::class)->validate($profile));
     }
 
-    public function test_profile_validation_rejects_unknown_and_sensitive_ai_fields(): void
+    public function test_profile_validation_rejects_unknown_and_sensitive_factory_instructions(): void
     {
         $profile = [
             'models' => [
