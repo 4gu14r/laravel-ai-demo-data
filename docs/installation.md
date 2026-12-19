@@ -2,7 +2,7 @@
 
 For the complete first-time workflow, including factory discovery, profile setup, preview, generation, and cleanup, start with the **[Getting Started guide](getting-started.md)**.
 
-To connect Demo Data to Laravel's migrate:fresh --seed workflow, follow the **[Laravel database seeding guide](laravel-seeding.md)**.
+To connect Demo Data to Laravel's `migrate:fresh --seed` workflow, follow the **[Laravel database seeding guide](laravel-seeding.md)**.
 
 ## Requirements
 
@@ -23,7 +23,7 @@ composer config repositories.laravel-ai-demo-data vcs https://github.com/4gu14r/
 composer require --dev 4gu14r/laravel-ai-demo-data:dev-develop
 ~~~
 
-The --dev flag is recommended because demo-data generation is intended for local/testing development workflows. Laravel automatically discovers the service provider; no manual registration is required.
+The `--dev` flag is recommended because demo-data generation is intended for local/testing development workflows. Laravel automatically discovers the service provider; no manual registration is required.
 
 ## Configure Gemini
 
@@ -33,7 +33,7 @@ Run the interactive installer:
 php artisan demo-data:install
 ~~~
 
-Create an API key at [Google AI Studio](https://aistudio.google.com/apikey). The installer asks for the key using a hidden prompt and writes it to the consuming application's .env. It does not display the secret.
+Create an API key at [Google AI Studio](https://aistudio.google.com/apikey). The installer asks for the key using a hidden prompt and writes it to the consuming application's `.env`. It does not display the secret.
 
 After installation, test the connection:
 
@@ -41,16 +41,16 @@ After installation, test the connection:
 php artisan demo-data:test-connection
 ~~~
 
-Select a model currently supported by your Google project and the generateContent method. See Google's [Gemini model list](https://ai.google.dev/gemini-api/docs/models). Model availability and free-tier quotas can change.
+Select a model currently supported by your Google project and the `generateContent` method. See Google's [Gemini model list](https://ai.google.dev/gemini-api/docs/models). Model availability and free-tier quotas can change.
 
-For non-interactive setup, configure the following variables in the application's .env:
+For non-interactive setup, configure the following variables in the application's `.env`:
 
 ~~~dotenv
 GEMINI_API_KEY=your-own-key
 DEMO_DATA_GEMINI_MODEL=your-supported-model
 ~~~
 
-Never commit .env or the API key. If you edit .env manually while Laravel configuration is cached, run:
+Never commit `.env` or share the API key. If you edit `.env` manually while Laravel configuration is cached, run:
 
 ~~~bash
 php artisan config:clear
@@ -66,23 +66,21 @@ php artisan vendor:publish --tag=demo-data-config
 
 | Variable | Purpose | Default |
 |---|---|---|
-| GEMINI_API_KEY | Key owned by the consuming application | unset |
-| DEMO_DATA_GEMINI_MODEL | Gemini model identifier | Package config default |
-| DEMO_DATA_GEMINI_BASE_URL | Gemini API base URL | Google API |
-| DEMO_DATA_GEMINI_TIMEOUT | Request timeout in seconds | 60 |
-| DEMO_DATA_BATCH_SIZE | Records per Gemini request | 10 |
-| DEMO_DATA_MAX_RETRIES | Retries for temporary errors | 2 |
-| DEMO_DATA_RETRY_DELAY_MS | Initial retry delay | 250 |
-| DEMO_DATA_MAX_RETRY_DELAY_MS | Maximum retry delay | 2000 |
-| DEMO_DATA_CACHE | Cache generated Gemini payloads | true |
-| DEMO_DATA_CACHE_STORE | Laravel cache store | file |
-| DEMO_DATA_CACHE_TTL | Cache lifetime in seconds | 86400 |
-| DEMO_DATA_MODEL_PATH | Model scan directory | app/Models |
-| DEMO_DATA_MODEL_NAMESPACE | Model namespace | App\\Models |
-| DEMO_DATA_PROFILE_PATH | Default profile path | config/demo-data-profile.php |
-| DEMO_DATA_SEEDING_ENABLED | Allow the package seeder to generate data when called from DatabaseSeeder | false |
-| DEMO_DATA_ALLOW_PRODUCTION | Explicitly allow non-local execution | false |
-
-Demo Data seeding is opt-in. Adding the package seeder to DatabaseSeeder does not call Gemini until DEMO_DATA_SEEDING_ENABLED=true is configured.
+| `GEMINI_API_KEY` | Key owned by the consuming application | unset |
+| `DEMO_DATA_GEMINI_MODEL` | Gemini model identifier | Package config default |
+| `DEMO_DATA_GEMINI_BASE_URL` | Gemini API base URL | Google API |
+| `DEMO_DATA_GEMINI_TIMEOUT` | Request timeout in seconds | `60` |
+| `DEMO_DATA_BATCH_SIZE` | Records per Gemini request | `10` |
+| `DEMO_DATA_MAX_RETRIES` | Retries for temporary errors | `2` |
+| `DEMO_DATA_RETRY_DELAY_MS` | Initial retry delay | `250` |
+| `DEMO_DATA_MAX_RETRY_DELAY_MS` | Maximum retry delay | `2000` |
+| `DEMO_DATA_CACHE` | Cache generated Gemini payloads | `true` |
+| `DEMO_DATA_CACHE_STORE` | Laravel cache store | `file` |
+| `DEMO_DATA_CACHE_TTL` | Cache lifetime in seconds | `86400` |
+| `DEMO_DATA_MODEL_PATH` | Model scan directory | `app/Models` |
+| `DEMO_DATA_MODEL_NAMESPACE` | Model namespace | `App\\Models` |
+| `DEMO_DATA_PROFILE_PATH` | Default profile path | `config/demo-data-profile.php` |
+| `DEMO_DATA_SEEDING_ENABLED` | Allow the package seeder to generate data when called from `DatabaseSeeder` | `false` |
+| `DEMO_DATA_ALLOW_PRODUCTION` | Explicitly allow non-local execution | `false` |
 
 Gemini free-tier availability and quotas depend on Google's current account eligibility, model access, region, and policies. Usage is not unlimited. This package does not enable billing or silently switch to paid usage.
