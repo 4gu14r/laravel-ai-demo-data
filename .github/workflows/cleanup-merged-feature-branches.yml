@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
 
           merged_branches="$(gh api --paginate "repos/${GH_REPOSITORY}/pulls?state=closed&base=develop&per_page=100" \
-            --jq '.[] | select(.merged_at != null and .head.repo != null and .head.repo.full_name == env.GH_REPOSITORY and (.head.ref | startswith("feature/"))) | .head.ref' | sort -u)"
+            --jq '.[] | select(.merged_at != null and .head.repo != null and .head.repo.full_name == env.GH_REPOSITORY and ((.head.ref | startswith("feature/")) or (.head.ref | startswith("feat/")))) | .head.ref' | sort -u)"
 
           existing_branches="$(gh api --paginate "repos/${GH_REPOSITORY}/branches?per_page=100" --jq '.[].name')"
 

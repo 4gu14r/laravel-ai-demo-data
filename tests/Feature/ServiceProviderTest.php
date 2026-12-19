@@ -13,6 +13,7 @@ class ServiceProviderTest extends TestCase
         $this->assertNull(config('demo-data.provider'));
         $this->assertSame('gemini-3.8-flash', config('demo-data.gemini.model'));
         $this->assertSame(['local', 'testing'], config('demo-data.safety.allowed_environments'));
+        $this->assertFalse(config('demo-data.seeding.enabled'));
     }
 
     public function test_package_configuration_can_be_published(): void

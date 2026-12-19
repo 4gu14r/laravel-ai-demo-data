@@ -7,7 +7,8 @@ package through Orchestra Testbench.
 
 The workflow installs the package from the checked-out repository using a
 Composer path repository and uses SQLite. Gemini requests are faked in the
-integration test, so no real API key, paid API, or external database is required.
+integration tests, so no real API key, paid API, or external database is
+required.
 
 To reproduce the same validation locally from the package repository root:
 
@@ -28,13 +29,14 @@ APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite"
 APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" GEMINI_API_KEY=consumer-test-key php artisan demo-data:install --no-interaction
 APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan migrate --force
 APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan test tests/Feature/PackageConsumerIntegrationTest.php
+APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan test tests/Feature/SeederLifecycleIntegrationTest.php
 ~~~
 
-The test discovers fixture models and their factories, writes and validates a
-profile without a manual fields list, and runs a dry-run before persistence.
-It asserts that discovery, validation, and dry-run do not create nested factory
-relationships. It then generates related records using faked Gemini responses,
-checks duplicate protection, and verifies that cleanup refuses to remove a
-generated category while an untracked product or self-referencing category
-still points to it. Finally, it confirms that cleanup removes only the selected
-run and preserves pre-existing data and records belonging to another run.
+The package consumer test checks model discovery, factory inspection, profile
+validation, dry-run generation, Gemini-backed persistence, duplicate
+protection, and safe cleanup.
+
+The seeder lifecycle test verifies the complete
+`php artisan migrate:fresh --seed` path in a clean Laravel application. It
+also verifies that disabling the integration results in no Gemini request and
+no generated records.

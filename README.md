@@ -10,20 +10,22 @@ The package inspects your Eloquent models and factory definitions. Gemini interp
 
 New to the package? Follow the **[step-by-step Getting Started guide](docs/getting-started.md)**.
 
+To generate demo records during Laravel's standard database seeding lifecycle, follow the **[Laravel database seeding guide](docs/laravel-seeding.md)**.
+
 The basic workflow is:
 
 1. Install the package as a development dependency.
-2. Run `php artisan demo-data:install` and configure your own Gemini API key.
-3. Run `php artisan migrate` and `php artisan demo-data:discover`.
-4. Set positive model counts in `config/demo-data-profile.php`. You do not need to list each field or describe its type.
-5. Run `php artisan demo-data:validate-profile`, then `php artisan demo-data:generate --dry-run`.
-6. When the preview is correct, run `php artisan demo-data:generate`.
+2. Run php artisan demo-data:install and configure your own Gemini API key.
+3. Run php artisan migrate and php artisan demo-data:discover.
+4. Set positive model counts in config/demo-data-profile.php. You do not need to list each field or describe its type.
+5. Run php artisan demo-data:validate-profile, then php artisan demo-data:generate --dry-run.
+6. When the preview is correct, run php artisan demo-data:generate.
 
 ## How it works
 
-- **Laravel factories define the model structure.** The package inspects scalar attribute names and types from each factory's `definition()` and matches them to database columns.
+- **Laravel factories define the model structure.** The package inspects scalar attribute names and types from each factory's definition() and matches them to database columns.
 - **Gemini interprets the attributes and generates the values.** The model name, factory class, attribute names, database types, PHP types, and optional context help Gemini infer the business meaning.
-- **Generated values override factory defaults.** The package persists through Laravel's `Factory::create()`, so factory callbacks, Eloquent events, observers, casts, and mutators run normally.
+- **Generated values override factory defaults.** The package persists through Laravel's Factory::create(), so factory callbacks, Eloquent events, observers, casts, and mutators run normally.
 - **Sensitive and system-managed fields are excluded by default.** IDs, foreign keys, credentials, personal/contact details, and framework-managed timestamps are not sent to Gemini.
 - **Generation runs are tracked.** You can inspect and clean up records by run ID.
 
@@ -58,11 +60,12 @@ Clean one selected completed run:
 php artisan demo-data:clear --run=123
 ~~~
 
-Replace `123` with the run ID displayed by your own command. Cleanup only removes records and pivot links tracked for that run, and stops when it detects external foreign-key references. Side-effect records created by custom factory callbacks or observers are not automatically tracked.
+Replace 123 with the run ID displayed by your own command. Cleanup only removes records and pivot links tracked for that run, and stops when it detects external foreign-key references. Side-effect records created by custom factory callbacks or observers are not automatically tracked.
 
 ## Documentation
 
 - [Getting started: complete step-by-step guide](docs/getting-started.md)
+- [Laravel database seeding: generate data during migrate:fresh --seed](docs/laravel-seeding.md)
 - [Installation and configuration reference](docs/installation.md)
 - [Gemini generation and response cache](docs/providers.md)
 - [Factory-driven profiles and relationships](docs/profiles.md)
@@ -71,7 +74,7 @@ Replace `123` with the run ID displayed by your own command. Cleanup only remove
 
 ## Safety
 
-Generation and cleanup are restricted to `local` and `testing` by default. Do not use this package to seed live production data. Use a disposable database for first runs and never commit API keys, `.env` files, real personal data, or database exports.
+Generation and cleanup are restricted to local and testing by default. Do not use this package to seed live production data. Use a disposable database for first runs and never commit API keys, .env files, real personal data, or database exports.
 
 Gemini free-tier availability and quotas depend on Google's current account, project, region, and model eligibility. Usage is not unlimited. The package does not enable billing or silently switch to paid usage.
 
@@ -88,6 +91,6 @@ Gemini free-tier availability and quotas depend on Google's current account, pro
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks.
+See CONTRIBUTING.md for setup and checks.
 
-Licensed under MIT; see [LICENSE](LICENSE).
+Licensed under MIT; see LICENSE.
