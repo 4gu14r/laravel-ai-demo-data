@@ -144,7 +144,7 @@ class DemoDataPersister
                                 }
 
                                 $workflow->persist($payload, $context);
-                                $created[$modelClass] = $context->createdModels($modelClass);
+                                $created = $this->mergeTrackedModels($created, $context);
 
                                 continue;
                             }
