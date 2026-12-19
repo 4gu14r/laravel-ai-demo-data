@@ -248,6 +248,10 @@ class ProfileManager
             throw new InvalidArgumentException("The demo-data profile is invalid:\n- ".implode("\n- ", $errors));
         }
 
+        if ($activeModels === []) {
+            throw new InvalidArgumentException('The profile must contain at least one enabled model with a positive count.');
+        }
+
         return $this->resolveDependencies($activeModels);
     }
 
