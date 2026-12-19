@@ -1,5 +1,7 @@
 # Data profiles
 
+For a first-time walkthrough, see the [Getting Started guide](getting-started.md), which includes a complete working profile example.
+
 A profile is a PHP file returning an array. It explicitly tells the package which models, fields, quantities, and relationships may be populated.
 
 The provider (Gemini or Faker) generates attribute values; Laravel factories still construct and persist the models. Values configured under `fields` are passed as factory overrides, so they replace the corresponding `fake()` defaults. Attributes not listed in `fields` or `fixed` continue to use the factory definition. This keeps model-specific factory defaults while allowing Gemini to supply realistic values for the fields you enable.
