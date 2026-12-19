@@ -83,9 +83,10 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $product = $result['models'][DemoProduct::class];
 
         $this->assertSame('demo_products', $product['table']);
-        $this->assertArrayHasKey('name', $product['suggested_fields']);
-        $this->assertArrayNotHasKey('password', $product['suggested_fields']);
-        $this->assertArrayNotHasKey('email', $product['suggested_fields']);
+        $this->assertTrue($product['factory']['available']);
+        $this->assertArrayHasKey('name', $product['factory']['attributes']);
+        $this->assertArrayNotHasKey('password', $product['factory']['attributes']);
+        $this->assertArrayNotHasKey('email', $product['factory']['attributes']);
         $this->assertSame('credential or authentication field', $product['excluded_fields']['password']);
         $this->assertSame('personal or contact information', $product['excluded_fields']['email']);
         $this->assertContains('category_id', $product['foreign_keys'][0]['columns'] ?? []);
@@ -118,8 +119,8 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $product = $profile['models'][DemoProduct::class];
 
         $this->assertSame(0, $product['count']);
-        $this->assertSame([], $product['fields']);
-        $this->assertArrayHasKey('name', $product['suggested_fields']);
+        $this->assertArrayNotHasKey('fields', $product);
+        $this->assertContains('name', $product['discovered_attributes']);
         $this->assertContains('password', $product['exclude']);
     }
 
@@ -129,14 +130,12 @@ class ModelDiscoveryAndProfileTest extends TestCase
             'models' => [
                 DemoProduct::class => [
                     'count' => 10,
-                    'fields' => ['name' => ['type' => 'string', 'description' => 'Product name.']],
                     'relationships' => [
                         'category' => ['type' => 'belongs_to', 'model' => DemoCategory::class],
                     ],
                 ],
                 DemoCategory::class => [
                     'count' => 4,
-                    'fields' => ['name' => ['type' => 'string', 'description' => 'Category name.']],
                 ],
             ],
         ];
@@ -151,8 +150,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $profile = [
             'models' => [
                 DemoComment::class => [
-                    'count' => 2,
-                    'fields' => ['content' => ['type' => 'string', 'description' => 'Comment body.']],
+                    'count' => 0,
                     'relationships' => [
                         'commentable' => ['type' => 'morph_to', 'model' => DemoProduct::class],
                     ],
@@ -169,9 +167,9 @@ class ModelDiscoveryAndProfileTest extends TestCase
             'models' => [
                 DemoProduct::class => [
                     'count' => 1,
-                    'fields' => [
-                        'not_a_column' => ['type' => 'string'],
-                        'password' => ['type' => 'string'],
+                    'field_instructions' => [
+                        'not_a_column' => 'Unknown attribute.',
+                        'password' => 'Sensitive attribute.',
                     ],
                 ],
             ],
@@ -192,14 +190,12 @@ class ModelDiscoveryAndProfileTest extends TestCase
             'models' => [
                 DemoProduct::class => [
                     'count' => 1,
-                    'fields' => [],
                     'relationships' => [
                         'category' => ['type' => 'belongs_to', 'model' => DemoCategory::class],
                     ],
                 ],
                 DemoCategory::class => [
                     'count' => 1,
-                    'fields' => [],
                     'relationships' => [
                         'owner' => ['type' => 'belongs_to', 'model' => DemoProduct::class],
                     ],
