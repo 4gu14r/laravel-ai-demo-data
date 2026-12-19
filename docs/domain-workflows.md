@@ -7,6 +7,8 @@ Laravel AI Demo Data uses two complementary creation paths:
 
 The package does not guess which application methods to call. Your factory declares the structured inputs and the application explicitly declares the workflow that knows how to use them.
 
+**First time using the package?** Start with the [complete walkthrough from a Laravel application to your first generated aggregate](first-time-domain-workflow.md). It covers installation, Gemini configuration, migrations, model and Factory setup, Workflow implementation, discovery, generation, and cleanup. This page is the deeper reference for the workflow contracts and run context.
+
 ## 1. Default Factory lifecycle
 
 A model with a working Laravel factory can use the default path. The package inspects the factory's real `definition()`, asks Gemini to generate eligible scalar values, and calls:
