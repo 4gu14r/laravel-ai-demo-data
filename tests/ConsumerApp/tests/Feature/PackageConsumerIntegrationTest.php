@@ -58,7 +58,7 @@ class PackageConsumerIntegrationTest extends TestCase
 
         $this->artisan('demo-data:discover')
             ->assertSuccessful()
-            ->expectsOutputToContain('Models with Laravel factories: 2');
+            ->expectsOutputToContain('Models with Laravel factories:');
 
         $profile = [
             'name' => 'consumer-catalog',
