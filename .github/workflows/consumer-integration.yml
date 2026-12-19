@@ -45,12 +45,12 @@ jobs:
           cp -R tests/ConsumerApp/database/. consumer-app/database/
           cp -R tests/ConsumerApp/tests/. consumer-app/tests/
 
-      - name: Configure SQLite and Faker
+      - name: Configure SQLite and Gemini
         working-directory: consumer-app
         run: |
           touch database/database.sqlite
           APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan key:generate --force
-          APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan demo-data:install --provider=faker
+          APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" GEMINI_API_KEY=consumer-test-key php artisan demo-data:install --no-interaction
 
       - name: Run migrations and consumer integration test
         working-directory: consumer-app
