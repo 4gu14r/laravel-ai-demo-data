@@ -2,6 +2,8 @@
 
 A profile is a PHP file returning an array. It explicitly tells the package which models, fields, quantities, and relationships may be populated.
 
+The provider (Gemini or Faker) generates attribute values; Laravel factories still construct and persist the models. Values configured under `fields` are passed as factory overrides, so they replace the corresponding `fake()` defaults. Attributes not listed in `fields` or `fixed` continue to use the factory definition. This keeps model-specific factory defaults while allowing Gemini to supply realistic values for the fields you enable.
+
 ## Discover models
 
 ~~~bash
@@ -65,7 +67,7 @@ Each persisted model must use Laravel's `HasFactory` trait and expose its own `f
 'factory_states' => ['published'],
 ~~~
 
-State names are called on the model's factory and must return another Laravel factory.
+State names are called on the model's factory and must return another Laravel factory. The package uses Laravel's `Factory::create()`, so normal factory lifecycle callbacks, including `afterMaking` and `afterCreating`, run along with Eloquent model events and observers.
 
 ## Relationships
 

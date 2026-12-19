@@ -122,6 +122,15 @@ class DemoProductFactory extends Factory
             'sale_price' => fake()->randomFloat(2, 2, 100),
         ];
     }
+
+    public function appendAfterCreatingMarker(): static
+    {
+        return $this->afterCreating(function (DemoProduct $product): void {
+            $product->forceFill([
+                'name' => $product->name.' [afterCreating]',
+            ])->save();
+        });
+    }
 }
 
 class DemoCategoryFactory extends Factory
