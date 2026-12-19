@@ -60,6 +60,9 @@ class PackageConsumerIntegrationTest extends TestCase
             ->assertSuccessful()
             ->expectsOutputToContain('Models with Laravel factories:');
 
+        $this->assertSame(1, Category::query()->count(), 'Discovery must not persist nested factory relationships.');
+        $this->assertSame(0, Product::query()->count());
+
         $profile = [
             'name' => 'consumer-catalog',
             'context' => 'A small fictitious retail catalog for a consumer application integration test.',
@@ -102,14 +105,19 @@ class PackageConsumerIntegrationTest extends TestCase
         );
 
         $this->artisan('demo-data:validate-profile')->assertSuccessful();
+        $this->assertSame(1, Category::query()->count(), 'Profile validation must not persist factory relationships.');
+
         $this->artisan('demo-data:generate', ['--dry-run' => true])->assertSuccessful();
+        $this->assertSame(1, Category::query()->count(), 'A dry run must not persist nested factory relationships.');
+        $this->assertSame(0, Product::query()->count());
+
         $this->artisan('demo-data:generate')->assertSuccessful();
 
         $firstRun = DemoDataRun::query()->latest('id')->firstOrFail();
 
         $this->assertSame('completed', $firstRun->status);
         $this->assertSame('gemini', $firstRun->provider);
-        $this->assertSame(3, Category::query()->count() - 1);
+        $this->assertSame(4, Category::query()->count());
         $this->assertSame(5, Product::query()->count());
 
         foreach (Product::query()->get() as $product) {
