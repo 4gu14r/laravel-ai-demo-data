@@ -94,13 +94,24 @@ class PackageConsumerIntegrationTest extends TestCase
         $externalProduct = Product::factory()->create([
             'category_id' => $trackedCategory->model_id,
         ]);
+        $externalChildCategory = Category::factory()->create([
+            'parent_id' => $trackedCategory->model_id,
+        ]);
 
         $this->artisan('demo-data:clear', ['--run' => $firstRun->getKey()])
             ->assertExitCode(1);
 
         $this->assertDatabaseHas('products', ['id' => $externalProduct->getKey()]);
+        $this->assertDatabaseHas('categories', ['id' => $externalChildCategory->getKey()]);
 
         $externalProduct->delete();
+
+        $this->artisan('demo-data:clear', ['--run' => $firstRun->getKey()])
+            ->assertExitCode(1);
+
+        $this->assertDatabaseHas('categories', ['id' => $externalChildCategory->getKey()]);
+
+        $externalChildCategory->delete();
 
         $this->artisan('demo-data:clear', ['--run' => $firstRun->getKey()])
             ->assertSuccessful();
