@@ -60,7 +60,7 @@ Clean one selected completed run:
 php artisan demo-data:clear --run=123
 ~~~
 
-Replace `123` with the run ID displayed by your own command. Cleanup only removes records and pivot links tracked for that run, and stops when it detects external foreign-key references. Side-effect records created by custom factory callbacks or observers are not automatically tracked.
+Replace `123` with the run ID displayed by your own command. Cleanup first runs each configured workflow's restoration hook, then removes Eloquent records and pivot links tracked for that run. It stops when it detects external foreign-key references. See the [workflow guide](docs/domain-workflows.md) for non-Eloquent effects and restoration requirements.
 
 ## Documentation
 
