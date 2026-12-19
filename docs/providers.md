@@ -1,5 +1,7 @@
 # AI providers
 
+For setup instructions and a full first-run workflow, see the [Getting Started guide](getting-started.md).
+
 ## Faker
 
 Faker is the default provider. It makes no network requests and requires no API key.
