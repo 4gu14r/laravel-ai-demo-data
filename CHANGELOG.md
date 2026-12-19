@@ -4,6 +4,9 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+- Added an opt-in `DemoDataSeeder` for Laravel's standard database seeding lifecycle.
+- Added a detailed step-by-step guide for generating Demo Data during `php artisan migrate:fresh --seed`.
+
 - Laravel package foundation and Composer auto-discovery.
 - Gemini-only structured AI generation; Laravel factories define model attributes and create persisted records.
 - Automatic factory, model, and database schema inspection so profiles do not require manually declared fields or types.

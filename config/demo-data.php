@@ -21,6 +21,10 @@ return [
         'cache_prefix' => 'laravel-ai-demo-data',
     ],
 
+    'seeding' => [
+        'enabled' => (bool) env('DEMO_DATA_SEEDING_ENABLED', false),
+    ],
+
     'safety' => [
         'allowed_environments' => ['local', 'testing'],
         'allow_production' => (bool) env('DEMO_DATA_ALLOW_PRODUCTION', false),

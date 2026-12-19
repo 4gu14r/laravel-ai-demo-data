@@ -52,7 +52,7 @@ jobs:
           APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan key:generate --force
           APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" GEMINI_API_KEY=consumer-test-key php artisan demo-data:install --no-interaction
 
-      - name: Run migrations and consumer integration test
+      - name: Run migrations and consumer integration tests
         working-directory: consumer-app
         env:
           APP_ENV: testing
@@ -60,4 +60,4 @@ jobs:
           DB_DATABASE: ${{ github.workspace }}/consumer-app/database/database.sqlite
         run: |
           php artisan migrate --force
-          php artisan test tests/Feature/PackageConsumerIntegrationTest.php
+          php artisan test tests/Feature

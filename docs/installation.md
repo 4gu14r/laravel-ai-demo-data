@@ -2,6 +2,8 @@
 
 For the complete first-time workflow, including factory discovery, profile setup, preview, generation, and cleanup, start with the **[Getting Started guide](getting-started.md)**.
 
+To connect Demo Data to Laravel's `migrate:fresh --seed` workflow, follow the **[Laravel database seeding guide](laravel-seeding.md)**.
+
 ## Requirements
 
 - PHP 8.2+
@@ -78,6 +80,7 @@ php artisan vendor:publish --tag=demo-data-config
 | `DEMO_DATA_MODEL_PATH` | Model scan directory | `app/Models` |
 | `DEMO_DATA_MODEL_NAMESPACE` | Model namespace | `App\\Models` |
 | `DEMO_DATA_PROFILE_PATH` | Default profile path | `config/demo-data-profile.php` |
+| `DEMO_DATA_SEEDING_ENABLED` | Allow the package seeder to generate data when called from `DatabaseSeeder` | `false` |
 | `DEMO_DATA_ALLOW_PRODUCTION` | Explicitly allow non-local execution | `false` |
 
 Gemini free-tier availability and quotas depend on Google's current account eligibility, model access, region, and policies. Usage is not unlimited. This package does not enable billing or silently switch to paid usage.

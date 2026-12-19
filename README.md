@@ -8,7 +8,7 @@ The package inspects your Eloquent models and factory definitions. Gemini interp
 
 ## Getting started
 
-New to the package? Follow the **[step-by-step Getting Started guide](docs/getting-started.md)**.
+New to the package? Follow the **[step-by-step Getting Started guide](docs/getting-started.md)**. To generate demo records during Laravel's standard seed lifecycle, see the **[Laravel database seeding guide](docs/laravel-seeding.md)**.
 
 The basic workflow is:
 
@@ -63,6 +63,7 @@ Replace `123` with the run ID displayed by your own command. Cleanup only remove
 ## Documentation
 
 - [Getting started: complete step-by-step guide](docs/getting-started.md)
+- [Laravel database seeding: generate data during `migrate:fresh --seed`](docs/laravel-seeding.md)
 - [Installation and configuration reference](docs/installation.md)
 - [Gemini generation and response cache](docs/providers.md)
 - [Factory-driven profiles and relationships](docs/profiles.md)

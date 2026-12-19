@@ -70,7 +70,7 @@ Run the normal Laravel migration command:
 php artisan migrate
 ~~~
 
-This applies pending application migrations and the package's three run-tracking migrations. Do not use `migrate:fresh` for this setup; it deletes all tables and data in the selected database.
+This applies pending application migrations and the package's three run-tracking migrations. Do not use `migrate:fresh` on a database containing data you need to keep. If you intentionally want Laravel to rebuild a disposable development database and generate Demo Data during the standard seed lifecycle, follow the **[Laravel database seeding guide](laravel-seeding.md)**.
 
 Now discover your models:
 
@@ -288,6 +288,7 @@ Try a smaller `DEMO_DATA_BATCH_SIZE`, clearer model-level context, or optional f
 
 ## More documentation
 
+- [Laravel database seeding: integrate with `migrate:fresh --seed`](laravel-seeding.md)
 - [Installation and configuration](installation.md)
 - [Gemini generation and response cache](providers.md)
 - [Factory-driven profiles and relationships](profiles.md)
