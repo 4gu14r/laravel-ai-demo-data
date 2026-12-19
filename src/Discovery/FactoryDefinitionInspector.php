@@ -135,7 +135,8 @@ class FactoryDefinitionInspector
         $table = $model->getTable();
 
         if (! $schema->hasTable($table)) {
-            throw new InvalidArgumentException("Table '{$table}' for {$model::class} does not exist.");
+            $modelClass = $model::class;
+            throw new InvalidArgumentException("Table '{$table}' for {$modelClass} does not exist.");
         }
 
         $rawColumns = method_exists($schema, 'getColumns')
