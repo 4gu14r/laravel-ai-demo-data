@@ -211,7 +211,7 @@ foreach ($snapshots as $snapshot) {
 }
 ~~~
 
-The context is scoped by the configured model/workflow, so each workflow reads its own remembered values.
+The context is scoped by the configured model/workflow, so each workflow reads its own remembered values. Store only the minimum values required for restoration; do not put credentials, payment secrets, or unnecessary personal data into run metadata.
 
 ### Track custom many-to-many links
 
