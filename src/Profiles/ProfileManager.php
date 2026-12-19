@@ -19,10 +19,9 @@ use InvalidArgumentException;
 
 class ProfileManager
 {
-    private const FIELD_TYPES = ['string', 'integer', 'number', 'boolean', 'date', 'date-time'];
     private const RELATION_TYPES = ['belongs_to', 'has_one', 'has_many', 'belongs_to_many', 'morph_to', 'morph_one', 'morph_many'];
 
-    /**
+    public function __construct(private readonly FactoryDefinitionInspector $factories) {}\n\n    /**
      * @param array<string, mixed> $discovery
      * @return array<string, mixed>
      */
@@ -33,12 +32,14 @@ class ProfileManager
         foreach (($discovery['models'] ?? []) as $class => $metadata) {
             $models[$class] = [
                 'count' => 0,
-                'fields' => [],
+                'context' => '',
                 'fixed' => [],
+                'field_instructions' => [],
                 'exclude' => array_keys($metadata['excluded_fields'] ?? []),
                 'factory_states' => [],
                 'relationships' => [],
-                'suggested_fields' => $metadata['suggested_fields'] ?? [],
+                'discovered_factory' => $metadata['factory']['class'] ?? null,
+                'discovered_attributes' => array_keys($metadata['factory']['attributes'] ?? []),
                 'discovered_relationships' => $metadata['relationships'] ?? [],
             ];
         }
@@ -51,7 +52,7 @@ class ProfileManager
      */
     public function toPhp(array $profile): string
     {
-        return "<?php\n\n// Review this profile before enabling any generated fields.\n// suggested_fields and discovered_relationships are informational only.\n\nreturn "
+        return "<?php\n\n// Set count to a positive integer to generate records.\n// Gemini automatically inspects each model's Laravel factory definition.\n// No per-field list or type declaration is required.\n\nreturn "
             .var_export($profile, true)
             .";\n";
     }
@@ -103,28 +104,32 @@ class ProfileManager
                 $errors[] = "{$class}: count must be a non-negative integer.";
             }
 
-            $fields = $settings['fields'] ?? [];
-            if (! is_array($fields)) {
-                $errors[] = "{$class}: fields must be an associative array.";
+            $factory = $this->factories->inspect($model, $settings);
+
+            if (($settings['count'] ?? 0) > 0) {
+                if (! $factory['available']) {
+                    $errors[] = $factory['error'] ?? "{$class}: a working Laravel factory is required.";
+                } elseif ($factory['attributes'] === [] && ($settings['fixed'] ?? []) === []) {
+                    $errors[] = "{$class}: the factory has no eligible scalar attributes for Gemini. Add safe scalar columns to definition() or provide fixed values.";
+                }
+            }
+
+            $fieldInstructions = $settings['field_instructions'] ?? [];
+            if (! is_array($fieldInstructions)) {
+                $errors[] = "{$class}: field_instructions must be an associative array of attribute names and instructions.";
             } else {
-                foreach ($fields as $name => $definition) {
-                    if (! is_string($name) || ! in_array($name, $columns, true)) {
-                        $errors[] = "{$class}: generated field '{$name}' is not a table column.";
-                        continue;
-                    }
-
-                    $reason = $this->sensitiveFieldReason($name, $class);
-                    if ($reason !== null) {
-                        $errors[] = "{$class}: generated field '{$name}' is excluded by default ({$reason}).";
-                        continue;
-                    }
-
-                    if (! is_array($definition)
-                        || ! isset($definition['type'])
-                        || ! in_array($definition['type'], self::FIELD_TYPES, true)) {
-                        $errors[] = "{$class}: field '{$name}' must declare a supported generation type.";
+                foreach ($fieldInstructions as $name => $instruction) {
+                    if (! is_string($name) || ! isset($factory['attributes'][$name])) {
+                        $errors[] = "{$class}: field instruction '{$name}' does not match an eligible attribute in the Laravel factory definition.";
+                    } elseif (! is_string($instruction)) {
+                        $errors[] = "{$class}: field instruction for '{$name}' must be a string.";
                     }
                 }
+            }
+
+            $context = $settings['context'] ?? '';
+            if (! is_string($context)) {
+                $errors[] = "{$class}: context must be a string.";
             }
 
             $fixed = $settings['fixed'] ?? [];
