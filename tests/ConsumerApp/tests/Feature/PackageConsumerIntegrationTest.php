@@ -102,7 +102,7 @@ class PackageConsumerIntegrationTest extends TestCase
         );
 
         $this->artisan('demo-data:validate-profile')->assertSuccessful();
-        $this->artisan('demo-data:generate --dry-run')->assertSuccessful();
+        $this->artisan('demo-data:generate', ['--dry-run' => true])->assertSuccessful();
         $this->artisan('demo-data:generate')->assertSuccessful();
 
         $firstRun = DemoDataRun::query()->latest('id')->firstOrFail();
