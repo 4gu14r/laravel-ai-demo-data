@@ -1,12 +1,11 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
     "name": "4gu14r/laravel-ai-demo-data",
-    "description": "Generate realistic, schema-aware demo data for Laravel applications using AI or Faker.",
+    "description": "Generate realistic, schema-aware demo data for Laravel applications using Google Gemini and Laravel factories.",
     "type": "library",
     "license": "MIT",
     "require": {
         "php": "^8.2",
-        "fakerphp/faker": "^1.23",
         "illuminate/console": "^12.0 || ^13.0",
         "illuminate/database": "^12.0 || ^13.0",
         "illuminate/http": "^12.0 || ^13.0",
