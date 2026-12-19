@@ -6,6 +6,7 @@ namespace Aguiar\LaravelAiDemoData\Discovery;
 
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
+use DateTimeInterface;
 use InvalidArgumentException;
 use Throwable;
 
@@ -48,7 +49,21 @@ class FactoryDefinitionInspector
                 return $this->unavailable("The factory() method on {$modelClass} did not return a Laravel factory.");
             }
 
-            $definition = $factory->definition();
+            foreach ((array) ($settings['factory_states'] ?? []) as $state) {
+                if (! is_string($state) || ! method_exists($factory, $state)) {
+                    return $this->unavailable("Factory state '{$state}' does not exist on the factory for {$modelClass}.");
+                }
+
+                $factory = $factory->{$state}();
+
+                if (! $factory instanceof Factory) {
+                    return $this->unavailable("Factory state '{$state}' for {$modelClass} did not return a Laravel factory.");
+                }
+            }
+
+            // raw() resolves the definition and selected state callbacks without
+            // creating or persisting an Eloquent model.
+            $definition = $factory->raw();
 
             if (! is_array($definition) || $definition === []) {
                 return $this->unavailable("The factory definition for {$modelClass} is empty. Add scalar attributes to its definition() method.");
@@ -88,7 +103,7 @@ class FactoryDefinitionInspector
 
                 // Relations, nested factories, closures, arrays, and objects are
                 // factory-managed values, not scalar content for Gemini to invent.
-                if ($sample !== null && ! is_scalar($sample)) {
+                if ($sample !== null && ! is_scalar($sample) && ! $sample instanceof DateTimeInterface) {
                     $skipped[$name] = 'non-scalar factory value; left to Laravel';
                     continue;
                 }
