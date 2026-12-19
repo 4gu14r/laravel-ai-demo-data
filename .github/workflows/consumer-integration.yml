@@ -1,0 +1,63 @@
+name: Consumer application integration
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consumer:
+    name: Laravel ${{ matrix.laravel }} consumer / PHP 8.3
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        laravel: ['12.0', '13.0']
+
+    steps:
+      - name: Checkout package
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+
+      - name: Create a clean Laravel application
+        run: composer create-project "laravel/laravel:^${{ matrix.laravel }}" consumer-app --no-interaction --prefer-dist
+
+      - name: Install this package from the checkout
+        working-directory: consumer-app
+        run: |
+          composer config repositories.laravel-ai-demo-data path ../
+          composer require 4gu14r/laravel-ai-demo-data:@dev --no-interaction --prefer-dist
+
+      - name: Add isolated consumer fixtures
+        run: |
+          cp -R tests/ConsumerApp/app/. consumer-app/app/
+          cp -R tests/ConsumerApp/database/. consumer-app/database/
+          cp -R tests/ConsumerApp/tests/. consumer-app/tests/
+
+      - name: Configure SQLite and Faker
+        working-directory: consumer-app
+        run: |
+          touch database/database.sqlite
+          APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan key:generate --force
+          APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite" php artisan demo-data:install --provider=faker
+
+      - name: Run migrations and consumer integration test
+        working-directory: consumer-app
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ${{ github.workspace }}/consumer-app/database/database.sqlite
+        run: |
+          php artisan migrate --force
+          php artisan test tests/Feature/PackageConsumerIntegrationTest.php
