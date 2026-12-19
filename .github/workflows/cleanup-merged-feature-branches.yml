@@ -20,16 +20,23 @@ jobs:
         run: |
           set -euo pipefail
 
-          branches="$(gh api --paginate "repos/${GH_REPOSITORY}/pulls?state=closed&base=develop&per_page=100" \
+          merged_branches="$(gh api --paginate "repos/${GH_REPOSITORY}/pulls?state=closed&base=develop&per_page=100" \
             --jq '.[] | select(.merged_at != null and .head.repo != null and .head.repo.full_name == env.GH_REPOSITORY and (.head.ref | startswith("feature/"))) | .head.ref' | sort -u)"
 
-          if [[ -z "${branches}" ]]; then
+          existing_branches="$(gh api --paginate "repos/${GH_REPOSITORY}/branches?per_page=100" --jq '.[].name')"
+
+          if [[ -z "${merged_branches}" ]]; then
             echo "No merged feature branches to delete."
             exit 0
           fi
 
           while IFS= read -r branch_name; do
             [[ -n "${branch_name}" ]] || continue
-            echo "Deleting merged branch: ${branch_name}"
-            gh api --method DELETE "repos/${GH_REPOSITORY}/git/refs/heads/${branch_name}"
-          done <<< "${branches}"
+
+            if grep -Fqx -- "${branch_name}" <<< "${existing_branches}"; then
+              echo "Deleting merged branch: ${branch_name}"
+              gh api --method DELETE "repos/${GH_REPOSITORY}/git/refs/heads/${branch_name}"
+            else
+              echo "Skipping already-deleted branch: ${branch_name}"
+            fi
+          done <<< "${merged_branches}"
