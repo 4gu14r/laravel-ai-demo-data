@@ -78,7 +78,7 @@ class DataGenerationServiceTest extends TestCase
                 && str_contains($prompt, DemoProduct::class)
                 && str_contains($prompt, 'DemoProductFactory')
                 && str_contains($prompt, 'sale_price')
-                && str_contains($prompt, 'decimal');
+                && str_contains($prompt, 'factory default PHP type');
         });
 
         $this->assertSame(0, DB::connection('sqlite')->table('demo_products')->count());
