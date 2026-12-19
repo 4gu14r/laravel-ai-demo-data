@@ -184,6 +184,22 @@ class ModelDiscoveryAndProfileTest extends TestCase
         }
     }
 
+    public function test_profile_validation_requires_a_factory_for_selected_models(): void
+    {
+        $profile = [
+            'models' => [
+                DemoComment::class => [
+                    'count' => 2,
+                ],
+            ],
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('must use Laravel\'s HasFactory trait');
+
+        app(ProfileManager::class)->validate($profile);
+    }
+
     public function test_profile_validation_rejects_circular_model_dependencies(): void
     {
         $profile = [
