@@ -67,7 +67,7 @@ class DataGenerationService
 
         $batchSize = max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
         $providerName = 'gemini';
-        $provider = $this->providers->resolve($providerName);
+        $provider = $this->providers->resolve();
         $generated = [];
         $offset = 0;
         $batchIndex = 0;
