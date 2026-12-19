@@ -8,46 +8,81 @@ use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use App\Models\Category;
 use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class PackageConsumerIntegrationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_a_clean_laravel_application_can_generate_and_safely_clean_faker_data(): void
+    public function test_a_clean_laravel_application_generates_and_safely_cleans_gemini_factory_data(): void
     {
-        config()->set('demo-data.provider', 'faker');
-        config()->set('demo-data.faker.seed', 20261219);
+        config()->set('demo-data.gemini.api_key', 'consumer-test-key');
+        config()->set('demo-data.generation.cache', false);
+
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $count = (int) ($request['generationConfig']['responseSchema']['properties']['records']['maxItems'] ?? 1);
+            $records = [];
+
+            for ($index = 0; $index < $count; $index++) {
+                $record = [];
+
+                foreach ($properties as $name => $definition) {
+                    $record[$name] = match ($definition['type'] ?? 'STRING') {
+                        'INTEGER' => $index + 1,
+                        'NUMBER' => 19.90 + $index,
+                        'BOOLEAN' => true,
+                        default => 'Gemini catalog item '.$index,
+                    };
+                }
+
+                $records[] = $record;
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
 
         $originalCategory = Category::factory()->create();
 
-        $this->artisan('demo-data:install', ['--provider' => 'faker'])
+        $this->artisan('demo-data:install', ['--no-interaction' => true])
             ->assertSuccessful();
 
         $this->artisan('demo-data:discover')
-            ->assertSuccessful();
+            ->assertSuccessful()
+            ->expectsOutputToContain('Models with Laravel factories: 2');
 
         $profile = [
             'name' => 'consumer-catalog',
-            'context' => 'A disposable consumer application integration test.',
+            'context' => 'A small fictitious retail catalog for a consumer application integration test.',
             'models' => [
                 Category::class => [
                     'count' => 3,
-                    'fields' => [
-                        'name' => ['type' => 'string', 'faker' => 'word', 'max_length' => 80],
-                    ],
+                    'context' => 'Fictitious product categories.',
                     'fixed' => [],
                     'exclude' => [],
+                    'field_instructions' => [
+                        'name' => 'Use concise fictitious category names.',
+                    ],
                     'factory_states' => [],
                     'relationships' => [],
                 ],
                 Product::class => [
                     'count' => 5,
-                    'fields' => [
-                        'name' => ['type' => 'string', 'faker' => 'product_name', 'max_length' => 120],
-                    ],
+                    'context' => 'Fictitious packaged retail products.',
                     'fixed' => [],
                     'exclude' => [],
+                    'field_instructions' => [
+                        'name' => 'Use realistic fictitious product names.',
+                    ],
                     'factory_states' => [],
                     'relationships' => [
                         'category' => [
@@ -67,11 +102,13 @@ class PackageConsumerIntegrationTest extends TestCase
         );
 
         $this->artisan('demo-data:validate-profile')->assertSuccessful();
+        $this->artisan('demo-data:generate --dry-run')->assertSuccessful();
         $this->artisan('demo-data:generate')->assertSuccessful();
 
         $firstRun = DemoDataRun::query()->latest('id')->firstOrFail();
 
         $this->assertSame('completed', $firstRun->status);
+        $this->assertSame('gemini', $firstRun->provider);
         $this->assertSame(3, Category::query()->count() - 1);
         $this->assertSame(5, Product::query()->count());
 
