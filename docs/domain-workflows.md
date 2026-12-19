@@ -1,0 +1,274 @@
+# Application domain workflows and aggregate generation
+
+Laravel AI Demo Data uses two complementary creation paths:
+
+1. **Factory lifecycle:** for records that can be created by an ordinary Laravel factory.
+2. **Application workflow:** for aggregates that must go through your existing services, builders, actions, calculations, and domain rules.
+
+The package does not guess which application methods to call. Your factory declares the structured inputs and the application explicitly declares the workflow that knows how to use them.
+
+## 1. Default Factory lifecycle
+
+A model with a working Laravel factory can use the default path. The package inspects the factory's real `definition()`, asks Gemini to generate eligible scalar values, and calls:
+
+~~~php
+$factory->create($generatedAttributes);
+~~~
+
+Laravel remains responsible for creating the model. Factory states and callbacks, Eloquent model events, observers, casts, and mutators run through the normal lifecycle.
+
+The package also listens for Eloquent `created` events while a generation run is active. Newly created models from factory relationships, `afterCreating` callbacks, observers, and services are added to the same run history when they use the run's database connection.
+
+A model does not need AI-generated fields to use this path. If every factory attribute is excluded, non-scalar, or otherwise ineligible, the package calls the factory with an empty override array. The factory's defaults and callbacks still run; Gemini is not called for that model.
+
+## 2. When a Factory is not enough
+
+Some data is not a single model row. Consider an order:
+
+- The order header is persisted.
+- Each line is created through an item builder.
+- Combos may expand into component lines.
+- Prices and subtotals are recalculated using application rules.
+- Stock is adjusted through observers or domain services.
+- Audit rows may be written.
+
+Those rules may live in services and builders rather than in a factory. Creating `Order` and `OrderItem` directly would bypass the behavior that makes the application correct.
+
+For this case, the factory implements `ProvidesDemoDataPayload`. It declares the additional structured values Gemini must provide and identifies an application-owned `DemoDataWorkflow`.
+
+## 3. Declare structured inputs on the factory
+
+Example factory:
+
+~~~php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Database\Factories;
+
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
+use App\Models\Order;
+use App\Workflows\GenerateDemoOrder;
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+class OrderFactory extends Factory implements ProvidesDemoDataPayload
+{
+    protected $model = Order::class;
+
+    public function definition(): array
+    {
+        return [
+            'reference' => fake()->bothify('ORD-####'),
+            'status' => 'draft',
+        ];
+    }
+
+    public function demoDataPayloadSchema(): array
+    {
+        return [
+            'items' => [
+                'type' => 'array',
+                'description' => 'Order lines to submit to the application's order workflow.',
+                'min_items' => 1,
+                'max_items' => 20,
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'product_description' => [
+                            'type' => 'string',
+                            'description' => 'A fictitious product description used to find a suitable product.',
+                        ],
+                        'quantity' => [
+                            'type' => 'integer',
+                            'description' => 'A positive item quantity.',
+                        ],
+                        'unit_price' => [
+                            'type' => 'number',
+                            'description' => 'A plausible fictitious unit price in BRL.',
+                        ],
+                    ],
+                    'required' => ['product_description', 'quantity', 'unit_price'],
+                ],
+            ],
+        ];
+    }
+
+    public function demoDataWorkflow(): string
+    {
+        return GenerateDemoOrder::class;
+    }
+}
+~~~
+
+The normal `definition()` remains the source of truth for real model columns such as `reference` and `status`.
+
+The extra `items` payload is different: it is not a database column on the order header. It is structured input for the application's workflow. Supported payload types are:
+
+| Type | Meaning |
+|---|---|
+| `string`, `integer`, `number`, `boolean` | Scalar JSON values |
+| `date`, `date-time` | Valid date or date-time strings |
+| `object` | Named nested properties with optional `required` list |
+| `array` | A list of values described by an `items` schema |
+
+Array definitions can use `min_items` and `max_items`. An object requires a `properties` map and can define its required property names. Top-level payload entries are required by default; set `required => false` for an optional entry.
+
+The package converts the factory-owned schema to Gemini's structured response schema and recursively validates the generated payload before persisting anything. Unknown keys, missing required values, wrong value types, and invalid array lengths are rejected.
+
+The schema describes fictitious demo inputs. Never request real credentials, payment data, personal details, or other sensitive values.
+
+## 4. Implement the application workflow
+
+The workflow belongs to the Laravel application, not to this package. Its job is to call the same services, builders, actions, and domain APIs the application uses during normal operation.
+
+~~~php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Workflows;
+
+use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
+use App\Services\OrderCreationService;
+
+class GenerateDemoOrder implements DemoDataWorkflow
+{
+    public function __construct(
+        private readonly OrderCreationService $orders,
+    ) {}
+
+    public function persist(array $payload, DemoDataRunContext $context): void
+    {
+        // Delegate to the real application workflow. Do not duplicate its
+        // pricing, combo expansion, stock, or audit rules in this package.
+        $this->orders->create([
+            'reference' => $payload['reference'],
+            'items' => $payload['items'],
+        ]);
+
+        // If the application workflow changed pre-existing records, remember
+        // the original state before making the change. In a real workflow,
+        // capture this immediately before the application's service updates it.
+        // $context->remember('inventory_snapshot', [...]);
+    }
+
+    public function cleanup(DemoDataRunContext $context): void
+    {
+        // Restore changes made to records that existed before this demo run.
+        // Records created by the workflow are deleted automatically from the
+        // run tracker after this method returns.
+        // $snapshot = $context->recalled('inventory_snapshot');
+    }
+}
+~~~
+
+The method signature is deliberately small:
+
+- `persist(array $payload, DemoDataRunContext $context)` receives one validated generated payload and the current run context.
+- `cleanup(DemoDataRunContext $context)` reverses changes made to pre-existing records.
+
+Laravel's container resolves the workflow, so constructor dependencies can use normal dependency injection.
+
+## 5. Use the run context for tracking and restoration
+
+All Eloquent models created during `persist()` are automatically tracked while the run is active, including records created indirectly by callbacks, observers, and services. The models must use the same database connection as the run.
+
+For rows inserted through a lower-level persistence API, load the exact model and explicitly register it:
+
+~~~php
+$createdRow = OrderAudit::query()->findOrFail($insertedId);
+$context->track($createdRow);
+~~~
+
+Only register rows that were created by the current run. Every model passed to `track()` becomes eligible for deletion during cleanup.
+
+### Remember changes to existing records
+
+The tracker cannot infer how to reverse business updates. Store the original values before the application changes them:
+
+~~~php
+$snapshots = $context->recalled('stock_snapshots', []);
+
+$snapshots[(string) $stock->getKey()] = [
+    'id' => $stock->getKey(),
+    'quantity' => $stock->quantity,
+];
+
+$context->remember('stock_snapshots', $snapshots);
+~~~
+
+Then restore those values in the workflow's `cleanup()` method:
+
+~~~php
+$snapshots = $context->recalled('stock_snapshots', []);
+
+foreach ($snapshots as $snapshot) {
+    Stock::query()
+        ->whereKey($snapshot['id'])
+        ->update(['quantity' => $snapshot['quantity']]);
+}
+~~~
+
+The context is scoped by the configured model/workflow, so each workflow reads its own remembered values. Store only the minimum values required for restoration; do not put credentials, payment secrets, or unnecessary personal data into run metadata.
+
+### Track custom many-to-many links
+
+If a workflow attaches a pivot association itself, record it after attaching:
+
+~~~php
+$order->tags()->attach($tag->getKey());
+$context->trackRelation($order, 'tags', $tag);
+~~~
+
+The owner must be a model created and tracked by the current run. The related model may be an existing row. Cleanup detaches only that recorded link.
+
+## 6. How cleanup works
+
+When you run:
+
+~~~bash
+php artisan demo-data:clear --run=123
+~~~
+
+The package:
+
+1. Invokes each workflow's `cleanup()` method in reverse workflow order.
+2. Detaches the many-to-many pivot links recorded for the run.
+3. Deletes every tracked Eloquent model in reverse creation order.
+4. Checks foreign-key references and stops rather than deleting data still referenced elsewhere.
+5. Marks the run as cleaned only after all steps succeed.
+
+Workflow cleanup runs inside the same database transaction as the tracked-row deletion. If a workflow cannot restore its previous state or a foreign-key safety check fails, the transaction is rolled back.
+
+## 7. Configure discovery and generation
+
+Run:
+
+~~~bash
+php artisan demo-data:discover
+~~~
+
+The generated profile automatically includes every discovered model with a usable factory:
+
+- `enabled => true`
+- `count => 1`
+- A discovered workflow class, when the factory implements `ProvidesDemoDataPayload`
+
+Models without a usable factory are omitted from the active configuration and shown as commented entries with the discovery reason.
+
+Review the counts before generating. Set `enabled => false` or `count => 0` to skip a model without deleting its configuration. Run `php artisan demo-data:validate-profile` before generation.
+
+## 8. Boundaries and safety
+
+The package intentionally does not:
+
+- Guess which controller, service, or builder should be executed.
+- Reflect over every application method and invoke methods by their names.
+- Reimplement inventory, pricing, accounting, order, or other domain rules.
+- Automatically reverse arbitrary changes made to pre-existing records.
+
+The application workflow must use the real application services and implement explicit restoration for any existing data it changes. Eloquent-created models are tracked automatically only on the run's database connection. Bulk inserts, raw SQL, external APIs, filesystem changes, messages, and other non-Eloquent effects are not automatically tracked or reversible; explicitly handle their cleanup in your workflow.
+
+Test generation and cleanup on a disposable local/testing database first. Keep the package's environment guard enabled and do not use it to seed live production data.

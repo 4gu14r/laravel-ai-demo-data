@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
 use Aguiar\LaravelAiDemoData\Exceptions\UnsafeCleanupException;
 use Aguiar\LaravelAiDemoData\Exceptions\UnsafeEnvironmentException;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
@@ -35,6 +36,21 @@ class DemoDataCleanupService
         }
 
         DB::connection($connectionName)->transaction(function () use ($run, $connectionName): void {
+            // Restore changes made to pre-existing records before deleting rows
+            // that were created as part of the run.
+            $workflowClasses = (array) ($run->metadata['workflow_classes'] ?? []);
+            foreach (array_reverse($workflowClasses, true) as $scope => $workflowClass) {
+                if (! is_string($workflowClass) || ! class_exists($workflowClass)
+                    || ! is_subclass_of($workflowClass, DemoDataWorkflow::class)) {
+                    throw new UnsafeCleanupException(
+                        "Recorded demo-data workflow '{$workflowClass}' is unavailable or no longer implements ".DemoDataWorkflow::class.". Cleanup stopped before deleting records.",
+                    );
+                }
+
+                $context = new DemoDataRunContext($run, $connectionName, (string) $scope);
+                app($workflowClass)->cleanup($context);
+            }
+
             $relations = $run->relations()->orderByDesc('id')->get();
 
             foreach ($relations as $tracked) {

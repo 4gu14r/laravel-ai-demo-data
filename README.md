@@ -15,7 +15,7 @@ The basic workflow is:
 1. Install the package as a development dependency.
 2. Run `php artisan demo-data:install` and configure your own Gemini API key.
 3. Run `php artisan migrate` and `php artisan demo-data:discover`.
-4. Set positive model counts in `config/demo-data-profile.php`. You do not need to list each field or describe its type.
+4. Review the generated `config/demo-data-profile.php`: factory-backed models are enabled with one record by default, while models without factories are shown as commented entries. Adjust counts or disable models as needed.
 5. Run `php artisan demo-data:validate-profile`, then `php artisan demo-data:generate --dry-run`.
 6. When the preview is correct, run `php artisan demo-data:generate`.
 
@@ -23,11 +23,13 @@ The basic workflow is:
 
 - **Laravel factories define the model structure.** The package inspects scalar attribute names and types from each factory's `definition()` and matches them to database columns.
 - **Gemini interprets the attributes and generates the values.** The model name, factory class, attribute names, database types, PHP types, and optional context help Gemini infer the business meaning.
-- **Generated values override factory defaults.** The package persists through Laravel's `Factory::create()`, so factory callbacks, Eloquent events, observers, casts, and mutators run normally.
+- **The default path preserves the Factory lifecycle.** Generated database attributes override factory defaults through Laravel's `Factory::create()`, so callbacks, Eloquent events, observers, casts, and mutators run normally. Complex aggregates can instead delegate persistence to an explicit application workflow.
 - **Sensitive and system-managed fields are excluded by default.** IDs, foreign keys, credentials, personal/contact details, and framework-managed timestamps are not sent to Gemini.
+- **Application workflows are supported explicitly.** Factories can declare nested structured payloads and the application workflow that calls its real services, builders, calculations, and domain rules.
+- **Creation side effects are tracked.** Eloquent models created by factories, callbacks, observers, and workflows are automatically added to the run history on the run's database connection.
 - **Generation runs are tracked.** You can inspect and clean up records by run ID.
 
-Factory defaults are inspected only for attribute names and PHP types; sample values are not sent to Gemini. Attributes excluded from AI generation continue to use the application's normal factory defaults. The package does not automatically execute controllers or service-layer workflows.
+Factory defaults are inspected only for attribute names and PHP types; sample values are not sent to Gemini. Attributes excluded from AI generation continue to use the application's normal factory defaults. The package never guesses which controller or service to execute. Complex application flows are connected explicitly through the `ProvidesDemoDataPayload` and `DemoDataWorkflow` contracts.
 
 ## Requirements
 
@@ -58,7 +60,7 @@ Clean one selected completed run:
 php artisan demo-data:clear --run=123
 ~~~
 
-Replace `123` with the run ID displayed by your own command. Cleanup only removes records and pivot links tracked for that run, and stops when it detects external foreign-key references. Side-effect records created by custom factory callbacks or observers are not automatically tracked.
+Replace `123` with the run ID displayed by your own command. Cleanup first runs each configured workflow's restoration hook, then removes Eloquent records and pivot links tracked for that run. It stops when it detects external foreign-key references. See the [workflow guide](docs/domain-workflows.md) for non-Eloquent effects and restoration requirements.
 
 ## Documentation
 
@@ -68,6 +70,7 @@ Replace `123` with the run ID displayed by your own command. Cleanup only remove
 - [Gemini generation and response cache](docs/providers.md)
 - [Factory-driven profiles and relationships](docs/profiles.md)
 - [Run history, safety, and cleanup](docs/safety-and-cleanup.md)
+- [Application domain workflows and aggregate generation](docs/domain-workflows.md)
 - [Release process](docs/release-process.md)
 
 ## Safety
@@ -79,11 +82,11 @@ Gemini free-tier availability and quotas depend on Google's current account, pro
 ## Limitations
 
 - Factory names and types do not encode every business rule; add model context or optional field instructions when Gemini needs more guidance.
-- Every generated model needs a working Laravel factory with eligible scalar attributes.
+- Every active model needs a working Laravel factory. A factory can run with no AI fields and use its own defaults and callbacks.
 - Relationship hints must match real Eloquent relationship methods.
 - One run currently supports models on the same database connection.
 - Circular required relationships need application-specific handling.
-- Records created indirectly by factory callbacks or observers are not automatically tracked as run items.
+- Eloquent-created side effects are tracked only when they use the run's database connection. Bulk inserts, raw SQL, external APIs, and filesystem changes require explicit application cleanup.
 - AI output is fictitious and is not a source of truth for real prices, inventory, tax, or financial data.
 - The package is not yet a stable 1.0 release.
 

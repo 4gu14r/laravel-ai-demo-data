@@ -108,20 +108,29 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame('belongs_to_many', $relationships['tags']['type']);
     }
 
-    public function test_discovery_profile_starts_disabled_and_records_factory_attributes(): void
+    public function test_discovery_profile_enables_factory_models_and_comments_models_without_factories(): void
     {
         $discovery = app(ModelDiscovery::class)->discover(
             dirname(__DIR__).'/Fixtures',
-            'Aguiar\LaravelAiDemoData\Tests\Fixtures',
+            'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures',
         );
 
-        $profile = app(ProfileManager::class)->fromDiscovery($discovery);
+        $manager = app(ProfileManager::class);
+        $profile = $manager->fromDiscovery($discovery);
         $product = $profile['models'][DemoProduct::class];
 
-        $this->assertSame(0, $product['count']);
+        $this->assertTrue($product['enabled']);
+        $this->assertSame(1, $product['count']);
         $this->assertArrayNotHasKey('fields', $product);
         $this->assertContains('name', $product['discovered_attributes']);
         $this->assertContains('password', $product['exclude']);
+        $this->assertArrayNotHasKey(DemoComment::class, $profile['models']);
+        $this->assertArrayHasKey(DemoComment::class, $profile['_discovered_without_factory']);
+
+        $generatedPhp = $manager->toPhp($profile);
+        $this->assertStringContainsString('DemoComment::class => [', $generatedPhp);
+        $this->assertStringContainsString("'enabled' => false", $generatedPhp);
+        $this->assertStringNotContainsString('_discovered_without_factory', $generatedPhp);
         $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count(), 'Building the starter profile must not create factory relationships.');
     }
 
@@ -146,20 +155,25 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame([DemoCategory::class, DemoProduct::class], $order);
     }
 
-    public function test_profile_validation_requires_an_explicit_target_for_morph_to_relations(): void
+    public function test_disabled_models_are_not_included_in_the_generation_order(): void
     {
         $profile = [
             'models' => [
                 DemoComment::class => [
+                    'enabled' => false,
                     'count' => 0,
                     'relationships' => [
                         'commentable' => ['type' => 'morph_to', 'model' => DemoProduct::class],
                     ],
                 ],
+                DemoCategory::class => [
+                    'enabled' => true,
+                    'count' => 1,
+                ],
             ],
         ];
 
-        $this->assertSame([DemoComment::class], app(ProfileManager::class)->validate($profile));
+        $this->assertSame([DemoCategory::class], app(ProfileManager::class)->validate($profile));
     }
 
     public function test_profile_validation_rejects_unknown_and_sensitive_factory_instructions(): void

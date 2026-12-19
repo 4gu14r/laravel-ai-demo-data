@@ -98,19 +98,6 @@ class DemoTag extends Model
     }
 }
 
-class DemoComment extends Model
-{
-    protected $connection = 'sqlite';
-    protected $table = 'demo_comments';
-    public $timestamps = false;
-    protected $guarded = [];
-
-    public function commentable(): MorphTo
-    {
-        return $this->morphTo();
-    }
-}
-
 class DemoProductFactory extends Factory
 {
     protected $model = DemoProduct::class;
@@ -129,6 +116,15 @@ class DemoProductFactory extends Factory
             $product->forceFill([
                 'name' => $product->name.' [afterCreating]',
             ])->save();
+        });
+    }
+
+    public function createStockAfterCreating(): static
+    {
+        return $this->afterCreating(function (DemoProduct $product): void {
+            DemoStock::factory()->create([
+                'product_id' => $product->getKey(),
+            ]);
         });
     }
 }

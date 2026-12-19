@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Discovery;
 
+use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
@@ -68,8 +70,8 @@ class FactoryDefinitionInspector
             $rawAttributes = new ReflectionMethod($factory, 'getRawAttributes');
             $definition = $rawAttributes->invoke($factory, null);
 
-            if (! is_array($definition) || $definition === []) {
-                return $this->unavailable("The factory definition for {$modelClass} is empty. Add scalar attributes to its definition() method.");
+            if (! is_array($definition)) {
+                return $this->unavailable("The factory definition for {$modelClass} must return an array.");
             }
 
             $columns = $this->columns($model);
@@ -135,10 +137,33 @@ class FactoryDefinitionInspector
                 ];
             }
 
+            $payloadSchema = [];
+            $workflowClass = null;
+
+            if ($factory instanceof ProvidesDemoDataPayload) {
+                $payloadSchema = $factory->demoDataPayloadSchema();
+                $workflowClass = $factory->demoDataWorkflow();
+
+                if (! is_array($payloadSchema)) {
+                    throw new InvalidArgumentException("The demo-data payload schema for {$modelClass} must be an array.");
+                }
+
+                if (! is_string($workflowClass)
+                    || ! class_exists($workflowClass)
+                    || ! is_subclass_of($workflowClass, DemoDataWorkflow::class)) {
+                    $factoryClass = $factory::class;
+                    throw new InvalidArgumentException(
+                        "The demo-data workflow declared by {$factoryClass} must implement ".DemoDataWorkflow::class.".",
+                    );
+                }
+            }
+
             return [
                 'available' => true,
                 'factory_class' => $factory::class,
                 'attributes' => $attributes,
+                'payload_schema' => $payloadSchema,
+                'workflow_class' => $workflowClass,
                 'skipped_attributes' => $skipped,
                 'error' => null,
             ];
@@ -251,6 +276,8 @@ class FactoryDefinitionInspector
             'available' => false,
             'factory_class' => null,
             'attributes' => [],
+            'payload_schema' => [],
+            'workflow_class' => null,
             'skipped_attributes' => [],
             'error' => $message,
         ];

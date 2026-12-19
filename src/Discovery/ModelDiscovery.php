@@ -142,6 +142,8 @@ class ModelDiscovery
                         'available' => $factory['available'],
                         'class' => $factory['factory_class'],
                         'attributes' => $factory['attributes'],
+                        'payload_schema' => $factory['payload_schema'] ?? [],
+                        'workflow_class' => $factory['workflow_class'] ?? null,
                         'skipped_attributes' => $factory['skipped_attributes'],
                         'error' => $factory['error'],
                     ],
