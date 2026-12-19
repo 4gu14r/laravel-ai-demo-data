@@ -8,7 +8,7 @@ The package inspects your Eloquent models and factory definitions. Gemini interp
 
 ## Getting started
 
-New to the package? Follow the **[step-by-step Getting Started guide](docs/getting-started.md)**. To generate demo records during Laravel's standard seed lifecycle, see the **[Laravel database seeding guide](docs/laravel-seeding.md)**.
+New to the package? Follow the **[step-by-step Getting Started guide](docs/getting-started.md)**. To build your first Factory-driven aggregate from an ordinary Laravel app, follow the **[first-time domain workflow walkthrough](docs/first-time-domain-workflow.md)**. To generate demo records during Laravel's standard seed lifecycle, see the **[Laravel database seeding guide](docs/laravel-seeding.md)**.
 
 The basic workflow is:
 
@@ -70,6 +70,7 @@ Replace `123` with the run ID displayed by your own command. Cleanup first runs 
 - [Gemini generation and response cache](docs/providers.md)
 - [Factory-driven profiles and relationships](docs/profiles.md)
 - [Run history, safety, and cleanup](docs/safety-and-cleanup.md)
+- [First-time walkthrough: from a Laravel app to your first aggregate](docs/first-time-domain-workflow.md)
 - [Application domain workflows and aggregate generation](docs/domain-workflows.md)
 - [Release process](docs/release-process.md)
 
