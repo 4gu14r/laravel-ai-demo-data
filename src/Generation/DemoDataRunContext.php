@@ -60,9 +60,10 @@ class DemoDataRunContext
             );
         }
 
+        $modelClass = $model::class;
         if ($model->getConnection()->getName() !== $this->connectionName) {
             throw new InvalidArgumentException(
-                "Tracked model {$model::class} must use database connection '{$this->connectionName}'.",
+                "Tracked model {$modelClass} must use database connection '{$this->connectionName}'.",
             );
         }
 
@@ -117,8 +118,10 @@ class DemoDataRunContext
         $relation = $owner->{$relationship}();
 
         if (! $relation instanceof BelongsToMany || $relation->getRelated()::class !== $related::class) {
+            $ownerClass = $owner::class;
+            $relatedClass = $related::class;
             throw new InvalidArgumentException(
-                "{$owner::class}::{$relationship} must be a belongs-to-many relationship targeting {$related::class}.",
+                "{$ownerClass}::{$relationship} must be a belongs-to-many relationship targeting {$relatedClass}.",
             );
         }
 
