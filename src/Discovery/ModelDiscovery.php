@@ -19,6 +19,8 @@ use Throwable;
 
 class ModelDiscovery
 {
+    public function __construct(private readonly FactoryDefinitionInspector $factories) {}
+
     private const CREDENTIAL_FIELDS = ['password', 'password_confirmation', 'remember_token', 'token', 'api_key', 'access_token', 'refresh_token', 'secret', 'client_secret', 'private_key', 'credential', 'credentials'];
     private const PERSONAL_FIELDS = ['email', 'phone', 'telephone', 'mobile', 'cpf', 'cnpj', 'ssn', 'birth', 'date_of_birth', 'address', 'postal_code', 'zip_code', 'ip_address'];
 
@@ -78,7 +80,6 @@ class ModelDiscovery
                     );
 
                 $columns = [];
-                $suggestedFields = [];
                 $excludedFields = [];
 
                 foreach ($rawColumns as $column) {
@@ -105,12 +106,21 @@ class ModelDiscovery
                         continue;
                     }
 
-                    if ($generationType !== null && ! str_ends_with(strtolower($name), '_id')) {
-                        $suggestedFields[$name] = [
-                            'type' => $generationType,
-                            'description' => "Suggested value for {$name}. Review and explicitly enable this field before generation.",
-                        ];
-                    }
+                }
+
+                $factory = $this->factories->inspect($model);
+                if (! $factory['available'] && is_string($factory['error'] ?? null)) {
+                    $warnings[] = $factory['error'];
+                }
+
+                $suggestedFields = [];
+                foreach (($factory['attributes'] ?? []) as $field => $definition) {
+                    $suggestedFields[$field] = [
+                        'type' => $definition['type'],
+                        'description' => $definition['description'] !== ''
+                            ? $definition['description']
+                            : "Gemini will infer the meaning of {$field} from the model and factory metadata.",
+                    ];
                 }
 
                 $foreignKeys = method_exists($schema, 'getForeignKeys') ? $schema->getForeignKeys($table) : [];
@@ -128,6 +138,13 @@ class ModelDiscovery
                         $foreignKeys,
                     ),
                     'relationships' => $this->inspectRelationships($model),
+                    'factory' => [
+                        'available' => $factory['available'],
+                        'class' => $factory['factory_class'],
+                        'attributes' => $factory['attributes'],
+                        'skipped_attributes' => $factory['skipped_attributes'],
+                        'error' => $factory['error'],
+                    ],
                     'suggested_fields' => $suggestedFields,
                     'excluded_fields' => $excludedFields,
                 ];
