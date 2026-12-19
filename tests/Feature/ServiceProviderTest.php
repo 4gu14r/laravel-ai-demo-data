@@ -10,7 +10,7 @@ class ServiceProviderTest extends TestCase
 {
     public function test_package_configuration_is_merged(): void
     {
-        $this->assertSame('faker', config('demo-data.provider'));
+        $this->assertNull(config('demo-data.provider'));
         $this->assertSame('gemini-3.8-flash', config('demo-data.gemini.model'));
         $this->assertSame(['local', 'testing'], config('demo-data.safety.allowed_environments'));
     }
