@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
 use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
-use Aguiar\LaravelAiDemoData\Models\DemoDataRunItem;
-use Aguiar\LaravelAiDemoData\Models\DemoDataRunRelation;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
@@ -79,6 +78,10 @@ class DemoDataPersister
             'metadata' => [
                 'model_order' => $order,
                 'profile_hash' => $profileHash,
+                'workflow_classes' => array_filter(array_map(
+                    static fn (array $settings): ?string => is_string($settings['workflow'] ?? null) ? $settings['workflow'] : null,
+                    $profile['models'] ?? [],
+                )),
             ],
             'started_at' => now(),
         ])->save();
@@ -97,64 +100,83 @@ class DemoDataPersister
                 $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $generationOptions);
             }
 
-            DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName): void {
-                $run->forceFill(['status' => 'persisting'])->save();
+            $context = new DemoDataRunContext($run, $connectionName);
+            app()->instance(DemoDataRunContext::class, $context);
 
-                /** @var array<string, array<int, Model>> $created */
-                $created = [];
+            try {
+                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context): void {
+                    $run->forceFill(['status' => 'persisting'])->save();
 
-                foreach ($order as $modelClass) {
-                    $created[$modelClass] = [];
+                    /** @var array<string, array<int, Model>> $created */
+                    $created = [];
 
-                    foreach ($payloads[$modelClass] as $attributes) {
-                        $attributes = $this->resolveBelongsToAttributes(
-                            $modelClass,
-                            $attributes,
-                            $profile['models'][$modelClass]['relationships'] ?? [],
-                            $created,
-                            $connectionName,
-                        );
+                    foreach ($order as $modelClass) {
+                        $created[$modelClass] = [];
+                        $settings = $profile['models'][$modelClass];
 
-                        $attributes = $this->resolveHasManyParentAttributes(
-                            $modelClass,
-                            $attributes,
-                            $profile['models'] ?? [],
-                            $created,
-                            $connectionName,
-                        );
+                        foreach ($payloads[$modelClass] as $payload) {
+                            $context->scope($modelClass);
+                            $workflowClass = $settings['workflow'] ?? null;
 
-                        // Let Laravel run the complete factory lifecycle. Generated attributes
-                        // are factory state overrides, while unspecified attributes still come
-                        // from the application's factory definition.
-                        $factory = $this->makeFactory($modelClass, $profile['models'][$modelClass]['factory_states'] ?? []);
-                        $model = $factory->connection($connectionName)->create($attributes);
+                            if (is_string($workflowClass) && $workflowClass !== '') {
+                                $workflow = app($workflowClass);
 
-                        if (! $model instanceof Model) {
-                            throw new InvalidArgumentException("The factory for {$modelClass} did not produce an Eloquent model.");
+                                if (! $workflow instanceof DemoDataWorkflow) {
+                                    throw new InvalidArgumentException(
+                                        "Workflow {$workflowClass} must implement ".DemoDataWorkflow::class.".",
+                                    );
+                                }
+
+                                $workflow->persist($payload, $context);
+                                $created[$modelClass] = $context->createdModels($modelClass);
+
+                                continue;
+                            }
+
+                            $attributes = $this->resolveBelongsToAttributes(
+                                $modelClass,
+                                $payload,
+                                $settings['relationships'] ?? [],
+                                $created,
+                                $connectionName,
+                            );
+
+                            $attributes = $this->resolveHasManyParentAttributes(
+                                $modelClass,
+                                $attributes,
+                                $profile['models'] ?? [],
+                                $created,
+                                $connectionName,
+                            );
+
+                            // Generated attributes override factory defaults. Laravel
+                            // still executes the complete Factory/Eloquent lifecycle.
+                            $factory = $this->makeFactory($modelClass, $settings['factory_states'] ?? []);
+                            $model = $factory->connection($connectionName)->create($attributes);
+
+                            if (! $model instanceof Model) {
+                                throw new InvalidArgumentException("The factory for {$modelClass} did not produce an Eloquent model.");
+                            }
+
+                            $created[$modelClass][] = $model;
+                            $created = $this->mergeTrackedModels($created, $context);
                         }
-
-                        $created[$modelClass][] = $model;
-
-                        $item = new DemoDataRunItem();
-                        $item->setConnection($connectionName);
-                        $item->forceFill([
-                            'run_id' => $run->getKey(),
-                            'model_class' => $modelClass,
-                            'model_id' => (string) $model->getKey(),
-                        ])->save();
                     }
-                }
 
-                $this->attachManyToManyRelationships($run, $profile['models'] ?? [], $created, $connectionName);
+                    $created = $this->mergeTrackedModels($created, $context);
+                    $this->attachManyToManyRelationships($profile['models'] ?? [], $created, $connectionName, $context);
 
-                $run->forceFill([
-                    'status' => 'completed',
-                    'completed_at' => now(),
-                    'metadata' => array_merge($run->metadata ?? [], [
-                        'model_counts' => array_map('count', $created),
-                    ]),
-                ])->save();
-            }, 3);
+                    $run->forceFill([
+                        'status' => 'completed',
+                        'completed_at' => now(),
+                        'metadata' => array_merge($run->metadata ?? [], [
+                            'model_counts' => array_map('count', $created),
+                        ]),
+                    ])->save();
+                }, 3);
+            } finally {
+                app()->forgetInstance(DemoDataRunContext::class);
+            }
         } catch (Throwable $exception) {
             $run->forceFill([
                 'status' => 'failed',
@@ -165,6 +187,28 @@ class DemoDataPersister
         }
 
         return $run->fresh(['items', 'relations']);
+    }
+
+    /**
+     * Include every model created during this run's Factory callbacks, observers,
+     * and custom workflows in dependency-aware relationship pools.
+     *
+     * @param array<string, array<int, Model>> $created
+     * @return array<string, array<int, Model>>
+     */
+    private function mergeTrackedModels(array $created, DemoDataRunContext $context): array
+    {
+        foreach ($context->createdModels() as $model) {
+            $class = $model::class;
+            $alreadyPresent = collect($created[$class] ?? [])
+                ->contains(fn (Model $existing): bool => (string) $existing->getKey() === (string) $model->getKey());
+
+            if (! $alreadyPresent) {
+                $created[$class][] = $model;
+            }
+        }
+
+        return $created;
     }
 
     /**
@@ -402,10 +446,10 @@ class DemoDataPersister
      * @param array<string, array<int, Model>> $created
      */
     private function attachManyToManyRelationships(
-        DemoDataRun $run,
         array $modelSettings,
         array $created,
         string $connectionName,
+        DemoDataRunContext $context,
     ): void {
         foreach ($modelSettings as $ownerClass => $settings) {
             foreach (($settings['relationships'] ?? []) as $name => $hint) {
@@ -453,16 +497,7 @@ class DemoDataPersister
 
                         $relation->attach($related->getKey());
 
-                        $tracking = new DemoDataRunRelation();
-                        $tracking->setConnection($connectionName);
-                        $tracking->forceFill([
-                            'run_id' => $run->getKey(),
-                            'owner_model' => $ownerClass,
-                            'owner_id' => (string) $owner->getKey(),
-                            'relation_name' => (string) $name,
-                            'related_model' => $relatedClass,
-                            'related_id' => $relatedId,
-                        ])->save();
+                        $context->trackRelation($owner, (string) $name, $related);
                     }
                 }
             }
