@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Discovery;
 
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
-use DateTimeInterface;
 use InvalidArgumentException;
 use Throwable;
 
