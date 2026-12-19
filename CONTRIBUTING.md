@@ -14,7 +14,7 @@ Tests use Orchestra Testbench and SQLite. CI uses mocked HTTP responses and does
 
 ## Run checks
 
-~~~bash
+~~~
 composer validate --strict
 composer format:check
 composer test
@@ -22,7 +22,7 @@ composer test
 
 Apply formatting locally with:
 
-~~~bash
+~~~
 composer format
 ~~~
 
@@ -34,4 +34,4 @@ composer format
 - Never commit API keys, `.env` files, real personal data, or database exports.
 - Do not merge feature work directly into `main`.
 - Wait for GitHub Actions to pass before merging into `develop`.
-- Delete the feature branch after a successful merge.
+- The cleanup workflow deletes merged `feature/*` branches after the merge push; maintain only `main` and `develop` as long-lived branches.
