@@ -4,17 +4,38 @@ Thanks for helping improve Laravel AI Demo Data.
 
 ## Local setup
 
+Use a current Composer 2.x release. Check the installed version first:
+
+~~~bash
+composer --version
+~~~
+
+When Composer was installed as a PHAR, update it to the latest stable 2.x release with:
+
+~~~bash
+composer self-update --2
+composer --version
+~~~
+
+If `self-update` is unavailable because Composer was installed through your operating system's package manager, update it through that same package manager instead.
+
+Clone the repository and install dependencies:
+
 ~~~bash
 git clone https://github.com/4gu14r/laravel-ai-demo-data.git
 cd laravel-ai-demo-data
 composer install
 ~~~
 
+This repository is a Composer library, so its root `composer.lock` is intentionally ignored. Composer resolves development dependencies from `composer.json` when you install them locally.
+
+The repository enforces LF line endings for text files through `.gitattributes`. Keep the existing `.editorconfig` enabled in your editor so newly created files follow the same convention.
+
 Tests use Orchestra Testbench and SQLite. CI uses mocked HTTP responses and does not require a real Gemini API key.
 
 ## Run checks
 
-~~~
+~~~bash
 composer validate --strict
 composer format:check
 composer test
@@ -22,7 +43,7 @@ composer test
 
 Apply formatting locally with:
 
-~~~
+~~~bash
 composer format
 ~~~
 
