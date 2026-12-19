@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use DateTimeImmutable;
@@ -17,10 +18,12 @@ class DataGenerationService
     public function __construct(
         private readonly AiProviderResolver $providers,
         private readonly ProfileManager $profiles,
+        private readonly FactoryDefinitionInspector $factories,
     ) {}
 
     /**
-     * Generate preview attributes for a model. This method never writes to the database.
+     * Generate preview attributes from the model's Laravel factory definition.
+     * This method never writes to the database.
      *
      * @param array<string, mixed> $profile
      * @param array<string, mixed> $options
@@ -35,36 +38,36 @@ class DataGenerationService
             throw new InvalidArgumentException("Model {$modelClass} is not configured in this demo-data profile.");
         }
 
-        $count = (int) $settings['count'];
+        $count = (int) ($settings['count'] ?? 0);
         if ($count === 0) {
             return [];
         }
 
-        $fields = $settings['fields'] ?? [];
         $fixed = $settings['fixed'] ?? [];
-
-        if (! is_array($fields) || ! is_array($fixed)) {
-            throw new InvalidArgumentException("The fields and fixed settings for {$modelClass} must be arrays.");
+        if (! is_array($fixed)) {
+            throw new InvalidArgumentException("The fixed settings for {$modelClass} must be an array.");
         }
 
-        $overlap = array_intersect(array_keys($fields), array_keys($fixed));
-        if ($overlap !== []) {
+        $factory = $this->factories->inspect($modelClass, $settings);
+        if (! $factory['available']) {
+            throw new InvalidArgumentException((string) ($factory['error'] ?? "A Laravel factory is required for {$modelClass}."));
+        }
+
+        $fields = $factory['attributes'];
+        if ($fields === []) {
+            if ($fixed !== []) {
+                return array_fill(0, $count, $fixed);
+            }
+
             throw new InvalidArgumentException(
-                'A field cannot be both AI-generated and fixed: '.implode(', ', $overlap),
+                "No eligible scalar attributes were found in the Laravel factory for {$modelClass}. "
+                ."Add the fields you want Gemini to generate to the factory definition(), or provide fixed values in the profile.",
             );
         }
 
-        if ($fields === []) {
-            if ($fixed === []) {
-                throw new InvalidArgumentException("No fields are enabled for {$modelClass}. Add fields to the profile before generating records.");
-            }
-
-            return array_fill(0, $count, $fixed);
-        }
-
         $batchSize = max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
-        $providerName = strtolower((string) ($options['provider'] ?? config('demo-data.provider', 'faker')));
-        $provider = $this->providers->resolve($providerName);
+        $providerName = 'gemini';
+        $provider = $this->providers->resolve();
         $generated = [];
         $offset = 0;
         $batchIndex = 0;
@@ -77,19 +80,16 @@ class DataGenerationService
                 $modelClass,
                 $settings,
                 $fields,
+                $factory,
                 $currentBatchSize,
                 $batchIndex,
             );
 
             $providerOptions = array_merge($options, [
                 'record_count' => $currentBatchSize,
-                'field_definitions' => $fields,
+                'factory_class' => $factory['factory_class'],
             ]);
             unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only']);
-
-            if (array_key_exists('seed', $options) || config('demo-data.faker.seed') !== null) {
-                $providerOptions['seed'] = (int) ($options['seed'] ?? config('demo-data.faker.seed')) + $offset;
-            }
 
             $data = $this->getPayload(
                 $providerName,
@@ -128,28 +128,18 @@ class DataGenerationService
                 'integer' => 'INTEGER',
                 'number' => 'NUMBER',
                 'boolean' => 'BOOLEAN',
-                default => throw new InvalidArgumentException("Unsupported generation type for field {$name}."),
+                default => throw new InvalidArgumentException("Unsupported generation type for factory attribute {$name}."),
             };
+
+            $description = (string) ($definition['description'] ?? '');
+            if ($description === '') {
+                $description = "Infer the business meaning of {$name} from its model and factory context. Generate a realistic fictitious value.";
+            }
 
             $property = [
                 'type' => $type,
-                'description' => (string) ($definition['description'] ?? "Generate a realistic value for {$name}."),
+                'description' => $description,
             ];
-
-            if (isset($definition['enum']) && is_array($definition['enum']) && $definition['enum'] !== []) {
-                if ($type === 'STRING') {
-                    $enum = array_values(array_filter($definition['enum'], static fn ($value): bool => is_string($value) && $value !== ''));
-                    if ($enum !== []) {
-                        $property['enum'] = $enum;
-                    }
-                }
-            }
-
-            foreach (['minimum', 'maximum'] as $constraint) {
-                if (isset($definition[$constraint]) && in_array($type, ['INTEGER', 'NUMBER'], true)) {
-                    $property[$constraint] = $definition[$constraint];
-                }
-            }
 
             if ($definition['type'] === 'date') {
                 $property['format'] = 'date';
@@ -158,10 +148,7 @@ class DataGenerationService
             }
 
             $properties[$name] = $property;
-
-            if (($definition['required'] ?? true) === true) {
-                $required[] = $name;
-            }
+            $required[] = $name;
         }
 
         return [
@@ -186,49 +173,56 @@ class DataGenerationService
      * @param array<string, mixed> $profile
      * @param array<string, mixed> $settings
      * @param array<string, mixed> $fields
+     * @param array<string, mixed> $factory
      */
     private function buildPrompt(
         array $profile,
         string $modelClass,
         array $settings,
         array $fields,
+        array $factory,
         int $count,
         int $batchIndex,
     ): string {
         $instructions = [];
 
         foreach ($fields as $name => $definition) {
-            $description = (string) ($definition['description'] ?? "Generate a realistic value for {$name}.");
-            $constraints = [];
+            $details = [
+                "type: {$definition['type']}",
+                "database type: {$definition['database_type']}",
+                "factory default PHP type: {$definition['factory_value_type']}",
+                'nullable: '.((bool) ($definition['nullable'] ?? false) ? 'yes' : 'no'),
+                'has database default: '.((bool) ($definition['has_default'] ?? false) ? 'yes' : 'no'),
+            ];
 
-            if (isset($definition['min_length'])) {
-                $constraints[] = 'minimum length '.$definition['min_length'];
-            }
-            if (isset($definition['max_length'])) {
-                $constraints[] = 'maximum length '.$definition['max_length'];
-            }
-            if (isset($definition['minimum'])) {
-                $constraints[] = 'minimum '.$definition['minimum'];
-            }
-            if (isset($definition['maximum'])) {
-                $constraints[] = 'maximum '.$definition['maximum'];
-            }
-            if (isset($definition['enum'])) {
-                $constraints[] = 'allowed values: '.implode(', ', $definition['enum']);
+            if (is_string($definition['model_cast'] ?? null) && $definition['model_cast'] !== '') {
+                $details[] = "Eloquent cast: {$definition['model_cast']}";
             }
 
-            $instructions[] = "- {$name} ({$definition['type']}): {$description}".($constraints !== [] ? ' Constraints: '.implode('; ', $constraints).'.' : '');
+            if (is_string($definition['column_comment'] ?? null) && $definition['column_comment'] !== '') {
+                $details[] = "database column comment: {$definition['column_comment']}";
+            }
+
+            $description = (string) ($definition['description'] ?? '');
+            $instructions[] = "- {$name} (".implode('; ', $details).')'
+                .($description !== '' ? ": {$description}" : ': infer its business meaning from the attribute name and model context.');
         }
 
-        $context = (string) ($settings['context'] ?? $profile['context'] ?? '');
-        $modelName = class_basename($modelClass);
+        $model = new $modelClass();
+        $context = trim((string) ($settings['context'] ?? $profile['context'] ?? ''));
+        $table = $model->getTable();
+        $factoryClass = (string) ($factory['factory_class'] ?? 'unknown');
 
-        return "Generate exactly {$count} realistic but fictitious demo records for the Laravel model {$modelName}. This is batch ".($batchIndex + 1).".\n"
+        return "Generate exactly {$count} realistic, coherent, fictitious demo records for the Laravel Eloquent model {$modelClass}. This is batch ".($batchIndex + 1).".\n"
+            ."The database table is {$table}. The Laravel factory used by the application is {$factoryClass}.\n"
+            ."Interpret the meaning of every listed factory attribute using its name, database type, PHP default type, model name, and project context. You are responsible for deciding what kind of business value belongs in each field; do not return generic placeholder text.\n"
+            ."Generate values that are plausible for the same application domain and internally consistent across the records. Use Brazilian Portuguese content when the context indicates a Brazilian application.\n"
             ."Return only JSON and follow the response schema exactly. Do not include keys outside the schema.\n"
-            ."Do not generate credentials, real personal data, identifiers, timestamps, or foreign keys. Those values are managed by the application.\n"
-            ."Fixed application values are added after generation and must not be invented or altered.\n"
+            ."All generated content must be fictitious. Never use real people's personal data, real credentials, real payment data, or real account identifiers.\n"
+            ."Do not generate primary keys, foreign keys, relationship IDs, credentials, contact details, or framework-managed timestamps; those are managed by the application and are not included in the schema.\n"
+            ."Fixed profile values are added after generation and must not be invented or altered.\n"
             .($context !== '' ? "Project context: {$context}\n" : '')
-            ."Field instructions:\n".implode("\n", $instructions);
+            ."Model attributes inferred from its Laravel factory definition:\n".implode("\n", $instructions);
     }
 
     /**
@@ -252,7 +246,7 @@ class DataGenerationService
         try {
             $keyData = json_encode([
                 'provider' => $providerName,
-                'model' => $providerName === 'gemini' ? config('demo-data.gemini.model') : 'faker',
+                'model' => config('demo-data.gemini.model'),
                 'class' => $modelClass,
                 'prompt' => $prompt,
                 'schema' => $schema,
@@ -299,11 +293,7 @@ class DataGenerationService
 
             foreach ($fields as $name => $definition) {
                 if (! array_key_exists($name, $record)) {
-                    if (($definition['required'] ?? true) === true) {
-                        throw new InvalidArgumentException("Generated record {$index} is missing required field '{$name}'.");
-                    }
-
-                    continue;
+                    throw new InvalidArgumentException("Generated record {$index} is missing required field '{$name}'.");
                 }
 
                 $this->validateFieldValue($name, $record[$name], $definition, $index);
@@ -334,30 +324,6 @@ class DataGenerationService
 
         if (! $valid) {
             throw new InvalidArgumentException("Generated record {$recordIndex} has an invalid {$type} value for '{$name}'.");
-        }
-
-        if (is_string($value)) {
-            $length = mb_strlen($value);
-            if (isset($definition['min_length']) && $length < (int) $definition['min_length']) {
-                throw new InvalidArgumentException("Generated field '{$name}' is shorter than min_length.");
-            }
-            if (isset($definition['max_length']) && $length > (int) $definition['max_length']) {
-                throw new InvalidArgumentException("Generated field '{$name}' exceeds max_length.");
-            }
-        }
-
-        if (is_int($value) || is_float($value)) {
-            if (isset($definition['minimum']) && $value < $definition['minimum']) {
-                throw new InvalidArgumentException("Generated field '{$name}' is below its minimum.");
-            }
-            if (isset($definition['maximum']) && $value > $definition['maximum']) {
-                throw new InvalidArgumentException("Generated field '{$name}' exceeds its maximum.");
-            }
-        }
-
-        $allowed = $definition['enum'] ?? $definition['allowed_values'] ?? null;
-        if (is_array($allowed) && $allowed !== [] && ! in_array($value, $allowed, true)) {
-            throw new InvalidArgumentException("Generated field '{$name}' is not one of its allowed values.");
         }
     }
 

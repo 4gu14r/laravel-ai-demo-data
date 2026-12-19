@@ -1,41 +1,41 @@
 # Laravel AI Demo Data
 
-Generate realistic, fictitious demo records for Laravel applications with Google Gemini or Faker.
+Generate realistic, fictitious demo records for Laravel applications with Google Gemini and Laravel factories.
 
-The package discovers your Eloquent models, lets you review a data profile, generates and validates attribute values, and persists records through your application's Laravel factories.
+The package inspects your Eloquent models and factory definitions. Gemini interprets the model and factory attribute metadata, generates the values, and Laravel factories create and persist the records through the normal factory lifecycle.
 
 > **Status:** Beta / initial development. Review the safety notes and limitations before using this package with important data.
 
 ## Getting started
 
-New to the package? Follow the **[step-by-step Getting Started guide](docs/getting-started.md)**. It covers installation, Gemini/Faker setup, model discovery, profile configuration, preview, generation, and cleanup.
+New to the package? Follow the **[step-by-step Getting Started guide](docs/getting-started.md)**.
 
 The basic workflow is:
 
 1. Install the package as a development dependency.
-2. Run `php artisan demo-data:install` and choose Gemini or Faker.
+2. Run `php artisan demo-data:install` and configure your own Gemini API key.
 3. Run `php artisan migrate` and `php artisan demo-data:discover`.
-4. Edit `config/demo-data-profile.php` to choose models, fields, counts, and relationships.
+4. Set positive model counts in `config/demo-data-profile.php`. You do not need to list each field or describe its type.
 5. Run `php artisan demo-data:validate-profile`, then `php artisan demo-data:generate --dry-run`.
 6. When the preview is correct, run `php artisan demo-data:generate`.
 
-For Gemini, also create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and verify the connection with `php artisan demo-data:test-connection`.
-
 ## How it works
 
-- **Gemini or Faker generates attribute values.** Only fields explicitly enabled in the profile are sent to the provider.
-- **Laravel factories create the models.** Generated values override matching factory defaults. Fields not configured for generation continue to use the factory's `definition()`.
-- **Laravel's factory and Eloquent lifecycle runs.** This includes factory callbacks, model events, observers, casts, and mutators.
-- **The package tracks generated model IDs and run metadata.** You can inspect runs and request cleanup by run ID.
+- **Laravel factories define the model structure.** The package inspects scalar attribute names and types from each factory's `definition()` and matches them to database columns.
+- **Gemini interprets the attributes and generates the values.** The model name, factory class, attribute names, database types, PHP types, and optional context help Gemini infer the business meaning.
+- **Generated values override factory defaults.** The package persists through Laravel's `Factory::create()`, so factory callbacks, Eloquent events, observers, casts, and mutators run normally.
+- **Sensitive and system-managed fields are excluded by default.** IDs, foreign keys, credentials, personal/contact details, and framework-managed timestamps are not sent to Gemini.
+- **Generation runs are tracked.** You can inspect and clean up records by run ID.
 
-The package calls model factories; it does not automatically execute your application's controllers or service-layer workflows. Read the [Getting Started guide](docs/getting-started.md#how-gemini-and-laravel-factories-work-together) before generating models that have additional business rules or observer side effects.
+Factory defaults are inspected only for attribute names and PHP types; sample values are not sent to Gemini. Attributes excluded from AI generation continue to use the application's normal factory defaults. The package does not automatically execute controllers or service-layer workflows.
 
 ## Requirements
 
 - PHP 8.2+
 - Laravel 12 or 13
 - A configured database connection
-- A Laravel factory for every model you want to generate
+- A working Laravel factory for every model you want to generate
+- A Google Gemini API key
 
 The package is currently installed from GitHub and is not yet published on Packagist:
 
@@ -64,8 +64,8 @@ Replace `123` with the run ID displayed by your own command. Cleanup only remove
 
 - [Getting started: complete step-by-step guide](docs/getting-started.md)
 - [Installation and configuration reference](docs/installation.md)
-- [Gemini, Faker, and response cache](docs/providers.md)
-- [Profile fields and relationships](docs/profiles.md)
+- [Gemini generation and response cache](docs/providers.md)
+- [Factory-driven profiles and relationships](docs/profiles.md)
 - [Run history, safety, and cleanup](docs/safety-and-cleanup.md)
 - [Release process](docs/release-process.md)
 
@@ -77,9 +77,8 @@ Gemini free-tier availability and quotas depend on Google's current account, pro
 
 ## Limitations
 
-- Discovery suggests configuration; it does not infer every business rule.
-- Profiles must explicitly enable models, counts, fields, and relationships.
-- Every generated model needs a Laravel factory.
+- Factory names and types do not encode every business rule; add model context or optional field instructions when Gemini needs more guidance.
+- Every generated model needs a working Laravel factory with eligible scalar attributes.
 - Relationship hints must match real Eloquent relationship methods.
 - One run currently supports models on the same database connection.
 - Circular required relationships need application-specific handling.

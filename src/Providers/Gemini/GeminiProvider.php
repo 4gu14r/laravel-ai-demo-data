@@ -33,7 +33,7 @@ class GeminiProvider implements AiProvider
         $apiKey = (string) config('demo-data.gemini.api_key', '');
         if ($apiKey === '') {
             throw new ProviderAuthenticationException(
-                'Gemini API key is missing. Run php artisan demo-data:install --provider=gemini.',
+                'Gemini API key is missing. Run php artisan demo-data:install.',
             );
         }
 

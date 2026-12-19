@@ -83,14 +83,15 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $product = $result['models'][DemoProduct::class];
 
         $this->assertSame('demo_products', $product['table']);
-        $this->assertArrayHasKey('name', $product['suggested_fields']);
-        $this->assertArrayNotHasKey('password', $product['suggested_fields']);
-        $this->assertArrayNotHasKey('email', $product['suggested_fields']);
+        $this->assertTrue($product['factory']['available']);
+        $this->assertArrayHasKey('name', $product['factory']['attributes']);
+        $this->assertArrayNotHasKey('password', $product['factory']['attributes']);
+        $this->assertArrayNotHasKey('email', $product['factory']['attributes']);
         $this->assertSame('credential or authentication field', $product['excluded_fields']['password']);
         $this->assertSame('personal or contact information', $product['excluded_fields']['email']);
         $this->assertContains('category_id', $product['foreign_keys'][0]['columns'] ?? []);
         $this->assertSame(0, DB::connection('sqlite')->table('demo_products')->count());
-        $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count());
+        $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count(), 'Discovery must not expand or persist nested factories.');
     }
 
     public function test_discovery_identifies_belongs_to_has_many_and_many_to_many_relations(): void
@@ -107,7 +108,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame('belongs_to_many', $relationships['tags']['type']);
     }
 
-    public function test_discovery_profile_does_not_enable_any_ai_fields_by_default(): void
+    public function test_discovery_profile_starts_disabled_and_records_factory_attributes(): void
     {
         $discovery = app(ModelDiscovery::class)->discover(
             dirname(__DIR__).'/Fixtures',
@@ -118,25 +119,24 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $product = $profile['models'][DemoProduct::class];
 
         $this->assertSame(0, $product['count']);
-        $this->assertSame([], $product['fields']);
-        $this->assertArrayHasKey('name', $product['suggested_fields']);
+        $this->assertArrayNotHasKey('fields', $product);
+        $this->assertContains('name', $product['discovered_attributes']);
         $this->assertContains('password', $product['exclude']);
+        $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count(), 'Building the starter profile must not create factory relationships.');
     }
 
-    public function test_profile_validation_accepts_fields_and_orders_belongs_to_dependencies(): void
+    public function test_profile_validation_uses_factories_and_orders_belongs_to_dependencies(): void
     {
         $profile = [
             'models' => [
                 DemoProduct::class => [
                     'count' => 10,
-                    'fields' => ['name' => ['type' => 'string', 'description' => 'Product name.']],
                     'relationships' => [
                         'category' => ['type' => 'belongs_to', 'model' => DemoCategory::class],
                     ],
                 ],
                 DemoCategory::class => [
                     'count' => 4,
-                    'fields' => ['name' => ['type' => 'string', 'description' => 'Category name.']],
                 ],
             ],
         ];
@@ -151,8 +151,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $profile = [
             'models' => [
                 DemoComment::class => [
-                    'count' => 2,
-                    'fields' => ['content' => ['type' => 'string', 'description' => 'Comment body.']],
+                    'count' => 0,
                     'relationships' => [
                         'commentable' => ['type' => 'morph_to', 'model' => DemoProduct::class],
                     ],
@@ -163,15 +162,15 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame([DemoComment::class], app(ProfileManager::class)->validate($profile));
     }
 
-    public function test_profile_validation_rejects_unknown_and_sensitive_ai_fields(): void
+    public function test_profile_validation_rejects_unknown_and_sensitive_factory_instructions(): void
     {
         $profile = [
             'models' => [
                 DemoProduct::class => [
                     'count' => 1,
-                    'fields' => [
-                        'not_a_column' => ['type' => 'string'],
-                        'password' => ['type' => 'string'],
+                    'field_instructions' => [
+                        'not_a_column' => 'Unknown attribute.',
+                        'password' => 'Sensitive attribute.',
                     ],
                 ],
             ],
@@ -186,20 +185,34 @@ class ModelDiscoveryAndProfileTest extends TestCase
         }
     }
 
+    public function test_profile_validation_requires_a_factory_for_selected_models(): void
+    {
+        $profile = [
+            'models' => [
+                DemoComment::class => [
+                    'count' => 2,
+                ],
+            ],
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('must use Laravel\'s HasFactory trait');
+
+        app(ProfileManager::class)->validate($profile);
+    }
+
     public function test_profile_validation_rejects_circular_model_dependencies(): void
     {
         $profile = [
             'models' => [
                 DemoProduct::class => [
                     'count' => 1,
-                    'fields' => [],
                     'relationships' => [
                         'category' => ['type' => 'belongs_to', 'model' => DemoCategory::class],
                     ],
                 ],
                 DemoCategory::class => [
                     'count' => 1,
-                    'fields' => [],
                     'relationships' => [
                         'owner' => ['type' => 'belongs_to', 'model' => DemoProduct::class],
                     ],

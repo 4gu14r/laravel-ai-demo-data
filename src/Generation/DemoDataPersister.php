@@ -42,7 +42,7 @@ class DemoDataPersister
         $this->assertTrackingTablesExist($connectionName);
 
         $profileName = (string) ($profile['name'] ?? 'demo-data');
-        $provider = (string) ($options['provider'] ?? config('demo-data.provider', 'faker'));
+        $provider = 'gemini';
 
         try {
             $profileHash = hash('sha256', json_encode(

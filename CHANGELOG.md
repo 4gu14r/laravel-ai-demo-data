@@ -4,11 +4,12 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
-- Initial Laravel package foundation and Composer auto-discovery.
-- Interactive Gemini/Faker configuration.
-- Structured Gemini provider and no-key Faker provider.
-- Eloquent model discovery and declarative profiles.
-- Validated, batched generation and payload caching.
-- Eloquent factory persistence, run tracking, and scoped cleanup.
-- Artisan commands for installation, discovery, validation, generation, run listing, and cleanup.
-- User guides, example profile, security guidance, and CI compatibility matrix.
+- Laravel package foundation and Composer auto-discovery.
+- Gemini-only structured AI generation; Laravel factories define model attributes and create persisted records.
+- Automatic factory, model, and database schema inspection so profiles do not require manually declared fields or types.
+- Schema-constrained Gemini prompts with model context, optional field instructions, and fictitious values.
+- Safe exclusion of identifiers, foreign keys, credentials, personal/contact fields, timestamps, and nested factory relationships from AI input.
+- Factory lifecycle support, including configured factory states, callbacks, Eloquent events, and observers.
+- Batched generation, response validation, caching, retries, run tracking, duplicate-run protection, and scoped cleanup.
+- Artisan commands for Gemini setup and connection tests, discovery, validation, generation, run listing, and cleanup.
+- Beginner-friendly usage guides, safety documentation, and CI compatibility matrix.

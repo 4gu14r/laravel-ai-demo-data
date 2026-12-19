@@ -16,12 +16,6 @@ class TestConnectionCommand extends Command
 
     public function handle(GeminiProvider $provider): int
     {
-        if ((string) config('demo-data.provider', 'faker') !== 'gemini') {
-            $this->components->info('Faker mode is selected. No external AI connection is required.');
-
-            return self::SUCCESS;
-        }
-
         try {
             $this->components->task('Testing Gemini connection', function () use ($provider): void {
                 $provider->generateStructured(
@@ -39,7 +33,7 @@ class TestConnectionCommand extends Command
                     ],
                     [
                         'temperature' => 0,
-                        'max_output_tokens' => 32,
+                        'max_output_tokens' => 256,
                     ],
                 );
             });
