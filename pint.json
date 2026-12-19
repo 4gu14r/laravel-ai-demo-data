@@ -8,10 +8,12 @@
         "braces_position": false,
         "single_line_empty_body": false,
         "class_attributes_separation": false,
+        "class_definition": false,
         "new_with_parentheses": false,
         "single_quote": false,
         "no_superfluous_phpdoc_tags": false,
         "no_unused_imports": false,
-        "ordered_imports": false
+        "ordered_imports": false,
+        "blank_line_before_statement": false
     }
 }
