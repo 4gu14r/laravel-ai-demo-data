@@ -8,6 +8,7 @@ use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
+use ReflectionMethod;
 use Throwable;
 
 class FactoryDefinitionInspector
@@ -61,9 +62,11 @@ class FactoryDefinitionInspector
                 }
             }
 
-            // raw() resolves the definition and selected state callbacks without
-            // creating or persisting an Eloquent model.
-            $definition = $factory->raw();
+            // Read the factory's merged definition and state overrides without
+            // expanding nested factories. Factory::raw() expands relationships,
+            // which can persist related models as a side effect.
+            $rawAttributes = new ReflectionMethod($factory, 'getRawAttributes');
+            $definition = $rawAttributes->invoke($factory, null);
 
             if (! is_array($definition) || $definition === []) {
                 return $this->unavailable("The factory definition for {$modelClass} is empty. Add scalar attributes to its definition() method.");
