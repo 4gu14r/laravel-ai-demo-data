@@ -141,10 +141,10 @@ For example, a factory may define:
 public function definition(): array
 {
     return [
-        'name' => fake()->words(3, true),
-        'description' => fake()->sentence(),
-        'sale_price' => fake()->randomFloat(2, 5, 100),
-        'sku' => fake()->bothify('???-#####'),
+        'name' => 'Factory default product name',
+        'description' => 'Factory default description.',
+        'sale_price' => 0.0,
+        'sku' => 'DEF-00000',
     ];
 }
 ~~~
