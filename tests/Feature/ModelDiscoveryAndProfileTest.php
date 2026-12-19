@@ -91,7 +91,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame('personal or contact information', $product['excluded_fields']['email']);
         $this->assertContains('category_id', $product['foreign_keys'][0]['columns'] ?? []);
         $this->assertSame(0, DB::connection('sqlite')->table('demo_products')->count());
-        $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count());
+        $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count(), 'Discovery must not expand or persist nested factories.');
     }
 
     public function test_discovery_identifies_belongs_to_has_many_and_many_to_many_relations(): void
@@ -122,6 +122,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertArrayNotHasKey('fields', $product);
         $this->assertContains('name', $product['discovered_attributes']);
         $this->assertContains('password', $product['exclude']);
+        $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count(), 'Building the starter profile must not create factory relationships.');
     }
 
     public function test_profile_validation_uses_factories_and_orders_belongs_to_dependencies(): void
