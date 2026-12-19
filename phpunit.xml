@@ -7,6 +7,7 @@
     <testsuites>
         <testsuite name="Package">
             <directory>tests</directory>
+            <exclude>tests/ConsumerApp</exclude>
         </testsuite>
     </testsuites>
     <source>
