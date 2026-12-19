@@ -2,6 +2,8 @@
 
 This guide takes you from a fresh Laravel installation to your first demo records. The core idea is simple: **your Laravel factories describe the model attributes; Gemini interprets those attributes and generates their values.** You do not manually copy every database column into a profile.
 
+For a complete first-use example that creates an aggregate through an application service, follow the [First-time domain workflow walkthrough](first-time-domain-workflow.md). This Getting Started guide covers the package's general installation and basic model generation.
+
 The safe workflow is:
 
 1. Install the package.
@@ -294,6 +296,7 @@ Try a smaller `DEMO_DATA_BATCH_SIZE`, clearer model-level context, or optional f
 - [Gemini generation and response cache](providers.md)
 - [Factory-driven profiles and relationships](profiles.md)
 - [Run history, safety, and cleanup](safety-and-cleanup.md)
+- [First-time walkthrough: from a Laravel app to your first aggregate](first-time-domain-workflow.md)
 - [Application domain workflows and aggregate generation](domain-workflows.md)
 
 For issues, include the command and error message, but never include your `.env`, API key, database password, or real customer data.
