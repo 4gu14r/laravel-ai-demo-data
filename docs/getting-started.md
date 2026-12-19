@@ -6,9 +6,10 @@ The shortest safe workflow is:
 
 1. Install the package.
 2. Choose Gemini or Faker.
-3. Discover your models.
+3. Prepare the database and discover your models.
 4. Configure the profile.
 5. Validate, preview, and generate.
+6. Review or clean up the run.
 
 You do not need to configure every model discovered by the package. Start with a small set of models and add more after the first successful run.
 
@@ -73,7 +74,9 @@ You can switch providers later by running `php artisan demo-data:install` again.
 
 **Never commit your `.env` file or share your Gemini API key.**
 
-## 3. Run the package migrations
+## 3. Prepare the database and discover models
+
+### Run the package migrations
 
 Run the normal Laravel migration command:
 
@@ -85,7 +88,7 @@ This applies pending application migrations and the package's three run-tracking
 
 Do not use `migrate:fresh` for this setup. It deletes all tables and data in the selected database.
 
-## 4. Discover your models
+### Discover your models
 
 Run:
 
@@ -116,7 +119,7 @@ For the normal workflow, do not pass `--output`. That option writes the starter 
 
 **Do not run discovery again after manually configuring the profile unless you intend to replace it.** Use `--force` only when you deliberately want to overwrite the existing profile.
 
-## 5. Configure the profile
+## 4. Configure the profile
 
 Open `config/demo-data-profile.php` and configure only the models and fields you want.
 
@@ -207,7 +210,7 @@ Every model you generate must have a working Laravel factory (usually through th
 
 For more examples, relationship strategies, and field options, see [Profile configuration](profiles.md).
 
-## 6. Validate and preview
+## 5. Validate, preview, and generate
 
 First validate the profile:
 
@@ -229,7 +232,7 @@ A successful dry run reports how many records were generated and validated for e
 
 If validation or preview fails, fix the profile before continuing. Do not skip this step on your first run.
 
-## 7. Generate the records
+### Generate the records
 
 When the profile is valid and the preview looks right, run:
 
@@ -255,7 +258,7 @@ Product: 20 record(s)
 
 Save that run ID. You will need it if you later want to clean up the records created by that run.
 
-## 8. Review or remove a run
+## 6. Review or remove a run
 
 List recent runs:
 
