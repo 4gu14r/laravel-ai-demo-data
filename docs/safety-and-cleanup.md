@@ -1,5 +1,7 @@
 # Safety, run tracking, and cleanup
 
+For the complete generation workflow, see the [Getting Started guide](getting-started.md).
+
 ## Environment guard
 
 Generation and cleanup are restricted to `local` and `testing` by default.
