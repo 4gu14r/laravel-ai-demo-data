@@ -39,7 +39,7 @@ class DemoDataCleanupService
             // Restore changes made to pre-existing records before deleting rows
             // that were created as part of the run.
             $workflowClasses = (array) ($run->metadata['workflow_classes'] ?? []);
-            foreach ($workflowClasses as $scope => $workflowClass) {
+            foreach (array_reverse($workflowClasses, true) as $scope => $workflowClass) {
                 if (! is_string($workflowClass) || ! class_exists($workflowClass)
                     || ! is_subclass_of($workflowClass, DemoDataWorkflow::class)) {
                     throw new UnsafeCleanupException(
