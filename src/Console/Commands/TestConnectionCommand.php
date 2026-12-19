@@ -33,7 +33,7 @@ class TestConnectionCommand extends Command
                     ],
                     [
                         'temperature' => 0,
-                        'max_output_tokens' => 32,
+                        'max_output_tokens' => 256,
                     ],
                 );
             });
