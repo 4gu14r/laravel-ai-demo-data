@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Profiles;
 
+use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -21,7 +22,9 @@ class ProfileManager
 {
     private const RELATION_TYPES = ['belongs_to', 'has_one', 'has_many', 'belongs_to_many', 'morph_to', 'morph_one', 'morph_many'];
 
-    public function __construct(private readonly FactoryDefinitionInspector $factories) {}\n\n    /**
+    public function __construct(private readonly FactoryDefinitionInspector $factories) {}
+
+    /**
      * @param array<string, mixed> $discovery
      * @return array<string, mixed>
      */
