@@ -41,48 +41,53 @@ class DataGenerationServiceTest extends TestCase
             $table->unsignedBigInteger('category_id')->nullable();
         });
 
-        config()->set('demo-data.provider', 'faker');
+        config()->set('demo-data.gemini.api_key', 'test-key');
         config()->set('demo-data.generation.cache', false);
         config()->set('demo-data.generation.batch_size', 2);
-        config()->set('demo-data.faker.locale', 'pt_BR');
-        config()->set('demo-data.faker.seed', null);
+        config()->set('demo-data.generation.max_retries', 0);
     }
 
-    public function test_faker_generates_records_in_batches_and_preserves_fixed_values_without_database_writes(): void
+    public function test_gemini_generates_attributes_from_factory_metadata_without_manual_fields_or_database_writes(): void
     {
-        $profile = $this->profile(count: 3);
-        unset($profile['models'][DemoProduct::class]['fields']['sale_price']);
-        $profile['models'][DemoProduct::class]['fixed']['sale_price'] = 4.25;
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"name":"Amstel 269ml lata","sale_price":4.25}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
 
-        $records = app(DataGenerationService::class)->generate($profile, DemoProduct::class);
+        $records = app(DataGenerationService::class)->generate($this->profile(count: 1), DemoProduct::class);
 
-        $this->assertCount(3, $records);
-        foreach ($records as $record) {
-            $this->assertIsString($record['name']);
-            $this->assertSame(4.25, $record['sale_price']);
-        }
+        $this->assertSame([
+            ['name' => 'Amstel 269ml lata', 'sale_price' => 4.25],
+        ], $records);
+
+        Http::assertSent(function (Request $request): bool {
+            $schema = $request['generationConfig']['responseSchema'];
+            $attributes = $schema['properties']['records']['items']['properties'];
+            $prompt = $request['contents'][0]['parts'][0]['text'];
+
+            return array_keys($attributes) === ['name', 'sale_price']
+                && ! array_key_exists('email', $attributes)
+                && ! array_key_exists('password', $attributes)
+                && ! array_key_exists('category_id', $attributes)
+                && str_contains($prompt, DemoProduct::class)
+                && str_contains($prompt, 'DemoProductFactory')
+                && str_contains($prompt, 'sale_price')
+                && str_contains($prompt, 'decimal');
+        });
 
         $this->assertSame(0, DB::connection('sqlite')->table('demo_products')->count());
     }
 
-    public function test_faker_generation_is_deterministic_when_a_seed_is_provided(): void
-    {
-        $profile = $this->profile(count: 3);
-
-        $service = app(DataGenerationService::class);
-        $first = $service->generate($profile, DemoProduct::class, ['seed' => 12345]);
-        $second = $service->generate($profile, DemoProduct::class, ['seed' => 12345]);
-
-        $this->assertSame($first, $second);
-    }
-
     public function test_gemini_payloads_are_cached_outside_the_database(): void
     {
-        config()->set('demo-data.provider', 'gemini');
-        config()->set('demo-data.gemini.api_key', 'test-key');
         config()->set('demo-data.generation.cache', true);
         config()->set('demo-data.generation.cache_store', 'array');
-        config()->set('demo-data.generation.max_retries', 0);
         Cache::store('array')->flush();
 
         Http::fake([
@@ -107,13 +112,8 @@ class DataGenerationServiceTest extends TestCase
         $this->assertSame(0, DB::connection('sqlite')->table('demo_products')->count());
     }
 
-    public function test_unknown_fields_from_the_provider_are_rejected(): void
+    public function test_unknown_fields_from_gemini_are_rejected(): void
     {
-        config()->set('demo-data.provider', 'gemini');
-        config()->set('demo-data.gemini.api_key', 'test-key');
-        config()->set('demo-data.generation.cache', false);
-        config()->set('demo-data.generation.max_retries', 0);
-
         Http::fake([
             '*' => Http::response([
                 'candidates' => [[
@@ -131,37 +131,28 @@ class DataGenerationServiceTest extends TestCase
         app(DataGenerationService::class)->generate($this->profile(count: 1), DemoProduct::class);
     }
 
-    public function test_required_fields_and_numeric_constraints_are_validated(): void
+    public function test_missing_factory_attributes_in_gemini_response_are_rejected(): void
     {
-        config()->set('demo-data.provider', 'gemini');
-        config()->set('demo-data.gemini.api_key', 'test-key');
-        config()->set('demo-data.generation.cache', false);
-        config()->set('demo-data.generation.max_retries', 0);
-
         Http::fake([
             '*' => Http::response([
                 'candidates' => [[
                     'finishReason' => 'STOP',
                     'content' => ['parts' => [[
-                        'text' => '{"records":[{"name":"Amstel","sale_price":99.00}]}',
+                        'text' => '{"records":[{"name":"Amstel"}]}',
                     ]]],
                 ]],
             ]),
         ]);
 
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('exceeds its maximum');
+        $this->expectExceptionMessage("missing required field 'sale_price'");
 
         app(DataGenerationService::class)->generate($this->profile(count: 1), DemoProduct::class);
     }
 
     public function test_provider_responses_are_split_into_configured_batch_sizes(): void
     {
-        config()->set('demo-data.provider', 'gemini');
-        config()->set('demo-data.gemini.api_key', 'test-key');
-        config()->set('demo-data.generation.cache', false);
         config()->set('demo-data.generation.batch_size', 2);
-        config()->set('demo-data.generation.max_retries', 0);
 
         Http::fake(function (Request $request) {
             $count = (int) $request['generationConfig']['responseSchema']['properties']['records']['maxItems'];
@@ -185,28 +176,48 @@ class DataGenerationServiceTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_fixed_values_override_gemini_generated_values(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"sale_price":8.50}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $profile = $this->profile(count: 1);
+        $profile['models'][DemoProduct::class]['fixed'] = ['name' => 'Fixed catalog item'];
+
+        $records = app(DataGenerationService::class)->generate($profile, DemoProduct::class);
+
+        $this->assertSame('Fixed catalog item', $records[0]['name']);
+        $this->assertSame(8.5, $records[0]['sale_price']);
+        Http::assertSent(function (Request $request): bool {
+            $attributes = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+
+            return ! array_key_exists('name', $attributes) && array_key_exists('sale_price', $attributes);
+        });
+    }
+
     private function profile(int $count): array
     {
         return [
             'name' => 'demo-tests',
+            'context' => 'A Brazilian beverage catalog for testing.',
             'models' => [
                 DemoProduct::class => [
                     'count' => $count,
-                    'fields' => [
-                        'name' => [
-                            'type' => 'string',
-                            'description' => 'A realistic fictitious product name.',
-                            'min_length' => 2,
-                            'max_length' => 60,
-                        ],
-                        'sale_price' => [
-                            'type' => 'number',
-                            'description' => 'Fictitious sale price in Brazilian reais.',
-                            'minimum' => 2.5,
-                            'maximum' => 12.0,
-                        ],
-                    ],
+                    'context' => 'Products sold in a Brazilian beverage store.',
                     'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [
+                        'sale_price' => 'A fictitious sale price in Brazilian reais.',
+                    ],
+                    'factory_states' => [],
                     'relationships' => [],
                 ],
             ],
