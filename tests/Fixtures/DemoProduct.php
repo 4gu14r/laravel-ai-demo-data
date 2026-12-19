@@ -131,6 +131,15 @@ class DemoProductFactory extends Factory
             ])->save();
         });
     }
+
+    public function createStockAfterCreating(): static
+    {
+        return $this->afterCreating(function (DemoProduct $product): void {
+            DemoStock::factory()->create([
+                'product_id' => $product->getKey(),
+            ]);
+        });
+    }
 }
 
 class DemoCategoryFactory extends Factory
