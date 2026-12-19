@@ -12,7 +12,7 @@ The repository uses Gitflow:
 2. Link the related Issue in the PR.
 3. Run Composer validation, formatting, lint, and tests.
 4. Merge into `develop` only after required CI checks pass.
-5. Delete the feature branch after merging, or enable GitHub's automatic head-branch deletion.
+5. The `Cleanup merged feature branches` workflow automatically deletes merged `feature/*` branches after a push to `develop`. Keep `main` and `develop` as the only long-lived branches.
 
 Never merge a feature directly into `main`.
 
@@ -36,5 +36,4 @@ Feature workflows must not create release tags or submit to Packagist.
 
 - Protect `main` and `develop`.
 - Require CI checks to pass before merging.
-- Enable **Automatically delete head branches** under Settings → General.
 - Keep the license and security reporting instructions visible.
