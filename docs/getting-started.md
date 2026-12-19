@@ -90,7 +90,7 @@ The command reports how many models have a usable Laravel factory. A model witho
 
 ## 4. Configure the profile
 
-Open `config/demo-data-profile.php`. It starts with `count = 0` for every discovered model, so nothing will be generated until you choose a count.
+Open `config/demo-data-profile.php`. Factory-backed models are enabled by default with one record each. Adjust the counts and disable anything you do not want to generate.
 
 A small example:
 
@@ -167,7 +167,7 @@ Attributes that are excluded or are not eligible for AI generation remain under 
 
 The package automatically excludes primary keys, foreign keys, credentials, personal/contact fields, and framework-managed timestamps. Non-scalar factory values such as nested factories and relation objects also stay with Laravel. Do not put secrets or real personal data in model context or field instructions.
 
-A factory must expose safe scalar attributes that correspond to real database columns. When the model has no usable factory or no eligible attributes, profile validation reports the problem instead of silently switching to another generator.
+Every active model must have a usable Laravel factory. A factory does not need to expose AI-eligible scalar fields: the package can still call it with an empty override array, allowing factory defaults, nested relationships, callbacks, events, and observers to run without a Gemini request. For aggregate inputs that are not database columns, define a structured payload and an application workflow as explained in the [domain workflows guide](domain-workflows.md).
 
 ### How factories are used to create records
 
@@ -178,7 +178,7 @@ Gemini produces only the values. Laravel factories still create the model:
 - Laravel's `Factory::create()` lifecycle runs, including `afterMaking`, `afterCreating`, Eloquent events, observers, casts, and mutators.
 - The package also applies any explicit relationships configured in the profile.
 
-The package calls model factories. It does not automatically run your application's controllers, FormRequests, or service-layer workflows. Side-effect records created indirectly by a custom factory callback or observer are not automatically added to the run tracker. Consider this before relying on cleanup.
+The package calls model factories and preserves their normal Eloquent lifecycle. It does not guess which controller or service should run. For application business workflows, explicitly connect a factory-declared structured payload to a `DemoDataWorkflow`; the workflow should call your real services, builders, and domain APIs. Eloquent models created by factories, callbacks, observers, and workflows are automatically tracked on the run's database connection. The [domain workflows guide](domain-workflows.md) explains how to restore pre-existing data and clean up an aggregate safely.
 
 ## 5. Validate, preview, and generate
 
@@ -238,7 +238,7 @@ php artisan demo-data:clear --run=1
 
 Replace `1` with your actual run ID. Cleanup removes only records and many-to-many links tracked for that run. It checks for external foreign-key references and stops instead of deleting records that are still referenced.
 
-**Cleanup limitation:** extra records created indirectly inside a factory callback or model observer are not automatically added to the run tracker. Test the complete generation and cleanup process on disposable data first.
+**Cleanup safety:** Eloquent records created during the run by factory callbacks, observers, or workflows are automatically tracked on the run's database connection. If a workflow changes records that existed before the run, implement its `cleanup()` method to restore their original values. Raw SQL, bulk inserts, external APIs, and filesystem side effects are not automatically tracked or reversible. Test the complete process on disposable data first.
 
 ## Useful options
 
@@ -262,9 +262,9 @@ Run `php artisan demo-data:discover` without `--output`. The default location is
 
 Add Laravel's `HasFactory` trait or a compatible `factory()` method and define scalar model attributes in the factory's `definition()`. The factory must return an Eloquent model.
 
-**No eligible factory attributes were found**
+**The factory has no eligible AI attributes**
 
-Check that the factory's scalar attribute keys match real columns. IDs, foreign keys, credentials, personal/contact fields, timestamps, and non-scalar relation values are intentionally excluded from Gemini input.
+This is allowed. The package can still execute `Factory::create()` with no AI overrides, leaving every value to the Laravel factory. If the model needs a complex aggregate payload, add `ProvidesDemoDataPayload` to the factory and configure an application workflow.
 
 **A relationship cannot be resolved**
 
@@ -293,5 +293,6 @@ Try a smaller `DEMO_DATA_BATCH_SIZE`, clearer model-level context, or optional f
 - [Gemini generation and response cache](providers.md)
 - [Factory-driven profiles and relationships](profiles.md)
 - [Run history, safety, and cleanup](safety-and-cleanup.md)
+- [Application domain workflows and aggregate generation](domain-workflows.md)
 
 For issues, include the command and error message, but never include your `.env`, API key, database password, or real customer data.
