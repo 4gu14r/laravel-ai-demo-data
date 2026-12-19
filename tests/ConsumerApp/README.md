@@ -32,6 +32,7 @@ APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE="$PWD/database/database.sqlite"
 
 The test discovers the fixture models, writes and validates a profile, generates
 related records, checks duplicate protection, and verifies that cleanup refuses
-to remove a generated category while an untracked product still references it.
-It then confirms that cleanup removes only the selected run and preserves both
-pre-existing data and records belonging to another run.
+to remove a generated category while an untracked product or self-referencing
+category still points to it. It then confirms that cleanup removes only the
+selected run and preserves pre-existing data and records belonging to another
+run.
