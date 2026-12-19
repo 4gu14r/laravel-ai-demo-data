@@ -88,7 +88,7 @@ class ProfileManager
                 ." */\n\n";
 
             foreach ($withoutFactory as $class => $reason) {
-                $safeReason = str_replace(["*/", "\\r", "\\n"], ['* /', ' ', ' '], (string) $reason);
+                $safeReason = str_replace(["*/", "\r", "\n"], ['* /', ' ', ' '], (string) $reason);
                 $classLiteral = '\\'.ltrim((string) $class, '\\').'::class';
                 $comments .= "// {$classLiteral} => [\n";
                 $comments .= "//     'enabled' => false,\n";
