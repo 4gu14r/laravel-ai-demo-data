@@ -1,4 +1,4 @@
-name: Cleanup merged feature branches
+name: Cleanup merged work branches
 
 on:
   push:
@@ -10,10 +10,10 @@ permissions:
   pull-requests: read
 
 jobs:
-  delete-merged-feature-branches:
+  delete-merged-work-branches:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete merged feature branches
+      - name: Delete merged work branches
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -21,12 +21,12 @@ jobs:
           set -euo pipefail
 
           merged_branches="$(gh api --paginate "repos/${GH_REPOSITORY}/pulls?state=closed&base=develop&per_page=100" \
-            --jq '.[] | select(.merged_at != null and .head.repo != null and .head.repo.full_name == env.GH_REPOSITORY and ((.head.ref | startswith("feature/")) or (.head.ref | startswith("feat/")))) | .head.ref' | sort -u)"
+            --jq '.[] | select(.merged_at != null and .head.repo != null and .head.repo.full_name == env.GH_REPOSITORY and .head.ref != "main" and .head.ref != "develop") | .head.ref' | sort -u)"
 
           existing_branches="$(gh api --paginate "repos/${GH_REPOSITORY}/branches?per_page=100" --jq '.[].name')"
 
           if [[ -z "${merged_branches}" ]]; then
-            echo "No merged feature branches to delete."
+            echo "No merged work branches to delete."
             exit 0
           fi
 
