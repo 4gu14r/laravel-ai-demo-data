@@ -4,6 +4,14 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+- Discovery now enables every model with a usable Laravel factory by default and comments out discovered models without factories, including the reason.
+- Added factory-declared structured payloads for nested arrays and objects, with recursive Gemini response validation.
+- Added application-owned demo-data workflows so aggregates can be persisted through existing services and business rules.
+- Added run-scoped context helpers for tracking created Eloquent models, recording custom pivot links, and restoring snapshots of pre-existing data.
+- Automatically track Eloquent models created by factory relationships, callbacks, observers, and workflows on the run's database connection.
+- Factory-only models with no AI-eligible scalar fields can still run their normal Laravel factory lifecycle without a Gemini request.
+- Added documentation for automatic discovery, aggregate workflows, side-effect tracking, and safe cleanup.
+
 - Added an opt-in `DemoDataSeeder` for Laravel's standard database seeding lifecycle.
 - Added a detailed step-by-step guide for generating Demo Data during `php artisan migrate:fresh --seed`.
 
