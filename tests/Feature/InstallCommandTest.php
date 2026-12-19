@@ -16,33 +16,31 @@ class InstallCommandTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_it_installs_faker_mode_without_an_api_key(): void
-    {
-        $this->artisan('demo-data:install', [
-            '--provider' => 'faker',
-        ])->assertExitCode(0);
-
-        $contents = File::get(base_path('.env'));
-
-        $this->assertStringContainsString('DEMO_DATA_AI_PROVIDER="faker"', $contents);
-        $this->assertStringNotContainsString('GEMINI_API_KEY=', $contents);
-    }
-
-    public function test_non_interactive_gemini_setup_requires_an_api_key(): void
+    public function test_non_interactive_setup_requires_a_gemini_api_key(): void
     {
         config()->set('demo-data.gemini.api_key', null);
 
         $this->artisan('demo-data:install', [
-            '--provider' => 'gemini',
             '--no-interaction' => true,
         ])->assertExitCode(1);
+
+        $this->assertFileDoesNotExist(base_path('.env'));
     }
 
-    public function test_it_rejects_unknown_providers(): void
+    public function test_it_saves_the_configured_gemini_key_without_printing_the_secret(): void
     {
+        config()->set('demo-data.gemini.api_key', 'test-gemini-secret');
+        config()->set('demo-data.gemini.model', 'gemini-test-model');
+
         $this->artisan('demo-data:install', [
-            '--provider' => 'unknown',
             '--no-interaction' => true,
-        ])->assertExitCode(1);
+        ])
+            ->doesntExpectOutput('test-gemini-secret')
+            ->assertExitCode(0);
+
+        $contents = File::get(base_path('.env'));
+
+        $this->assertStringContainsString('GEMINI_API_KEY="test-gemini-secret"', $contents);
+        $this->assertStringContainsString('DEMO_DATA_GEMINI_MODEL="gemini-test-model"', $contents);
     }
 }
