@@ -45,7 +45,7 @@ class DemoDataPersister
 
         foreach ($order as $modelClass) {
             $settings = $profile['models'][$modelClass] ?? [];
-            $workflowClass = $workflowClasses[$modelClass] ?? null;
+            $workflowClass = $settings['workflow'] ?? null;
 
             if ($workflowClass === null) {
                 $factory = $this->makeFactory($modelClass, $settings['factory_states'] ?? []);
@@ -132,7 +132,7 @@ class DemoDataPersister
 
                         foreach ($payloads[$modelClass] as $payload) {
                             $context->scope($modelClass);
-                            $workflowClass = $settings['workflow'] ?? null;
+                            $workflowClass = $workflowClasses[$modelClass] ?? null;
 
                             if (is_string($workflowClass) && $workflowClass !== '') {
                                 $workflow = app($workflowClass);
