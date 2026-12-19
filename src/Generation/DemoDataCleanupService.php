@@ -132,7 +132,8 @@ class DemoDataCleanupService
 
     /**
      * Refuse deletion if any row outside the already-cleaned run still references this record.
-     * This prevents a database-level cascade from deleting data the package did not create.
+     * This includes self-referencing foreign keys, where deleting a parent could cascade into
+     * an untracked child in the same table.
      */
     private function assertNoExternalForeignKeyReferences(Model $model): void
     {
@@ -150,7 +151,7 @@ class DemoDataCleanupService
 
         foreach ($schema->getTables() as $tableMetadata) {
             $table = (string) ($tableMetadata['name'] ?? '');
-            if ($table === '' || $table === $targetTable) {
+            if ($table === '') {
                 continue;
             }
 
