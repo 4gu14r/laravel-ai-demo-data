@@ -167,7 +167,7 @@ class FactoryDefinitionInspector
         $type = strtolower($databaseType);
 
         return match (true) {
-            preg_match('/bool/', $type) === 1 => 'boolean',
+            preg_match('/bool|tinyint\\s*\\(\\s*1\\s*\\)/', $type) === 1 => 'boolean',
             preg_match('/(tinyint|smallint|mediumint|bigint|integer|int|serial)/', $type) === 1 => 'integer',
             preg_match('/(decimal|numeric|float|double|real|money)/', $type) === 1 => 'number',
             preg_match('/(^|[^a-z])date([^a-z]|$)/', $type) === 1 => 'date',
