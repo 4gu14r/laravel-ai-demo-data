@@ -47,16 +47,18 @@ class DemoDataRunContext
     }
 
     /**
-     * Register a newly created Eloquent model for safe run-scoped cleanup.
+     * Register an Eloquent model created by the current workflow for cleanup.
      *
-     * The package also calls this automatically from Eloquent "created"
-     * events while a generation transaction is active.
+     * The automatic event listener calls this only for Eloquent "created"
+     * events. Workflows may also call it explicitly after loading a record
+     * they inserted through a lower-level persistence API. Only register rows
+     * that were created by this run; cleanup will delete every tracked row.
      */
     public function track(Model $model): Model
     {
-        if (! $model->exists || $model->getKey() === null || ! $model->wasRecentlyCreated) {
+        if (! $model->exists || $model->getKey() === null) {
             throw new InvalidArgumentException(
-                'Only newly created, persisted Eloquent models can be tracked by a demo-data run.',
+                'Only persisted Eloquent models with a primary key can be tracked by a demo-data run.',
             );
         }
 
