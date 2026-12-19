@@ -166,10 +166,14 @@ class ModelDiscoveryAndProfileTest extends TestCase
                         'commentable' => ['type' => 'morph_to', 'model' => DemoProduct::class],
                     ],
                 ],
+                DemoCategory::class => [
+                    'enabled' => true,
+                    'count' => 1,
+                ],
             ],
         ];
 
-        $this->assertSame([], app(ProfileManager::class)->validate($profile));
+        $this->assertSame([DemoCategory::class], app(ProfileManager::class)->validate($profile));
     }
 
     public function test_profile_validation_rejects_unknown_and_sensitive_factory_instructions(): void
