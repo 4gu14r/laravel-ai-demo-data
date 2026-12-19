@@ -155,11 +155,12 @@ class ModelDiscoveryAndProfileTest extends TestCase
         $this->assertSame([DemoCategory::class, DemoProduct::class], $order);
     }
 
-    public function test_profile_validation_requires_an_explicit_target_for_morph_to_relations(): void
+    public function test_disabled_models_are_not_included_in_the_generation_order(): void
     {
         $profile = [
             'models' => [
                 DemoComment::class => [
+                    'enabled' => false,
                     'count' => 0,
                     'relationships' => [
                         'commentable' => ['type' => 'morph_to', 'model' => DemoProduct::class],
@@ -168,7 +169,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
             ],
         ];
 
-        $this->assertSame([DemoComment::class], app(ProfileManager::class)->validate($profile));
+        $this->assertSame([], app(ProfileManager::class)->validate($profile));
     }
 
     public function test_profile_validation_rejects_unknown_and_sensitive_factory_instructions(): void
