@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Profiles;
 
+use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,23 +32,40 @@ class ProfileManager
     public function fromDiscovery(array $discovery): array
     {
         $models = [];
+        $withoutFactory = [];
 
         foreach (($discovery['models'] ?? []) as $class => $metadata) {
+            $factory = $metadata['factory'] ?? [];
+
+            if (! (bool) ($factory['available'] ?? false)) {
+                $withoutFactory[$class] = (string) ($factory['error'] ?? 'No usable Laravel factory was discovered.');
+                continue;
+            }
+
             $models[$class] = [
-                'count' => 0,
+                'enabled' => true,
+                'count' => 1,
                 'context' => '',
                 'fixed' => [],
                 'field_instructions' => [],
                 'exclude' => array_keys($metadata['excluded_fields'] ?? []),
                 'factory_states' => [],
                 'relationships' => [],
-                'discovered_factory' => $metadata['factory']['class'] ?? null,
-                'discovered_attributes' => array_keys($metadata['factory']['attributes'] ?? []),
+                'workflow' => $factory['workflow_class'] ?? null,
+                'discovered_factory' => $factory['class'] ?? null,
+                'discovered_attributes' => array_keys($factory['attributes'] ?? []),
                 'discovered_relationships' => $metadata['relationships'] ?? [],
             ];
         }
 
-        return ['name' => 'demo-data', 'models' => $models];
+        ksort($models);
+        ksort($withoutFactory);
+
+        return [
+            'name' => 'demo-data',
+            'models' => $models,
+            '_discovered_without_factory' => $withoutFactory,
+        ];
     }
 
     /**
@@ -55,9 +73,35 @@ class ProfileManager
      */
     public function toPhp(array $profile): string
     {
-        return "<?php\n\n// Set count to a positive integer to generate records.\n// Gemini automatically inspects each model's Laravel factory definition.\n// No per-field list or type declaration is required.\n\nreturn "
-            .var_export($profile, true)
-            .";\n";
+        $withoutFactory = $profile['_discovered_without_factory'] ?? [];
+        unset($profile['_discovered_without_factory']);
+
+        $comments = '';
+
+        if (is_array($withoutFactory) && $withoutFactory !== []) {
+            $comments = "/*\n"
+                ." |--------------------------------------------------------------------------\n"
+                ." | Discovered models without a usable Laravel factory\n"
+                ." |--------------------------------------------------------------------------\n"
+                ." | These models are intentionally not active profile entries. Create a\n"
+                ." | Laravel factory for a model before adding it to the active models list.\n";
+
+            foreach ($withoutFactory as $class => $reason) {
+                $safeReason = str_replace(["*/", "\\r", "\\n"], ['* /', ' ', ' '], (string) $reason);
+                $comments .= " | {$class}\n | Reason: {$safeReason}\n";
+                $comments .= " | Enable later by creating its factory and running discovery again.\n";
+            }
+
+            $comments .= " */\n\n";
+        }
+
+        return "<?php\n\ndeclare(strict_types=1);\n\n"
+            ."// Every discovered model with a usable Laravel factory is enabled.\n"
+            ."// Review the count before generating records; the default is one record per model.\n"
+            ."// Set enabled to false to keep a model in this file without generating it.\n"
+            ."// Gemini reads eligible attributes from the factory definition; no fields list is needed.\n\n"
+            .$comments
+            ."return ".var_export($profile, true).";\n";
     }
 
     /**
@@ -74,6 +118,7 @@ class ProfileManager
         }
 
         $errors = [];
+        $activeModels = [];
 
         foreach ($models as $class => $settings) {
             if (! is_string($class) || ! class_exists($class) || ! is_subclass_of($class, Model::class)) {
@@ -103,18 +148,39 @@ class ProfileManager
                 continue;
             }
 
-            if (! isset($settings['count']) || ! is_int($settings['count']) || $settings['count'] < 0) {
+            $count = $settings['count'] ?? null;
+            if (! is_int($count) || $count < 0) {
                 $errors[] = "{$class}: count must be a non-negative integer.";
             }
 
+            $enabled = $settings['enabled'] ?? true;
+            if (! is_bool($enabled)) {
+                $errors[] = "{$class}: enabled must be a boolean.";
+                $enabled = false;
+            }
+
+            if (! $enabled || ! is_int($count) || $count === 0) {
+                continue;
+            }
+
+            $activeModels[$class] = $settings;
             $factory = $this->factories->inspect($model, $settings);
 
-            if (($settings['count'] ?? 0) > 0) {
-                if (! $factory['available']) {
-                    $errors[] = $factory['error'] ?? "{$class}: a working Laravel factory is required.";
-                } elseif ($factory['attributes'] === [] && ($settings['fixed'] ?? []) === []) {
-                    $errors[] = "{$class}: the factory has no eligible scalar attributes for Gemini. Add safe scalar columns to definition() or provide fixed values.";
-                }
+            if (! $factory['available']) {
+                $errors[] = $factory['error'] ?? "{$class}: a working Laravel factory is required.";
+                continue;
+            }
+
+            $workflowClass = $settings['workflow'] ?? ($factory['workflow_class'] ?? null);
+            if ($workflowClass !== null
+                && (! is_string($workflowClass)
+                    || ! class_exists($workflowClass)
+                    || ! is_subclass_of($workflowClass, DemoDataWorkflow::class))) {
+                $errors[] = "{$class}: workflow must be a class that implements ".DemoDataWorkflow::class.".";
+            }
+
+            if (($factory['payload_schema'] ?? []) !== [] && $workflowClass === null) {
+                $errors[] = "{$class}: a factory structured payload requires an application workflow.";
             }
 
             $fieldInstructions = $settings['field_instructions'] ?? [];
@@ -179,7 +245,7 @@ class ProfileManager
             throw new InvalidArgumentException("The demo-data profile is invalid:\n- ".implode("\n- ", $errors));
         }
 
-        return $this->resolveDependencies($models);
+        return $this->resolveDependencies($activeModels);
     }
 
     /**
