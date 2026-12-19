@@ -123,15 +123,15 @@ class DemoDataPersister
                             $connectionName,
                         );
 
+                        // Let Laravel run the complete factory lifecycle. Generated attributes
+                        // are factory state overrides, while unspecified attributes still come
+                        // from the application's factory definition.
                         $factory = $this->makeFactory($modelClass, $profile['models'][$modelClass]['factory_states'] ?? []);
-                        $model = $factory->count(1)->make($attributes)->first();
+                        $model = $factory->connection($connectionName)->create($attributes);
 
                         if (! $model instanceof Model) {
                             throw new InvalidArgumentException("The factory for {$modelClass} did not produce an Eloquent model.");
                         }
-
-                        $model->setConnection($connectionName);
-                        $model->save();
 
                         $created[$modelClass][] = $model;
 
