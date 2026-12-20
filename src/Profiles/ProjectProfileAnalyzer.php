@@ -51,21 +51,6 @@ class ProjectProfileAnalyzer
             'observers' => $workflow['observers'] ?? [],
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
-            'domain_understanding' => $domainUnderstanding,
-            'source_evidence' => array_map(static fn (array $item): array => [
-                'id' => $item['id'],
-                'symbol' => $item['symbol'],
-                'file' => $item['file'],
-                'start_line' => $item['start_line'],
-                'end_line' => $item['end_line'],
-            ], $sourceEvidence['evidence']),
-            'code_graph' => [
-                'scanned_files' => (int) ($workflow['code_graph']['scanned_files'] ?? 0),
-                'parsed_files' => (int) ($workflow['code_graph']['parsed_files'] ?? 0),
-                'symbol_count' => count($workflow['code_graph']['symbols'] ?? []),
-                'edge_count' => count($workflow['code_graph']['edges'] ?? []),
-                'warnings' => $workflow['code_graph']['warnings'] ?? [],
-            ],
         ];
 
         $sourceEvidence = $this->codeEvidence->collect((array) ($workflow['code_graph'] ?? []));
@@ -144,6 +129,21 @@ class ProjectProfileAnalyzer
             'observers' => $workflow['observers'] ?? [],
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
+            'domain_understanding' => $domainUnderstanding,
+            'source_evidence' => array_map(static fn (array $item): array => [
+                'id' => $item['id'],
+                'symbol' => $item['symbol'],
+                'file' => $item['file'],
+                'start_line' => $item['start_line'],
+                'end_line' => $item['end_line'],
+            ], $sourceEvidence['evidence']),
+            'code_graph' => [
+                'scanned_files' => (int) ($workflow['code_graph']['scanned_files'] ?? 0),
+                'parsed_files' => (int) ($workflow['code_graph']['parsed_files'] ?? 0),
+                'symbol_count' => count($workflow['code_graph']['symbols'] ?? []),
+                'edge_count' => count($workflow['code_graph']['edges'] ?? []),
+                'warnings' => $workflow['code_graph']['warnings'] ?? [],
+            ],
         ];
 
         foreach ($recommendations['models'] as $class => $recommendation) {
