@@ -6,6 +6,7 @@ namespace Aguiar\LaravelAiDemoData\Generation;
 
 use Aguiar\LaravelAiDemoData\Discovery\AggregatePayloadInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
+use Aguiar\LaravelAiDemoData\Exceptions\AggregateInventoryBalanceException;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use DateTimeImmutable;
@@ -151,55 +152,81 @@ class DataGenerationService
         $batchSize = max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
         $providerName = 'gemini';
         $provider = $this->providers->resolve();
-        $generated = [];
-        $offset = 0;
-        $batchIndex = 0;
+        $maximumBalanceRetries = max(
+            0,
+            min(3, (int) config('demo-data.generation.aggregate_balance_retries', 1)),
+        );
+        $businessFeedback = null;
 
-        while ($offset < $count) {
-            $currentBatchSize = min($batchSize, $count - $offset);
-            $schema = $this->buildSchema($fields, $currentBatchSize, $payloadSchema);
-            $prompt = $this->buildPrompt(
-                $profile,
-                $modelClass,
-                $settings,
-                $fields,
-                $factory,
-                $currentBatchSize,
-                $batchIndex,
-                $payloadSchema,
-                $aggregate['derived_fields'],
-            );
+        for ($attempt = 0; $attempt <= $maximumBalanceRetries; $attempt++) {
+            $generated = [];
+            $offset = 0;
+            $batchIndex = 0;
 
-            $providerOptions = array_merge($options, [
-                'record_count' => $currentBatchSize,
-                'factory_class' => $factory['factory_class'],
-            ]);
-            unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references']);
+            while ($offset < $count) {
+                $currentBatchSize = min($batchSize, $count - $offset);
+                $schema = $this->buildSchema($fields, $currentBatchSize, $payloadSchema);
+                $prompt = $this->buildPrompt(
+                    $profile,
+                    $modelClass,
+                    $settings,
+                    $fields,
+                    $factory,
+                    $currentBatchSize,
+                    $batchIndex,
+                    $payloadSchema,
+                    $aggregate['derived_fields'],
+                    $businessFeedback,
+                );
 
-            $data = $this->getPayload(
-                $providerName,
-                $modelClass,
-                $prompt,
-                $schema,
-                $providerOptions,
-                fn () => $provider->generateStructured($prompt, $schema, $providerOptions)->data,
-            );
+                $providerOptions = array_merge($options, [
+                    'record_count' => $currentBatchSize,
+                    'factory_class' => $factory['factory_class'],
+                ]);
 
-            $records = $this->validatePayload($data, $fields, $payloadSchema, $currentBatchSize);
-
-            foreach ($records as $record) {
-                foreach ($aggregate['derived_fields'] as $field => $calculation) {
-                    $record[$field] = $this->calculateAggregateTotal($record, $calculation, $field);
+                // A corrected attempt must never reuse a cached response from
+                // the rejected scenario, even when the cache is enabled.
+                if ($attempt > 0) {
+                    $providerOptions['refresh_ai'] = true;
                 }
 
-                $generated[] = array_merge($record, $fixed);
+                unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references']);
+
+                $data = $this->getPayload(
+                    $providerName,
+                    $modelClass,
+                    $prompt,
+                    $schema,
+                    $providerOptions,
+                    fn () => $provider->generateStructured($prompt, $schema, $providerOptions)->data,
+                );
+
+                $records = $this->validatePayload($data, $fields, $payloadSchema, $currentBatchSize);
+
+                foreach ($records as $record) {
+                    foreach ($aggregate['derived_fields'] as $field => $calculation) {
+                        $record[$field] = $this->calculateAggregateTotal($record, $calculation, $field);
+                    }
+
+                    $generated[] = array_merge($record, $fixed);
+                }
+
+                $offset += $currentBatchSize;
+                $batchIndex++;
             }
 
-            $offset += $currentBatchSize;
-            $batchIndex++;
+            try {
+                return $this->validateAggregateBusinessRules($generated, $fields, $aggregate);
+            } catch (AggregateInventoryBalanceException $exception) {
+                if ($attempt >= $maximumBalanceRetries) {
+                    throw $exception;
+                }
+
+                $businessFeedback = $exception->getMessage();
+            }
         }
 
-        return $this->validateAggregateBusinessRules($generated, $fields, $aggregate);
+        throw new InvalidArgumentException('Aggregate generation exhausted its inventory-balance correction attempts.');
     }
 
     /**
@@ -382,6 +409,7 @@ class DataGenerationService
         int $batchIndex,
         array $payloadSchema = [],
         array $derivedFields = [],
+        ?string $businessFeedback = null,
     ): string {
         $instructions = [];
 
@@ -437,7 +465,10 @@ class DataGenerationService
             .($derivedFields !== []
                 ? "\nCalculated aggregate fields (do not generate them; the package calculates them from child quantity and unit_price values): ".implode(', ', array_keys($derivedFields))
                 : '')
-            .$directionInstructions;
+            .$directionInstructions
+            .($businessFeedback !== null
+                ? "\nThe previous complete attempt was rejected by PHP inventory-balance validation: {$businessFeedback}\nRegenerate the entire scenario. Use exactly the discovered catalog references. Ensure cumulative incoming quantities cover every outgoing quantity for each exact product reference. Do not assume opening stock, invent product references, or let any product balance become negative."
+                : '');
     }
 
     /**
@@ -630,7 +661,7 @@ class DataGenerationService
                     }
 
                     if ($balances[$product] < $quantity) {
-                        throw new InvalidArgumentException(
+                        throw new AggregateInventoryBalanceException(
                             "Generated sale/consumption for '{$product}' requests {$quantity} units, but only {$balances[$product]} units were purchased or added in this demo-data scenario. No records were persisted.",
                         );
                     }
@@ -805,6 +836,10 @@ class DataGenerationService
                     ? " Preserve the AI-generated child direction for direction-driven parent values "
                         .json_encode(array_values(array_unique($parentAdjustments)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).'.'
                     : ' Preserve the AI-generated child direction for parent movement types whose effect is controlled by the child direction.');
+        }
+
+        if ($instructions !== []) {
+            $instructions[] = 'Treat every requested aggregate batch as a complete inventory ledger. For each exact catalog reference, cumulative quantities from inbound parent movements and child IN adjustments must cover cumulative quantities from outbound parent movements and child OUT adjustments. Every product used by a sale must have enough matching purchased or inbound quantity for that same reference. Do not assume opening stock, transfer quantities between different products, or allow a negative balance. For adjustment movements, child IN adds stock and child OUT consumes stock.';
         }
 
         return $instructions === []
