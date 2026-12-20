@@ -57,7 +57,7 @@ class CheckoutService
 
     public function createOrderWithItems(): void
     {
-        $order = Order::create([]);
+        $order = Order::query()->create([]);
         $order->items()->create([]);
     }
 }
@@ -115,6 +115,7 @@ PHP);
             $method = $graph['symbols']['App\\Services\\CheckoutService']['methods']['createFrom'];
             $this->assertSame(['name'], $method['parameters'][0]['array_keys']);
             $this->assertSame(['App\\Models\\Order'], $graph['symbols']['App\\Services\\CheckoutService']['methods']['createOrderWithItems']['local_variables']['order']);
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createOrderWithItems', 'App\\Models\\Order::create', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createFrom', 'trim', 'function_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createFrom', 'App\\Models\\Order::create', 'static_call'));
             $this->assertFileDoesNotExist($marker);
