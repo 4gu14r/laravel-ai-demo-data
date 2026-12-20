@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
+use ReflectionClass;
+use ReflectionMethod;
 
 /**
  * Verifies source-grounded operations and their statically visible dependency
@@ -13,7 +17,10 @@ use InvalidArgumentException;
 class ApplicationOperationSafetyInspector
 {
     private const FORBIDDEN_METHODS = [
-        'delete', 'deletequietly', 'forcedelete', 'truncate', 'drop', 'dropifexists',
+        'delete', 'deletequietly', 'forcedelete', 'forcedeletequietly',
+        'destroy', 'forcedestroy', 'truncate', 'drop', 'dropifexists',
+        'restore', 'restorequietly', 'push', 'pushquietly',
+        'savequietly', 'updatequietly', 'incrementquietly', 'decrementquietly', 'touchquietly',
         'dispatch', 'dispatchsync', 'dispatchafterresponse', 'notify',
         'charge', 'pay', 'refund', 'capture', 'authorize', 'void',
         'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen',
@@ -172,7 +179,7 @@ class ApplicationOperationSafetyInspector
         $methodMetadata = is_array($classMetadata) ? ($classMetadata['methods'][$method] ?? null) : null;
 
         if (! is_array($methodMetadata)) {
-            if ($this->isModelClass($class, $models) && $this->isSafeModelCall($method)) {
+            if ($this->isModelClass($class, $models) && $this->isSafeModelCall($class, $method)) {
                 $this->inspectModelObservers($class, $method, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
                 return;
@@ -272,7 +279,7 @@ class ApplicationOperationSafetyInspector
 
                 if (! $hasApplicationOverride
                     && $this->isModelClass($targetClass, $models)
-                    && $this->isSafeModelCall($targetMethod)) {
+                    && $this->isSafeModelCall($targetClass, $targetMethod)) {
                     $this->inspectModelObservers($targetClass, $targetMethod, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
                     continue;
@@ -286,7 +293,7 @@ class ApplicationOperationSafetyInspector
                 continue;
             }
 
-            if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetMethod)) {
+            if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetClass, $targetMethod)) {
                 $this->inspectModelObservers($targetClass, $targetMethod, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
                 continue;
@@ -634,11 +641,78 @@ class ApplicationOperationSafetyInspector
         return isset($models[$class]);
     }
 
-    private function isSafeModelCall(string $method): bool
+    /**
+     * Resolve Eloquent APIs from the installed framework instead of maintaining
+     * a per-method list for methods inherited by every application model.
+     *
+     * Application overrides and custom traits are not trusted here: their source
+     * file is outside Laravel's Eloquent implementation directory and must be
+     * inspected through the application source graph.
+     */
+    private function isSafeModelCall(string $modelClass, string $method): bool
     {
         $method = strtolower($method);
 
+        if (in_array($method, self::FORBIDDEN_METHODS, true)) {
+            return false;
+        }
+
+        if ($this->isFrameworkEloquentMethod($modelClass, $method)) {
+            return true;
+        }
+
+        // These are Eloquent's dynamic query-builder proxies. They do not exist
+        // as concrete methods on Model, so reflection cannot resolve them on the
+        // model class itself. Keep this small compatibility fallback for calls
+        // forwarded by Model::__call() / Model::__callStatic().
         return in_array($method, self::SAFE_MODEL_STATIC_METHODS, true)
             || in_array($method, self::SAFE_MODEL_INSTANCE_METHODS, true);
+    }
+
+    private function isFrameworkEloquentMethod(string $modelClass, string $method): bool
+    {
+        if (! class_exists($modelClass) || ! is_subclass_of($modelClass, Model::class)) {
+            return false;
+        }
+
+        // A concrete application method or custom trait must remain source-
+        // inspected even when Laravel also exposes a method with the same name.
+        if (method_exists($modelClass, $method)) {
+            return $this->isLaravelEloquentImplementation(
+                new ReflectionMethod($modelClass, $method),
+            );
+        }
+
+        // Eloquent forwards some calls from models to its own Builder. Resolve
+        // concrete Builder APIs the same way, without guessing unknown scopes.
+        if (method_exists(EloquentBuilder::class, $method)) {
+            return $this->isLaravelEloquentImplementation(
+                new ReflectionMethod(EloquentBuilder::class, $method),
+            );
+        }
+
+        return false;
+    }
+
+    private function isLaravelEloquentImplementation(ReflectionMethod $method): bool
+    {
+        $modelFile = (new ReflectionClass(Model::class))->getFileName();
+        $methodFile = $method->getFileName();
+
+        if (! is_string($modelFile) || ! is_string($methodFile)) {
+            return false;
+        }
+
+        $eloquentDirectory = realpath(dirname($modelFile));
+        $implementationFile = realpath($methodFile);
+
+        if ($eloquentDirectory === false || $implementationFile === false) {
+            return false;
+        }
+
+        return str_starts_with(
+            $implementationFile,
+            rtrim($eloquentDirectory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR,
+        );
     }
 }
