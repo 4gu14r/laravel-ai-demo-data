@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Aguiar\\LaravelAiDemoData\\Support;
+namespace Aguiar\LaravelAiDemoData\Support;
 
-use Aguiar\\LaravelAiDemoData\\Contracts\\DemoDataWorkflow;
-use Aguiar\\LaravelAiDemoData\\Generation\\DemoDataRunContext;
+use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
 use ReflectionClass;
 use ReflectionIntersectionType;
 use ReflectionNamedType;
