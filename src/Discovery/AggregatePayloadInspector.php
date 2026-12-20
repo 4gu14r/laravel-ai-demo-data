@@ -18,6 +18,36 @@ class AggregatePayloadInspector
     ) {}
 
     /**
+     * Find a stable, non-sensitive natural key for linking generated records
+     * before database primary keys exist.
+     *
+     * @param array<string, mixed> $profile
+     * @return array{field: string}|null
+     */
+    private function referenceDefinition(array $profile, string $relatedClass): ?array
+    {
+        $settings = $profile['models'][$relatedClass] ?? null;
+        if (! is_array($settings)
+            || ! ($settings['enabled'] ?? false)
+            || ($settings['generation_mode'] ?? 'direct') !== 'direct') {
+            return null;
+        }
+
+        $factory = $this->factories->inspect($relatedClass, $settings);
+        if (! ($factory['available'] ?? false)) {
+            return null;
+        }
+
+        foreach (['sku', 'code', 'reference', 'slug', 'name', 'title'] as $candidate) {
+            $field = $factory['attributes'][$candidate] ?? null;
+            if (is_array($field) && ($field['type'] ?? null) === 'string') {
+                return ['field' => $candidate];
+            }
+        }
+
+        return null;
+    }
+    /**
      * @param array<string, mixed> $profile
      * @param array<string, mixed>|null $parentFactory
      * @return array{
@@ -26,7 +56,7 @@ class AggregatePayloadInspector
      *     derived_fields: array<string, array<string, string>>
      * }
      */
-    public function inspect(array $profile, string $parentClass, ?array $parentFactory = null): array
+    public function inspect(array $profile, string $parentClass, ?array $parentFactory = null, array $relatedRecords = []): array
     {
         $empty = [
             'payload_schema' => [],
@@ -108,6 +138,7 @@ class AggregatePayloadInspector
             }
 
             $properties = [];
+            $references = [];
             $required = [];
 
             foreach ($childFields as $field => $definition) {
@@ -121,6 +152,79 @@ class AggregatePayloadInspector
                     ...(isset($definition['max_length']) ? ['max_length' => $definition['max_length']] : []),
                 ];
                 $required[] = $field;
+            }
+
+            foreach (($childSettings['discovered_relationships'] ?? []) as $childRelationship) {
+                if (! is_array($childRelationship)
+                    || ($childRelationship['type'] ?? null) !== 'belongs_to'
+                    || ! is_string($childRelationship['name'] ?? null)
+                    || ! is_string($childRelationship['related_model'] ?? null)) {
+                    continue;
+                }
+
+                $childRelationName = $childRelationship['name'];
+                $relatedClass = $childRelationship['related_model'];
+                if ($relatedClass === $parentClass || ($childRelationship['foreign_key'] ?? null) === ($relationship['foreign_key'] ?? null)) {
+                    continue;
+                }
+
+                $reference = $this->referenceDefinition($profile, $relatedClass);
+                if ($reference === null) {
+                    throw new InvalidArgumentException(
+                        "Cannot generate {$parentClass}::{$name} automatically because {$childClass}::{$childRelationName} has no safe generated catalog reference. Use an application-owned workflow or enable a factory-backed related model with a unique string reference field.",
+                    );
+                }
+
+                $referenceContext = $relatedRecords[$name][$childRelationName] ?? null;
+                if (! is_array($referenceContext) || ! is_array($referenceContext['records'] ?? null) || $referenceContext['records'] === []) {
+                    throw new InvalidArgumentException(
+                        "Cannot generate {$parentClass}::{$name}: related records for {$relatedClass} must be generated before the aggregate.",
+                    );
+                }
+
+                $referenceField = $reference['field'];
+                $allowedReferences = array_values(array_unique(array_map(
+                    static fn (array $record): string => (string) ($record[$referenceField] ?? ''),
+                    $referenceContext['records'],
+                )));
+
+                if (in_array('', $allowedReferences, true)
+                    || count($allowedReferences) !== count($referenceContext['records'])) {
+                    throw new InvalidArgumentException(
+                        "Generated {$relatedClass} records must have unique, non-empty '{$referenceField}' values before they can be referenced by {$childClass}.",
+                    );
+                }
+
+                $payloadField = $childRelationName.'_reference';
+                if (array_key_exists($payloadField, $properties)) {
+                    throw new InvalidArgumentException("The aggregate payload field '{$payloadField}' conflicts with a child factory attribute.");
+                }
+
+                $referenceDescriptions = array_map(
+                    static function (array $record) use ($referenceField): array {
+                        return array_filter(
+                            $record,
+                            static fn (mixed $value, string|int $key): bool => is_scalar($value)
+                                && (in_array((string) $key, [$referenceField, 'name', 'sale_price', 'price'], true)),
+                            ARRAY_FILTER_USE_BOTH,
+                        );
+                    },
+                    $referenceContext['records'],
+                );
+
+                $properties[$payloadField] = [
+                    'type' => 'string',
+                    'description' => "Choose the exact {$referenceField} of the related {$relatedClass} record. Available catalog records and their relevant values: ".json_encode($referenceDescriptions, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    'allowed_values' => $allowedReferences,
+                ];
+                $required[] = $payloadField;
+                $references[$childRelationName] = [
+                    'related_model' => $relatedClass,
+                    'reference_field' => $referenceField,
+                    'payload_field' => $payloadField,
+                    'foreign_key' => $childRelationship['foreign_key'] ?? null,
+                    'owner_key' => $childRelationship['local_key'] ?? null,
+                ];
             }
 
             $schema[$name] = [
@@ -144,6 +248,7 @@ class AggregatePayloadInspector
                 'local_key' => $relationship['local_key'] ?? null,
                 'factory_states' => $childSettings['factory_states'] ?? [],
                 'fields' => array_keys($childFields),
+                'references' => $references,
             ];
 
             $lineDefinitions[$name] = $childFields;
