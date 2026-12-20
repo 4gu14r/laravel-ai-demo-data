@@ -8,6 +8,8 @@ use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrder;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLineDirectionEnum;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderType;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLine;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateStock;
