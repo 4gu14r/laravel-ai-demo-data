@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovement;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoConstrainedMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovementType;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
@@ -50,6 +51,14 @@ class DataGenerationServiceTest extends TestCase
             $table->string('type');
             $table->decimal('subtotal', 10, 2)->default(0);
         });
+
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_constrained_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE', 'ADJUSTMENT'))
+            )
+        SQL);
 
         config()->set('demo-data.gemini.api_key', 'test-key');
         config()->set('demo-data.generation.cache', false);
@@ -213,6 +222,65 @@ class DataGenerationServiceTest extends TestCase
         });
     }
 
+    public function test_database_check_constraints_are_sent_to_gemini_as_a_strict_enum_without_model_or_factory_hints(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-DB-1001","type":"SALE"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $records = app(DataGenerationService::class)->generate(
+            $this->constrainedMovementProfile(),
+            DemoConstrainedMovement::class,
+        );
+
+        $this->assertSame('SALE', $records[0]['type']);
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+            $prompt = $request['contents'][0]['parts'][0]['text'];
+
+            return ($properties['type']['enum'] ?? null) === ['PURCHASE', 'SALE', 'ADJUSTMENT']
+                && str_contains($prompt, 'allowed values (strict enum)')
+                && str_contains($prompt, 'PURCHASE')
+                && str_contains($prompt, 'ADJUSTMENT');
+        });
+
+        $this->assertSame(0, DB::connection('sqlite')->table('demo_constrained_movements')->count());
+    }
+
+    public function test_database_check_constraint_values_are_validated_before_any_persistence(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-DB-1002","type":"compra_insumos"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("outside the allowed values for 'type'");
+
+        try {
+            app(DataGenerationService::class)->generate(
+                $this->constrainedMovementProfile(),
+                DemoConstrainedMovement::class,
+            );
+        } finally {
+            $this->assertSame(0, DB::connection('sqlite')->table('demo_constrained_movements')->count());
+        }
+    }
+
     public function test_backed_enum_and_factory_constraints_are_sent_as_a_strict_structured_enum(): void
     {
         Http::fake([
@@ -260,6 +328,25 @@ class DataGenerationServiceTest extends TestCase
         $this->expectExceptionMessage("outside the allowed values for 'type'");
 
         app(DataGenerationService::class)->generate($this->movementProfile(), DemoMovement::class);
+    }
+
+    private function constrainedMovementProfile(): array
+    {
+        return [
+            'name' => 'database-check-constraint-tests',
+            'context' => 'A Brazilian inventory application.',
+            'models' => [
+                DemoConstrainedMovement::class => [
+                    'count' => 1,
+                    'context' => 'Inventory movements.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
     }
 
     private function movementProfile(): array
