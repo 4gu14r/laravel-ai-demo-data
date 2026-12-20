@@ -86,7 +86,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         $this->assertSame(14, $existingBalance->fresh()->quantity);
         $this->assertSame(1, $run->items()->where('model_class', SalesOrder::class)->count());
         $this->assertSame(1, $run->items()->where('model_class', SalesOrderItem::class)->count());
-        $this->assertSame(1, $run->items()->where('model_class', InventoryBalance::class)->count());
+        $this->assertSame(0, $run->items()->where('model_class', InventoryBalance::class)->count(), 'The pre-existing inventory balance must be snapshotted and restored, not tracked as a new row.');
         $this->assertDatabaseHas('sales_order_items', [
             'sales_order_id' => $order->getKey(),
             'product_id' => $existingProduct->getKey(),
@@ -219,7 +219,7 @@ class DomainWorkflowIntegrationTest extends TestCase
             'entrypoint_evidence_id' => $source['id'],
             'evidence_ids' => [$source['id']],
             'depends_on' => [],
-            'preconditions' => ['A generated product is available.'],
+            'preconditions' => ['An existing catalog product is available.'],
             'produces_models' => [SalesOrder::class],
             'modifies_models' => [InventoryBalance::class],
             'side_effects' => ['SalesOrderItemObserver updates the inventory balance after an order item is created.'],
