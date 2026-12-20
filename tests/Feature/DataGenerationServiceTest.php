@@ -218,7 +218,8 @@ class DataGenerationServiceTest extends TestCase
         config()->set('demo-data.generation.batch_size', 2);
 
         Http::fake(function (Request $request) {
-            $count = (int) $request['generationConfig']['responseSchema']['properties']['records']['maxItems'];
+            $prompt = (string) $request['contents'][0]['parts'][0]['text'];
+            $count = str_contains($prompt, 'Generate exactly 2 realistic') ? 2 : 1;
             $records = [];
 
             for ($i = 0; $i < $count; $i++) {
@@ -237,6 +238,33 @@ class DataGenerationServiceTest extends TestCase
 
         $this->assertCount(3, $records);
         Http::assertSentCount(2);
+        Http::assertSent(function (Request $request): bool {
+            $recordsSchema = $request['generationConfig']['responseSchema']['properties']['records'];
+
+            return ! array_key_exists('minItems', $recordsSchema)
+                && ! array_key_exists('maxItems', $recordsSchema);
+        });
+    }
+
+    public function test_provider_batch_record_count_is_still_enforced_locally(): void
+    {
+        config()->set('demo-data.generation.batch_size', 2);
+
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"name":"Only one","sale_price":4.50}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The provider returned 1 records; 2 were requested.');
+
+        app(DataGenerationService::class)->generate($this->profile(count: 2), DemoProduct::class);
     }
 
     public function test_fixed_values_override_gemini_generated_values(): void
