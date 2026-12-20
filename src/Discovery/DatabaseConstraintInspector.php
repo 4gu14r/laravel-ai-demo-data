@@ -230,17 +230,25 @@ class DatabaseConstraintInspector
     /**
      * @return array<string, array<int, string|int|float|bool>>
      */
-    private function sqlServer(Connection $connection, string $table): array
+    private function sqlServer(Connection $connection, string $table, ?string $schema): array
     {
+        $schemaFilter = $schema === null
+            ? 'schema_definition.name = SCHEMA_NAME()'
+            : 'schema_definition.name = ?';
+        $parameters = $schema === null ? [$table] : [$table, $schema];
+
         $rows = $connection->select(
-            <<<'SQL'
+            <<<SQL
                 SELECT check_constraint.definition AS definition
                 FROM sys.check_constraints AS check_constraint
                 INNER JOIN sys.tables AS table_definition
                     ON table_definition.object_id = check_constraint.parent_object_id
+                INNER JOIN sys.schemas AS schema_definition
+                    ON schema_definition.schema_id = table_definition.schema_id
                 WHERE table_definition.name = ?
+                  AND {$schemaFilter}
             SQL,
-            [$table],
+            $parameters,
         );
 
         $allowed = [];
