@@ -587,6 +587,12 @@ class ProjectProfileAnalyzer
                 throw new InvalidArgumentException("Gemini returned an unsupported state transition for {$operationName}. No profile was written.");
             }
 
+            foreach ($transition['evidence_ids'] as $evidenceId) {
+                if (! is_string($evidenceId)) {
+                    throw new InvalidArgumentException("State transition for {$operationName} references invalid source evidence.");
+                }
+            }
+
             $evidenceIds = array_values(array_unique($transition['evidence_ids']));
             foreach ($evidenceIds as $evidenceId) {
                 if (! is_string($evidenceId) || ! in_array($evidenceId, $validatedEvidenceIds, true)) {
