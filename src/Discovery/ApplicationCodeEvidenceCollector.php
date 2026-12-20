@@ -129,7 +129,7 @@ class ApplicationCodeEvidenceCollector
                         'line' => $call['line'] ?? null,
                     ], $calls),
                     'excerpt' => $excerpt,
-                    '_score' => $this->score($relativeFile, $methodName, $method, $symbol),
+                    '_score' => $this->score($relativeFile, $class, $methodName, $method, $symbol),
                 ];
             }
         }
@@ -166,7 +166,7 @@ class ApplicationCodeEvidenceCollector
         return $this->result($scannedMethods, $selected, array_values(array_unique($warnings)), $truncated);
     }
 
-    private function score(string $file, string $methodName, array $method, array $symbol): int
+    private function score(string $file, string $class, string $methodName, array $method, array $symbol): int
     {
         $score = 0;
         $calls = (array) ($method['calls'] ?? []);
@@ -183,7 +183,7 @@ class ApplicationCodeEvidenceCollector
             $score++;
         }
 
-        if (preg_match('/(Service|Action|Builder|Handler|Observer|Listener|Job|Command|Controller)$/', class_basename((string) ($symbol['class'] ?? ''))) === 1) {
+        if (preg_match('/(Service|Action|Builder|Handler|Observer|Listener|Job|Command|Controller)$/', class_basename($class)) === 1) {
             $score += 2;
         }
 
