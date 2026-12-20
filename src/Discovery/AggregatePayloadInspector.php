@@ -38,10 +38,20 @@ class AggregatePayloadInspector
             return null;
         }
 
+        $priceField = null;
+        $relatedFactory = $factory['attributes'] ?? [];
+        foreach (['sale_price', 'retail_price', 'selling_price', 'price'] as $candidate) {
+            if (is_array($relatedFactory[$candidate] ?? null)
+                && in_array($relatedFactory[$candidate]['type'] ?? null, ['integer', 'number'], true)) {
+                $priceField = $candidate;
+                break;
+            }
+        }
+
         foreach (['sku', 'code', 'reference', 'slug', 'name', 'title'] as $candidate) {
             $field = $factory['attributes'][$candidate] ?? null;
             if (is_array($field) && ($field['type'] ?? null) === 'string') {
-                return ['field' => $candidate];
+                return ['field' => $candidate, 'price_field' => $priceField];
             }
         }
 
@@ -183,6 +193,7 @@ class AggregatePayloadInspector
                     'payload_field' => $payloadField,
                     'foreign_key' => $childRelationship['foreign_key'] ?? null,
                     'owner_key' => $childRelationship['local_key'] ?? null,
+                    'price_field' => $reference['price_field'],
                 ];
 
                 $referenceContext = $relatedRecords[$name][$childRelationName] ?? null;
@@ -224,6 +235,7 @@ class AggregatePayloadInspector
                     'allowed_values' => $allowedReferences,
                 ];
                 $required[] = $payloadField;
+                $references[$childRelationName]['catalog_records'] = $referenceContext['records'];
             }
 
             $schema[$name] = [
