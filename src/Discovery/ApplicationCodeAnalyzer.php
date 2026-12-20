@@ -783,7 +783,8 @@ class ApplicationCodeAnalyzer
             return [];
         }
 
-        $returnType = (new ReflectionMethod($frameworkClass, $method))->getReturnType();
+        $reflection = new ReflectionMethod($frameworkClass, $method);
+        $returnType = $reflection->getReturnType();
         $types = $returnType instanceof ReflectionUnionType
             ? $returnType->getTypes()
             : ($returnType !== null ? [$returnType] : []);
@@ -795,12 +796,58 @@ class ApplicationCodeAnalyzer
             }
 
             $name = $type->getName();
-            if ($name === 'static' || $name === 'self') {
+            if ($name === 'static' || $name === '$this') {
                 $resolved[] = $runtimeClass;
                 continue;
             }
 
+            if ($name === 'self') {
+                $resolved[] = $reflection->getDeclaringClass()->getName();
+                continue;
+            }
+
             $resolved[] = ltrim($name, '\\');
+        }
+
+        if ($resolved !== []) {
+            return array_values(array_unique($resolved));
+        }
+
+        // Laravel documents several framework return types, including generic
+        // Eloquent collections, in PHPDoc where native PHP return types are not
+        // available. Resolve only the declared outer class; never infer from
+        // method names or execute the framework method.
+        $docComment = $reflection->getDocComment();
+        if (is_string($docComment)
+            && preg_match('/@return\\s+([^\\s*]+)/', $docComment, $matches) === 1) {
+            $declaredTypes = explode('|', preg_replace('/<.*$/', '', $matches[1]) ?? $matches[1]);
+
+            foreach ($declaredTypes as $declaredType) {
+                $declaredType = trim($declaredType, " \\t\\n\\r\\0\\x0B?");
+                if ($declaredType === '' || in_array($declaredType, ['mixed', 'null'], true)) {
+                    continue;
+                }
+
+                if (in_array($declaredType, ['static', '$this'], true)) {
+                    $resolved[] = $runtimeClass;
+                    continue;
+                }
+
+                if ($declaredType === 'self') {
+                    $resolved[] = $reflection->getDeclaringClass()->getName();
+                    continue;
+                }
+
+                if ($declaredType[0] !== '\\\\'
+                    && ! str_contains($declaredType, '\\\\')
+                    && ! in_array($declaredType, ['array', 'bool', 'boolean', 'int', 'float', 'string', 'void', 'never', 'iterable', 'callable', 'object'], true)) {
+                    $declaredType = $reflection->getDeclaringClass()->getNamespaceName().'\\\\'.$declaredType;
+                }
+
+                if ($declaredType !== '') {
+                    $resolved[] = ltrim($declaredType, '\\\\');
+                }
+            }
         }
 
         return array_values(array_unique($resolved));
