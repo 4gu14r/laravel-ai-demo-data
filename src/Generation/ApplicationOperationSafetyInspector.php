@@ -195,6 +195,32 @@ class ApplicationOperationSafetyInspector
                 throw new InvalidArgumentException("The call chain for {$symbol} contains an unresolved dynamic call; automatic execution was blocked.");
             }
 
+            if (($kind ?? null) === 'construction') {
+                $targetClass = ltrim($target, '\\');
+
+                if ($this->isForbiddenClass($targetClass)) {
+                    throw new InvalidArgumentException("The call chain for {$symbol} constructs a blocked external dependency {$targetClass}.");
+                }
+
+                if (str_starts_with($targetClass, 'App\\')) {
+                    if (! isset($symbols[$targetClass])) {
+                        throw new InvalidArgumentException("The call chain for {$symbol} constructs application class {$targetClass} without source evidence.");
+                    }
+
+                    if (isset($symbols[$targetClass]['methods']['__construct'])) {
+                        $this->inspectMethod($targetClass.'::__construct', $graph, $models, $observers, $checked, $visited, $depth + 1);
+                    }
+
+                    continue;
+                }
+
+                if (in_array($targetClass, self::SAFE_FRAMEWORK_CLASSES, true)) {
+                    continue;
+                }
+
+                throw new InvalidArgumentException("The call chain for {$symbol} constructs unverified dependency {$targetClass}.");
+            }
+
             $targetSeparator = strrpos($target, '::');
             if ($targetSeparator === false) {
                 if ($this->isForbiddenFunction($target)) {
@@ -405,6 +431,34 @@ class ApplicationOperationSafetyInspector
 
         return in_array($finalRelationType, ['belongs_to', 'has_one', 'has_many', 'belongs_to_many', 'morph_one', 'morph_many'], true)
             && in_array($callMethod, ['get', 'first', 'exists', 'where', 'wherein'], true);
+    }
+
+    private function isForbiddenClass(string $class): bool
+    {
+        $class = ltrim($class, '\\');
+
+        if (preg_match('/(payment|gateway|mailer|sms|notification|webhook|httpclient|client)/i', class_basename($class)) === 1) {
+            return true;
+        }
+
+        foreach ([
+            'GuzzleHttp\\',
+            'Stripe\\',
+            'MercadoPago\\',
+            'PayPal\\',
+            'Square\\',
+            'Symfony\\Component\\Mailer\\',
+            'Illuminate\\Support\\Facades\\Http',
+            'Illuminate\\Support\\Facades\\Mail',
+            'Illuminate\\Support\\Facades\\Notification',
+            'Illuminate\\Support\\Facades\\Queue',
+        ] as $blockedPrefix) {
+            if ($class === rtrim($blockedPrefix, '\\') || str_starts_with($class, $blockedPrefix)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isForbiddenTarget(string $class, string $method): bool
