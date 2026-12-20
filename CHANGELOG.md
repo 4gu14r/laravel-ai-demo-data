@@ -4,6 +4,9 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+- Discover finite allowed values from PostgreSQL/SQLite CHECK constraints, PostgreSQL native enum types, MySQL/MariaDB CHECK constraints and native ENUM columns, and SQL Server CHECK constraints.
+- Intersect database restrictions with Eloquent backed-enum casts and optional Factory field constraints before sending strict enums to Gemini and validating generated values before persistence.
+
 - Added read-only static discovery of conventional Eloquent observer registrations, lifecycle events, and direct model write effects so profiles can distinguish primary records from observer-derived records.
 - Observer-derived models are now excluded from direct generation and protected by profile validation, even when an AI recommendation or manual profile edit attempts to enable them.
 - Added aggregate-child discovery for non-factory models reached through factory-backed `hasOne` and `hasMany` relationships, with actionable guidance in generated profile comments.
