@@ -25,6 +25,84 @@ class DataGenerationService
     ) {}
 
     /**
+     * Generate a complete profile in dependency order without persisting it.
+     *
+     * Both dry-run and the persistence path use this method so aggregate
+     * children receive the same generated catalog references and validations.
+     *
+     * @param array<string, mixed> $profile
+     * @param array<string, mixed> $options
+     * @return array{
+     *     order: array<int, string>,
+     *     payloads: array<string, array<int, array<string, mixed>>>,
+     *     aggregate_definitions: array<string, array<string, mixed>>
+     * }
+     */
+    public function generateProfile(array $profile, array $options = []): array
+    {
+        $order = $this->profiles->validate($profile);
+        $aggregateDefinitions = [];
+
+        foreach ($order as $modelClass) {
+            $aggregateDefinitions[$modelClass] = $this->aggregates->inspect($profile, $modelClass);
+        }
+
+        $aggregateParents = array_keys(array_filter(
+            $aggregateDefinitions,
+            static fn (array $definition): bool => ($definition['relationships'] ?? []) !== [],
+        ));
+
+        // Generate catalog and other independent models before aggregate roots.
+        $order = array_merge(
+            array_values(array_diff($order, $aggregateParents)),
+            array_values(array_intersect($order, $aggregateParents)),
+        );
+
+        $payloads = [];
+
+        foreach ($order as $modelClass) {
+            $modelOptions = $options;
+            $aggregateReferences = [];
+
+            foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $relationship) {
+                foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
+                    $relatedClass = $reference['related_model'];
+
+                    if (! array_key_exists($relatedClass, $profile['models'] ?? [])) {
+                        throw new InvalidArgumentException(
+                            "Aggregate {$modelClass}::{$relationshipName} requires {$relatedClass}, but that model is not included in this generation profile. Generate the catalog model together with the aggregate.",
+                        );
+                    }
+
+                    $relatedRecords = $payloads[$relatedClass] ?? [];
+
+                    if ($relatedRecords === []) {
+                        throw new InvalidArgumentException(
+                            "Aggregate {$modelClass}::{$relationshipName} requires generated {$relatedClass} records to be available before its child items. Check that the catalog model is enabled and has a positive count.",
+                        );
+                    }
+
+                    $aggregateReferences[$relationshipName][$childRelationship] = [
+                        'records' => $relatedRecords,
+                    ];
+                }
+            }
+
+            if ($aggregateReferences !== []) {
+                $modelOptions['aggregate_references'] = $aggregateReferences;
+            }
+
+            $payloads[$modelClass] = $this->generate($profile, $modelClass, $modelOptions);
+        }
+
+        return [
+            'order' => $order,
+            'payloads' => $payloads,
+            'aggregate_definitions' => $aggregateDefinitions,
+        ];
+    }
+
+    /**
      * Generate preview attributes from the model's Laravel factory definition.
      * This method never writes to the database.
      *
