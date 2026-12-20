@@ -66,10 +66,12 @@ The command:
 1. Discovers existing Eloquent models and their database tables.
 2. Inspects Laravel Factory definitions without creating records or expanding nested factories.
 3. Reads safe column metadata and existing Eloquent relationships.
-4. Sends structural metadata to Gemini so it can infer the application domain.
-5. Asks Gemini to select useful models, choose conservative record counts, add concise context, and recommend valid relationships.
-6. Validates every model and relationship against the discovered allowlists.
-7. Writes the profile to \`config/demo-data-profile.php\`.
+4. Statically scans application source for conventional Eloquent observer registrations and direct model write operations, without executing application code.
+5. Detects non-factory models that are children of factory-backed models through hasOne or hasMany relationships.
+6. Sends structural and workflow metadata to Gemini so it can infer the application domain and choose useful direct-generation models.
+7. The package forcibly excludes observer-derived models from direct generation, regardless of the AI recommendation.
+8. Validates every model and relationship against the discovered allowlists.
+9. Writes the profile to config/demo-data-profile.php.
 
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
@@ -80,6 +82,18 @@ The analysis request contains structural metadata such as model class names, tab
 The package does **not** send database records, Factory sample values, credentials, contact/personal fields excluded by its safety rules, API keys, or the application's \`.env\` contents. The command does not create, update, or delete application records.
 
 The generated PHP profile is configuration, not executable AI-generated application code. The package does not generate arbitrary services or modify your business logic.
+
+### How workflow-aware selection works
+
+The package recognizes three different roles:
+
+- **Direct model:** the package creates it through its existing Laravel Factory.
+- **Observer-derived model:** an application observer creates or changes it when another model is persisted. It is marked with generation_mode = derived, enabled = false, and count = 0. The validator rejects attempts to generate it directly. The normal observer still runs when the source model is actually generated.
+- **Aggregate child without a Factory:** a model discovered as the target of a parent's hasOne or hasMany relationship is reported as a child, not as an independent record type. It remains outside the active generation profile until the application provides a suitable Factory or an explicit DemoDataWorkflow.
+
+For example, when a movement-item observer calls Stock::firstOrCreate() and updates its quantity, Stock is derived from the movement item and should not be seeded separately. A model such as ProductComponent, reached through Product::components(), is an aggregate child; its own creation rules still belong to the application's combo workflow.
+
+The scanner sends only class names, observer event names, relationship metadata, and recognized write-operation names to Gemini. It does not send PHP source text, string literals, credentials, configuration values, or database records.
 
 ### What if a model has no Factory?
 
