@@ -8,6 +8,7 @@ use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCustomMethodProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoScopedCategory;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoAttributeScopedCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoStock;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use InvalidArgumentException;
@@ -159,6 +160,57 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
 
         $this->assertContains(
             DemoScopedCategory::class.'::scopeFilter',
+            $result['checked_methods'],
+        );
+    }
+
+    public function test_it_resolves_inherited_attribute_based_local_scopes_to_the_declaring_source(): void
+    {
+        class_exists(DemoAttributeScopedCategory::class);
+
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => DemoAttributeScopedCategory::class.'::featured',
+                            'method' => 'featured',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\DemoAttributeScopedCategoryBase' => [
+                'file' => 'app/Models/BaseCategory.php',
+                'methods' => [
+                    'featured' => [
+                        'visibility' => 'protected',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Database\\Eloquent\\Builder::where',
+                            'method' => 'where',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoAttributeScopedCategory::class => []],
+        );
+
+        $this->assertContains(
+            'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\DemoAttributeScopedCategoryBase::featured',
             $result['checked_methods'],
         );
     }
