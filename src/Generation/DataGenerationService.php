@@ -123,6 +123,7 @@ class DataGenerationService
             $properties[$name] = $this->buildStructuredProperty([
                 'type' => $definition['type'],
                 'description' => $definition['description'] ?? '',
+                ...(! empty($definition['allowed_values']) ? ['allowed_values' => $definition['allowed_values']] : []),
             ], (string) $name);
             $required[] = $name;
         }
@@ -188,6 +189,26 @@ class DataGenerationService
 
         if (is_string($definition['description'] ?? null) && trim($definition['description']) !== '') {
             $property['description'] = trim($definition['description']);
+        }
+
+        if (array_key_exists('allowed_values', $definition)) {
+            $allowedValues = $definition['allowed_values'];
+            if (! is_array($allowedValues) || $allowedValues === [] || ! array_is_list($allowedValues)) {
+                throw new InvalidArgumentException("The allowed_values definition for '{$path}' must be a non-empty list.");
+            }
+            foreach ($allowedValues as $allowedValue) {
+                $validEnumType = match ($type) {
+                    'string', 'date', 'date-time' => is_string($allowedValue),
+                    'integer' => is_int($allowedValue),
+                    'number' => is_int($allowedValue) || is_float($allowedValue),
+                    'boolean' => is_bool($allowedValue),
+                    default => false,
+                };
+                if (! $validEnumType) {
+                    throw new InvalidArgumentException("An allowed value for '{$path}' does not match its {$type} type.");
+                }
+            }
+            $property['enum'] = array_values($allowedValues);
         }
 
         if ($type === 'date') {
@@ -274,6 +295,10 @@ class DataGenerationService
                 'nullable: '.((bool) ($definition['nullable'] ?? false) ? 'yes' : 'no'),
                 'has database default: '.((bool) ($definition['has_default'] ?? false) ? 'yes' : 'no'),
             ];
+
+            if (! empty($definition['allowed_values'])) {
+                $details[] = 'allowed values (strict enum): '.json_encode($definition['allowed_values'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
 
             if (is_string($definition['model_cast'] ?? null) && $definition['model_cast'] !== '') {
                 $details[] = "Eloquent cast: {$definition['model_cast']}";
@@ -419,7 +444,7 @@ class DataGenerationService
         $type = strtolower((string) ($definition['type'] ?? ''));
 
         if (in_array($type, ['string', 'integer', 'number', 'boolean', 'date', 'date-time'], true)) {
-            $this->validateFieldValue($name, $value, ['type' => $type], $recordIndex);
+            $this->validateFieldValue($name, $value, $definition, $recordIndex);
 
             return;
         }
@@ -500,6 +525,13 @@ class DataGenerationService
 
         if (! $valid) {
             throw new InvalidArgumentException("Generated record {$recordIndex} has an invalid {$type} value for '{$name}'.");
+        }
+
+        $allowedValues = $definition['allowed_values'] ?? null;
+        if ($allowedValues !== null && (! is_array($allowedValues) || ! in_array($value, $allowedValues, true))) {
+            throw new InvalidArgumentException(
+                "Generated record {$recordIndex} contains a value outside the allowed values for '{$name}'.",
+            );
         }
     }
 
