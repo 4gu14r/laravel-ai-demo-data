@@ -33,6 +33,8 @@ class ProfileManager
     {
         $models = [];
         $withoutFactory = [];
+        $workflow = is_array($discovery['workflow'] ?? null) ? $discovery['workflow'] : [];
+        $derivedModels = is_array($workflow['derived_models'] ?? null) ? $workflow['derived_models'] : [];
 
         foreach (($discovery['models'] ?? []) as $class => $metadata) {
             $factory = $metadata['factory'] ?? [];
@@ -55,19 +57,31 @@ class ProfileManager
                 continue;
             }
 
+            $derivedEvidence = $derivedModels[$class] ?? null;
+            $isDerived = is_array($derivedEvidence);
+            $excludedFields = array_values(array_unique(array_merge(
+                array_keys($metadata['excluded_fields'] ?? []),
+                array_keys($factory['skipped_attributes'] ?? []),
+            )));
+
             $models[$class] = [
-                'enabled' => true,
-                'count' => 1,
+                'enabled' => ! $isDerived,
+                'count' => $isDerived ? 0 : 1,
+                'generation_mode' => $isDerived ? 'derived' : 'direct',
                 'context' => '',
                 'fixed' => [],
                 'field_instructions' => [],
-                'exclude' => array_keys($metadata['excluded_fields'] ?? []),
+                'exclude' => $excludedFields,
                 'factory_states' => [],
                 'relationships' => [],
                 'workflow' => $factory['workflow_class'] ?? null,
                 'discovered_factory' => $factory['class'] ?? null,
                 'discovered_attributes' => array_keys($factory['attributes'] ?? []),
                 'discovered_relationships' => $metadata['relationships'] ?? [],
+                ...($isDerived ? [
+                    'derived_from' => $derivedEvidence['sources'] ?? [],
+                    'generation_reason' => $derivedEvidence['reason'] ?? 'This model is written by an application observer and must not be generated independently.',
+                ] : []),
             ];
         }
 
@@ -77,6 +91,11 @@ class ProfileManager
         return [
             'name' => 'demo-data',
             'models' => $models,
+            'workflow_analysis' => [
+                'observers' => $workflow['observers'] ?? [],
+                'derived_models' => $derivedModels,
+                'aggregate_children' => $workflow['aggregate_children'] ?? [],
+            ],
             '_discovered_without_factory' => $withoutFactory,
         ];
     }

@@ -6,6 +6,8 @@ namespace Aguiar\LaravelAiDemoData\Discovery;
 
 use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
 use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataFieldConstraints;
+use BackedEnum;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
@@ -80,6 +82,27 @@ class FactoryDefinitionInspector
             $instructions = is_array($settings['field_instructions'] ?? null)
                 ? $settings['field_instructions']
                 : [];
+            $fieldConstraints = $factory instanceof ProvidesDemoDataFieldConstraints ? $factory->demoDataFieldConstraints() : [];
+            if (! is_array($fieldConstraints)) {
+                throw new InvalidArgumentException("The demo-data field constraints for {$modelClass} must be an array.");
+            }
+            foreach ($fieldConstraints as $field => $constraint) {
+                if (! is_string($field) || ! isset($columns[$field]) || ! is_array($constraint)) {
+                    throw new InvalidArgumentException("The demo-data field constraint for {$modelClass} contains an unknown field or invalid definition.");
+                }
+                if (isset($constraint['generated']) && ! is_bool($constraint['generated'])) {
+                    throw new InvalidArgumentException("The generated constraint for {$modelClass}.{$field} must be a boolean.");
+                }
+                if (array_key_exists('allowed_values', $constraint)
+                    && (! is_array($constraint['allowed_values']) || $constraint['allowed_values'] === [] || ! array_is_list($constraint['allowed_values']))) {
+                    throw new InvalidArgumentException("The allowed_values constraint for {$modelClass}.{$field} must be a non-empty list.");
+                }
+                foreach ($constraint['allowed_values'] ?? [] as $allowedValue) {
+                    if (! is_scalar($allowedValue)) {
+                        throw new InvalidArgumentException("The allowed_values constraint for {$modelClass}.{$field} must contain only scalar values.");
+                    }
+                }
+            }
 
             $attributes = [];
             $skipped = [];
@@ -89,6 +112,11 @@ class FactoryDefinitionInspector
                     continue;
                 }
 
+                $constraint = $fieldConstraints[$name] ?? [];
+                if (($constraint['generated'] ?? true) === false) {
+                    $skipped[$name] = 'marked as an application-calculated field by its factory';
+                    continue;
+                }
                 $reason = $this->excludedReason($name, $modelClass);
 
                 if ($reason !== null) {
@@ -123,6 +151,30 @@ class FactoryDefinitionInspector
                 }
 
                 $casts = $model->getCasts();
+                $allowedValues = $this->backedEnumValues($casts[$name] ?? null);
+                if (array_key_exists('allowed_values', $constraint)) {
+                    $factoryAllowedValues = $constraint['allowed_values'];
+                    $allowedValues = $allowedValues === null
+                        ? array_values(array_unique($factoryAllowedValues, SORT_REGULAR))
+                        : array_values(array_filter($allowedValues, static fn (string|int $value): bool => in_array($value, $factoryAllowedValues, true)));
+                    if ($allowedValues === []) {
+                        throw new InvalidArgumentException("The factory allowed_values for {$modelClass}.{$name} do not match its backed enum.");
+                    }
+                }
+                if ($allowedValues !== null) {
+                    foreach ($allowedValues as $allowedValue) {
+                        $matchesType = match ($type) {
+                            'string', 'date', 'date-time' => is_string($allowedValue),
+                            'integer' => is_int($allowedValue),
+                            'number' => is_int($allowedValue) || is_float($allowedValue),
+                            'boolean' => is_bool($allowedValue),
+                            default => false,
+                        };
+                        if (! $matchesType) {
+                            throw new InvalidArgumentException("An allowed value for {$modelClass}.{$name} does not match the discovered {$type} field type.");
+                        }
+                    }
+                }
                 $attributes[$name] = [
                     'type' => $type,
                     'database_type' => (string) ($column['type_name'] ?? $column['type'] ?? 'unknown'),
@@ -134,6 +186,7 @@ class FactoryDefinitionInspector
                     'nullable' => (bool) ($column['nullable'] ?? false),
                     'has_default' => array_key_exists('default', $column) && $column['default'] !== null,
                     'description' => is_string($instructions[$name] ?? null) ? trim($instructions[$name]) : '',
+                    ...($allowedValues !== null ? ['allowed_values' => $allowedValues] : []),
                 ];
             }
 
@@ -208,6 +261,18 @@ class FactoryDefinitionInspector
         }
 
         return $columns;
+    }
+
+    /**
+     * @return array<int, string|int>|null
+     */
+    private function backedEnumValues(mixed $cast): ?array
+    {
+        if (! is_string($cast) || ! enum_exists($cast) || ! is_subclass_of($cast, BackedEnum::class)) {
+            return null;
+        }
+
+        return array_map(static fn (BackedEnum $case): string|int => $case->value, $cast::cases());
     }
 
     private function generationType(string $databaseType): ?string

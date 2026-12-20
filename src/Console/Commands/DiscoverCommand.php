@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Console\Commands;
 
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Illuminate\Console\Command;
@@ -19,12 +20,14 @@ class DiscoverCommand extends Command
 
     protected $description = 'Discover application models and create a reviewable demo-data profile';
 
-    public function handle(ModelDiscovery $discovery, ProfileManager $profiles): int
+    public function handle(ModelDiscovery $discovery, ApplicationWorkflowDiscovery $workflows, ProfileManager $profiles): int
     {
         $result = $discovery->discover(
             $this->option('path') ?: null,
             $this->option('namespace') ?: null,
         );
+
+        $result['workflow'] = $workflows->discover($result['models']);
 
         foreach ($result['warnings'] as $warning) {
             $this->warn($warning);
@@ -52,7 +55,9 @@ class DiscoverCommand extends Command
         $this->line('Models discovered: '.count($result['models']));
         $this->line('Profile: '.$outputPath);
         $factoryCount = count(array_filter($result['models'], static fn (array $model): bool => (bool) ($model['factory']['available'] ?? false)));
-        $this->line('Models with Laravel factories: '.$factoryCount.' (enabled)');
+        $derivedCount = count($result['workflow']['derived_models'] ?? []);
+        $this->line('Models with Laravel factories: '.$factoryCount);
+        $this->line('Observer-derived models excluded from direct generation: '.$derivedCount);
         $this->line('Models without a usable factory (commented out): '.(count($result['models']) - $factoryCount));
         $this->comment('Factory-backed models are enabled with count=1. Review the counts before generation; no fields list is required.');
 

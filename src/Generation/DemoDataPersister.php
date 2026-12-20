@@ -7,6 +7,8 @@ namespace Aguiar\LaravelAiDemoData\Generation;
 use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
 use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -26,6 +28,8 @@ class DemoDataPersister
     public function __construct(
         private readonly DataGenerationService $generator,
         private readonly ProfileManager $profiles,
+        private readonly ModelDiscovery $models,
+        private readonly ApplicationWorkflowDiscovery $workflows,
     ) {}
 
     /**
@@ -34,6 +38,7 @@ class DemoDataPersister
      */
     public function generate(array $profile, array $options = []): DemoDataRun
     {
+        $profile = $this->applyCurrentWorkflowSafety($profile);
         $order = $this->profiles->validate($profile);
         $this->assertEnvironmentAllowed($options);
 
@@ -98,6 +103,7 @@ class DemoDataPersister
                 'model_order' => $order,
                 'profile_hash' => $profileHash,
                 'workflow_classes' => $workflowClasses,
+                'workflow_analysis' => $profile['workflow_analysis'] ?? [],
             ],
             'started_at' => now(),
         ])->save();
@@ -116,7 +122,8 @@ class DemoDataPersister
                 $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $generationOptions);
             }
 
-            $context = new DemoDataRunContext($run, $connectionName);
+            $ignoredModels = array_keys($profile['workflow_analysis']['derived_models'] ?? []);
+            $context = new DemoDataRunContext($run, $connectionName, 'default', $ignoredModels);
             app()->instance(DemoDataRunContext::class, $context);
 
             try {
@@ -203,6 +210,59 @@ class DemoDataPersister
         }
 
         return $run->fresh(['items', 'relations']);
+    }
+
+    /**
+     * Refresh observer-derived model evidence before generation. This keeps older
+     * profiles safe and does not execute application observers or workflows.
+     *
+     * @param array<string, mixed> $profile
+     * @return array<string, mixed>
+     */
+    private function applyCurrentWorkflowSafety(array $profile): array
+    {
+        $discovery = $this->models->discover();
+        $workflow = $this->workflows->discover($discovery['models'] ?? []);
+        $analysis = [
+            'observers' => $workflow['observers'] ?? [],
+            'derived_models' => $workflow['derived_models'] ?? [],
+            'aggregate_children' => $workflow['aggregate_children'] ?? [],
+        ];
+        $existingAnalysis = is_array($profile['workflow_analysis'] ?? null) ? $profile['workflow_analysis'] : [];
+        foreach (['observers', 'derived_models', 'aggregate_children'] as $key) {
+            if (($analysis[$key] ?? []) === [] && is_array($existingAnalysis[$key] ?? null)) {
+                $analysis[$key] = $existingAnalysis[$key];
+            }
+        }
+
+        $profile['workflow_analysis'] = $analysis;
+        $derivedModels = $analysis['derived_models'] ?? [];
+        foreach ($derivedModels as $class => $evidence) {
+            if (isset($profile['models'][$class]) && is_array($profile['models'][$class])) {
+                $profile['models'][$class]['enabled'] = false;
+                $profile['models'][$class]['count'] = 0;
+                $profile['models'][$class]['generation_mode'] = 'derived';
+                $profile['models'][$class]['derived_from'] = $evidence['sources'] ?? [];
+                $profile['models'][$class]['generation_reason'] = $evidence['reason']
+                    ?? 'This model is written by an application observer and must not be generated independently.';
+                $profile['models'][$class]['relationships'] = [];
+            }
+        }
+
+        $derivedClasses = array_keys($derivedModels);
+        foreach ($profile['models'] as &$settings) {
+            if (! is_array($settings) || ! is_array($settings['relationships'] ?? null)) {
+                continue;
+            }
+            foreach ($settings['relationships'] as $name => $hint) {
+                if (is_array($hint) && in_array($hint['model'] ?? null, $derivedClasses, true)) {
+                    unset($settings['relationships'][$name]);
+                }
+            }
+        }
+        unset($settings);
+
+        return $profile;
     }
 
     /**

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoOrder;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoOrderItem;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoOrderWorkflow;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoDerivedStock;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoWorkflowCategory;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
@@ -54,6 +56,12 @@ class DemoDataWorkflowTest extends TestCase
         $schema->create('demo_workflow_categories', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
+        });
+
+        $schema->create('demo_derived_stocks', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('product_id');
+            $table->integer('quantity');
         });
 
         $this->artisan('migrate', ['--database' => 'sqlite', '--force' => true])
@@ -147,6 +155,29 @@ class DemoDataWorkflowTest extends TestCase
         $this->assertSame(0, DemoOrder::query()->count());
         $this->assertSame(0, DemoOrderItem::query()->count());
         $this->assertSame('failed', DemoDataRun::query()->latest('id')->value('status'));
+    }
+
+    public function test_observer_derived_models_can_be_excluded_from_run_tracking(): void
+    {
+        $run = new DemoDataRun();
+        $run->setConnection('sqlite');
+        $run->forceFill([
+            'profile_name' => 'derived-model-tracking',
+            'provider' => 'gemini',
+            'environment' => 'testing',
+            'status' => 'generating',
+            'metadata' => [],
+            'started_at' => now(),
+        ])->save();
+
+        $stock = DemoDerivedStock::query()->create(['product_id' => 10, 'quantity' => 12]);
+        $context = new DemoDataRunContext($run, 'sqlite', 'default', [DemoDerivedStock::class]);
+        $context->track($stock);
+
+        $this->assertDatabaseMissing('demo_data_run_items', [
+            'run_id' => $run->getKey(),
+            'model_class' => DemoDerivedStock::class,
+        ], 'sqlite');
     }
 
     private function profile(): array
