@@ -19,6 +19,9 @@ return [
         'cache_store' => env('DEMO_DATA_CACHE_STORE', 'file'),
         'cache_ttl' => (int) env('DEMO_DATA_CACHE_TTL', 86400),
         'cache_prefix' => 'laravel-ai-demo-data',
+        'aggregate_min_items' => (int) env('DEMO_DATA_AGGREGATE_MIN_ITEMS', 1),
+        'aggregate_max_items' => (int) env('DEMO_DATA_AGGREGATE_MAX_ITEMS', 5),
+        'aggregate_price_sanity_ratio' => (float) env('DEMO_DATA_AGGREGATE_PRICE_SANITY_RATIO', 10),
     ],
 
     'seeding' => [
