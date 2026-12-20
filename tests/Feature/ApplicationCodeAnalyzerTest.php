@@ -147,6 +147,73 @@ PHP);
         }
     }
 
+    public function test_it_tracks_eloquent_collection_return_types_through_fluent_query_chains(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-eloquent-collection-'.bin2hex(random_bytes(8));
+        $model = $root.'/app/Models/Category.php';
+        $service = $root.'/app/Services/CategoryService.php';
+
+        File::ensureDirectoryExists(dirname($model));
+        File::ensureDirectoryExists(dirname($service));
+
+        File::put($model, <<<'PHP'
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Category extends Model
+{
+}
+PHP);
+
+        File::put($service, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+use App\Models\Category;
+
+class CategoryService
+{
+    public function filteredFromQuery(): mixed
+    {
+        return Category::query()
+            ->where('active', true)
+            ->get()
+            ->filter(fn (Category $category): bool => (bool) $category->active);
+    }
+
+    public function filteredFromAll(): mixed
+    {
+        return Category::all()
+            ->filter(fn (Category $category): bool => (bool) $category->active);
+    }
+}
+PHP);
+
+        try {
+            $graph = app(ApplicationCodeAnalyzer::class)->discover($root);
+
+            foreach (['filteredFromQuery', 'filteredFromAll'] as $method) {
+                $filterCalls = array_values(array_filter(
+                    $graph['symbols']['App\\Services\\CategoryService']['methods'][$method]['calls'],
+                    static fn (array $call): bool => ($call['method'] ?? null) === 'filter',
+                ));
+
+                $this->assertCount(1, $filterCalls);
+                $this->assertSame(
+                    'Illuminate\\Database\\Eloquent\\Collection::filter',
+                    $filterCalls[0]['to'],
+                    'Collection filter must not be attributed to the root Eloquent model.',
+                );
+            }
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_it_reports_invalid_php_without_failing_the_complete_discovery(): void
     {
         $root = sys_get_temp_dir().'/demo-data-code-graph-invalid-'.bin2hex(random_bytes(8));
