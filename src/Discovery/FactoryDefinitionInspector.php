@@ -80,7 +80,7 @@ class FactoryDefinitionInspector
             $instructions = is_array($settings['field_instructions'] ?? null)
                 ? $settings['field_instructions']
                 : [];
-            $fieldConstraints = is_callable([$factory, 'demoDataFieldConstraints']) ? $factory->demoDataFieldConstraints() : [];
+            $fieldConstraints = method_exists($factory, 'demoDataFieldConstraints') ? $factory->demoDataFieldConstraints() : [];
             if (! is_array($fieldConstraints)) {
                 throw new InvalidArgumentException("The demo-data field constraints for {$modelClass} must be an array.");
             }
@@ -191,8 +191,8 @@ class FactoryDefinitionInspector
             $payloadSchema = [];
             $workflowClass = null;
 
-            $hasPayloadSchema = is_callable([$factory, 'demoDataPayloadSchema']);
-            $hasWorkflowDeclaration = is_callable([$factory, 'demoDataWorkflow']);
+            $hasPayloadSchema = method_exists($factory, 'demoDataPayloadSchema');
+            $hasWorkflowDeclaration = method_exists($factory, 'demoDataWorkflow');
 
             if ($hasPayloadSchema || $hasWorkflowDeclaration) {
                 if (! $hasPayloadSchema || ! $hasWorkflowDeclaration) {
