@@ -121,6 +121,63 @@ public function demoDataFieldConstraints(): array
 
 Explicit values are intersected with a PHP backed enum's cases; a factory cannot widen the enum. Fields marked `generated => false` remain Factory/application-owned and are never included in the AI response schema.
 
+The package also supports a convention-based form for applications that install it only as a development dependency. A factory may expose the same public methods without implementing or importing package interfaces:
+
+~~~php
+class OrderFactory extends Factory
+{
+    public function demoDataPayloadSchema(): array
+    {
+        return [
+            'items' => [
+                'type' => 'array',
+                'min_items' => 1,
+                'max_items' => 20,
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'quantity' => ['type' => 'integer'],
+                    ],
+                    'required' => ['quantity'],
+                ],
+            ],
+        ];
+    }
+
+    public function demoDataWorkflow(): string
+    {
+        return GenerateDemoOrder::class;
+    }
+
+    public function demoDataFieldConstraints(): array
+    {
+        return [
+            'status' => ['allowed_values' => ['draft', 'confirmed']],
+            'subtotal' => ['generated' => false],
+        ];
+    }
+}
+~~~
+
+The workflow can be a normal application class. Use `object` for the context parameter so the application source does not need to reference the package's `DemoDataRunContext` class:
+
+~~~php
+class GenerateDemoOrder
+{
+    public function persist(array $payload, object $context): void
+    {
+        // Call the real application order creation service.
+    }
+
+    public function cleanup(object $context): void
+    {
+        // Restore pre-existing data changed by persist().
+    }
+}
+~~~
+
+The package validates that a workflow is instantiable and exposes public `persist` and `cleanup` methods. The original interface-based contracts remain supported.
+
 The extra `items` payload is different: it is not a database column on the order header. It is structured input for the application's workflow. Supported payload types are:
 
 | Type | Meaning |
