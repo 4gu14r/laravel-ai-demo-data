@@ -6,6 +6,7 @@ namespace Aguiar\LaravelAiDemoData\Generation;
 
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use InvalidArgumentException;
 use ReflectionClass;
 use ReflectionMethod;
@@ -41,6 +42,15 @@ class ApplicationOperationSafetyInspector
         'getconnection', 'getconnectionname', 'getmorphclass', 'relationloaded',
         'unsetrelation', 'setrelation', 'touch', 'increment', 'decrement',
         'hasone', 'hasmany', 'belongsto', 'belongstomany', 'morphone', 'morphmany', 'morphto',
+    ];
+
+    /**
+     * Query-builder writes are not accepted through a model's magic proxy.
+     * Use explicit model persistence APIs so observer effects can be inspected.
+     */
+    private const FORBIDDEN_QUERY_BUILDER_METHODS = [
+        'insert', 'insertgetid', 'insertorignore', 'insertusing',
+        'update', 'updateorinsert', 'upsert', 'increment', 'decrement',
     ];
 
     private const SAFE_FRAMEWORK_CLASSES = [
@@ -691,28 +701,56 @@ class ApplicationOperationSafetyInspector
             );
         }
 
+        // Remaining standard query methods are forwarded to the base query
+        // builder. Resolve them from the installed framework instead of keeping
+        // a growing list of names. Query-builder writes stay explicitly denied.
+        if (method_exists(QueryBuilder::class, $method)) {
+            if (in_array($method, self::FORBIDDEN_QUERY_BUILDER_METHODS, true)) {
+                return false;
+            }
+
+            return $this->isLaravelQueryBuilderImplementation(
+                new ReflectionMethod(QueryBuilder::class, $method),
+            );
+        }
+
         return false;
     }
 
     private function isLaravelEloquentImplementation(ReflectionMethod $method): bool
     {
-        $modelFile = (new ReflectionClass(Model::class))->getFileName();
+        return $this->isFrameworkImplementation(
+            $method,
+            (new ReflectionClass(Model::class))->getFileName(),
+        );
+    }
+
+    private function isLaravelQueryBuilderImplementation(ReflectionMethod $method): bool
+    {
+        return $this->isFrameworkImplementation(
+            $method,
+            (new ReflectionClass(QueryBuilder::class))->getFileName(),
+        );
+    }
+
+    private function isFrameworkImplementation(ReflectionMethod $method, string|false $frameworkFile): bool
+    {
         $methodFile = $method->getFileName();
 
-        if (! is_string($modelFile) || ! is_string($methodFile)) {
+        if (! is_string($frameworkFile) || ! is_string($methodFile)) {
             return false;
         }
 
-        $eloquentDirectory = realpath(dirname($modelFile));
+        $frameworkDirectory = realpath(dirname($frameworkFile));
         $implementationFile = realpath($methodFile);
 
-        if ($eloquentDirectory === false || $implementationFile === false) {
+        if ($frameworkDirectory === false || $implementationFile === false) {
             return false;
         }
 
         return str_starts_with(
             $implementationFile,
-            rtrim($eloquentDirectory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR,
+            rtrim($frameworkDirectory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR,
         );
     }
 }
