@@ -702,29 +702,37 @@ class ApplicationOperationSafetyInspector
 
     private function isLaravelEloquentImplementation(ReflectionMethod $method): bool
     {
-        return $this->isFrameworkImplementation(
-            $method,
-            (new ReflectionClass(Model::class))->getFileName(),
-        );
+        $modelFile = (new ReflectionClass(Model::class))->getFileName();
+
+        if (! is_string($modelFile)) {
+            return false;
+        }
+
+        // Eloquent uses framework traits shared from Illuminate/Database/Concerns,
+        // so validate against the database component root, not only Eloquent/.
+        return $this->isFrameworkImplementation($method, dirname(dirname($modelFile)));
     }
 
     private function isLaravelQueryBuilderImplementation(ReflectionMethod $method): bool
     {
-        return $this->isFrameworkImplementation(
-            $method,
-            (new ReflectionClass(QueryBuilder::class))->getFileName(),
-        );
-    }
+        $queryBuilderFile = (new ReflectionClass(QueryBuilder::class))->getFileName();
 
-    private function isFrameworkImplementation(ReflectionMethod $method, string|false $frameworkFile): bool
-    {
-        $methodFile = $method->getFileName();
-
-        if (! is_string($frameworkFile) || ! is_string($methodFile)) {
+        if (! is_string($queryBuilderFile)) {
             return false;
         }
 
-        $frameworkDirectory = realpath(dirname($frameworkFile));
+        return $this->isFrameworkImplementation($method, dirname($queryBuilderFile));
+    }
+
+    private function isFrameworkImplementation(ReflectionMethod $method, string $frameworkDirectory): bool
+    {
+        $methodFile = $method->getFileName();
+
+        if (! is_string($methodFile)) {
+            return false;
+        }
+
+        $frameworkDirectory = realpath($frameworkDirectory);
         $implementationFile = realpath($methodFile);
 
         if ($frameworkDirectory === false || $implementationFile === false) {
