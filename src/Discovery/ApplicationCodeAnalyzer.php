@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Discovery;
 
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\File;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
@@ -23,6 +28,9 @@ use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
+use ReflectionMethod;
+use ReflectionNamedType;
+use ReflectionUnionType;
 use Throwable;
 
 /**
@@ -45,7 +53,12 @@ class ApplicationCodeAnalyzer
         $edges = [];
         $warnings = [];
         $parsedFiles = [];
+        $parsedClasses = [];
+        $applicationClassHierarchy = [];
 
+        // Parse every application file before analyzing calls. This gives the
+        // return-type resolver source-only inheritance metadata without loading
+        // or instantiating application classes.
         foreach ($files as $file) {
             try {
                 $source = File::get($file);
@@ -81,30 +94,56 @@ class ApplicationCodeAnalyzer
                         continue;
                     }
 
-                    $classMetadata = $this->inspectClass($classNode, $className, $root, $file, $finder, hash('sha256', $source));
-                    $symbols[$className] = $classMetadata;
-
-                    foreach ($classMetadata['dependencies'] as $dependency) {
-                        $edges[] = [
-                            'from' => $className.'::__construct',
-                            'to' => $dependency,
-                            'kind' => 'constructor_injection',
-                            'line' => $classMetadata['line'],
-                            'confidence' => 'high',
-                        ];
-                    }
-
-                    foreach ($classMetadata['methods'] as $methodName => $method) {
-                        foreach ($method['calls'] as $call) {
-                            $edges[] = [
-                                'from' => $className.'::'.$methodName,
-                                ...$call,
-                            ];
-                        }
-                    }
+                    $applicationClassHierarchy[$className] = $this->classHierarchyMetadata($classNode);
+                    $parsedClasses[] = [
+                        'class' => $classNode,
+                        'class_name' => $className,
+                        'file' => $file,
+                        'finder' => $finder,
+                        'source_hash' => hash('sha256', $source),
+                    ];
                 }
             } catch (Throwable $exception) {
                 $warnings[] = $this->warning($root, $file, $exception->getMessage());
+            }
+        }
+
+        foreach ($parsedClasses as $parsedClass) {
+            /** @var ClassLike $classNode */
+            $classNode = $parsedClass['class'];
+            $className = $parsedClass['class_name'];
+            $file = $parsedClass['file'];
+            /** @var NodeFinder $finder */
+            $finder = $parsedClass['finder'];
+
+            $classMetadata = $this->inspectClass(
+                $classNode,
+                $className,
+                $root,
+                $file,
+                $finder,
+                $parsedClass['source_hash'],
+                $applicationClassHierarchy,
+            );
+            $symbols[$className] = $classMetadata;
+
+            foreach ($classMetadata['dependencies'] as $dependency) {
+                $edges[] = [
+                    'from' => $className.'::__construct',
+                    'to' => $dependency,
+                    'kind' => 'constructor_injection',
+                    'line' => $classMetadata['line'],
+                    'confidence' => 'high',
+                ];
+            }
+
+            foreach ($classMetadata['methods'] as $methodName => $method) {
+                foreach ($method['calls'] as $call) {
+                    $edges[] = [
+                        'from' => $className.'::'.$methodName,
+                        ...$call,
+                    ];
+                }
             }
         }
 
@@ -128,6 +167,42 @@ class ApplicationCodeAnalyzer
         ];
     }
 
+    /**
+     * @return array{parent: ?string, traits: array<int, string>, methods: array<int, string>}
+     */
+    private function classHierarchyMetadata(ClassLike $class): array
+    {
+        $parent = $class instanceof Node\Stmt\Class_
+            ? $this->nameToString($class->extends)
+            : null;
+        $traits = [];
+        $methods = [];
+
+        foreach ($class->stmts ?? [] as $statement) {
+            if ($statement instanceof ClassMethod) {
+                $methods[] = $statement->name->toString();
+                continue;
+            }
+
+            if (! $statement instanceof Node\Stmt\TraitUse) {
+                continue;
+            }
+
+            foreach ($statement->traits as $trait) {
+                $traitName = $this->nameToString($trait);
+                if ($traitName !== null) {
+                    $traits[] = $traitName;
+                }
+            }
+        }
+
+        return [
+            'parent' => $parent,
+            'traits' => array_values(array_unique($traits)),
+            'methods' => array_values(array_unique($methods)),
+        ];
+    }
+
     private function inspectClass(
         ClassLike $class,
         string $className,
@@ -135,6 +210,7 @@ class ApplicationCodeAnalyzer
         string $file,
         NodeFinder $finder,
         string $sourceHash,
+        array $applicationClassHierarchy,
     ): array {
         $propertyTypes = [];
         $dependencies = [];
@@ -197,7 +273,7 @@ class ApplicationCodeAnalyzer
             if ($statement->stmts !== null) {
                 foreach ([StaticCall::class, MethodCall::class, New_::class, FuncCall::class] as $callType) {
                     foreach ($finder->findInstanceOf($statement->stmts, $callType) as $callNode) {
-                        $call = $this->describeCall($callNode, $className, $callTypes, $propertyTypes);
+                        $call = $this->describeCall($callNode, $className, $callTypes, $propertyTypes, $applicationClassHierarchy);
                         if ($call !== null) {
                             $calls[] = $call;
                         }
@@ -369,6 +445,7 @@ class ApplicationCodeAnalyzer
         string $className,
         array $parameterTypes,
         array $propertyTypes,
+        array $applicationClassHierarchy,
     ): ?array {
         if ($node instanceof FuncCall) {
             $function = $this->nameToString($node->name);
@@ -434,7 +511,7 @@ class ApplicationCodeAnalyzer
                 return null;
             }
 
-            $targetTypes = $this->receiverTypes($node->var, $className, $parameterTypes, $propertyTypes);
+            $targetTypes = $this->receiverTypes($node->var, $className, $parameterTypes, $propertyTypes, $applicationClassHierarchy);
             $target = count($targetTypes) === 1 ? $targetTypes[0].'::'.$method : null;
 
             return [
@@ -450,7 +527,7 @@ class ApplicationCodeAnalyzer
         return null;
     }
 
-    private function receiverTypes(Node $receiver, string $className, array $parameterTypes, array $propertyTypes): array
+    private function receiverTypes(Node $receiver, string $className, array $parameterTypes, array $propertyTypes, array $applicationClassHierarchy): array
     {
         if ($receiver instanceof Node\Expr\Variable) {
             if ($receiver->name === 'this') {
@@ -485,7 +562,7 @@ class ApplicationCodeAnalyzer
             }
 
             $returnTypes = $method !== null
-                ? $this->frameworkMethodReturnTypes($class, $method)
+                ? $this->frameworkMethodReturnTypes($class, $method, $applicationClassHierarchy)
                 : [];
 
             return $returnTypes !== [] ? $returnTypes : [$class];
@@ -493,14 +570,14 @@ class ApplicationCodeAnalyzer
 
         if ($receiver instanceof MethodCall) {
             $method = $receiver->name instanceof Node\Identifier ? $receiver->name->toString() : null;
-            $receiverTypes = $this->receiverTypes($receiver->var, $className, $parameterTypes, $propertyTypes);
+            $receiverTypes = $this->receiverTypes($receiver->var, $className, $parameterTypes, $propertyTypes, $applicationClassHierarchy);
             $returnTypes = [];
 
             if ($method !== null) {
                 foreach ($receiverTypes as $receiverType) {
                     $returnTypes = array_merge(
                         $returnTypes,
-                        $this->frameworkMethodReturnTypes($receiverType, $method),
+                        $this->frameworkMethodReturnTypes($receiverType, $method, $applicationClassHierarchy),
                     );
                 }
             }
@@ -542,11 +619,15 @@ class ApplicationCodeAnalyzer
      *
      * @return array<int, string>
      */
-    private function frameworkMethodReturnTypes(string $class, string $method): array
-    {
-        $call = strtolower(ltrim($class, '\\').'::'.$method);
+    private function frameworkMethodReturnTypes(
+        string $class,
+        string $method,
+        array $applicationClassHierarchy,
+    ): array {
+        $class = ltrim($class, '\\');
+        $call = strtolower($class.'::'.$method);
 
-        return match ($call) {
+        $redirectTypes = match ($call) {
             'illuminate\routing\redirector::route',
             'illuminate\routing\redirector::to',
             'illuminate\routing\redirector::back' => ['Illuminate\Http\RedirectResponse'],
@@ -555,6 +636,174 @@ class ApplicationCodeAnalyzer
             'illuminate\http\redirectresponse::witherrors' => ['Illuminate\Http\RedirectResponse'],
             default => [],
         };
+
+        if ($redirectTypes !== []) {
+            return $redirectTypes;
+        }
+
+        if ($this->isApplicationEloquentModel($class, $applicationClassHierarchy)) {
+            if ($this->hasApplicationMethod($class, $method, $applicationClassHierarchy)) {
+                return [];
+            }
+
+            $returnTypes = $this->reflectedFrameworkReturnTypes(Model::class, $method, EloquentBuilder::class);
+            if ($returnTypes !== []) {
+                return $returnTypes;
+            }
+
+            // Eloquent forwards unknown static model methods to its Builder.
+            $returnTypes = $this->reflectedFrameworkReturnTypes(
+                EloquentBuilder::class,
+                $method,
+                EloquentBuilder::class,
+            );
+            if ($returnTypes !== []) {
+                return $returnTypes;
+            }
+
+            return $this->reflectedFrameworkReturnTypes(
+                QueryBuilder::class,
+                $method,
+                EloquentBuilder::class,
+            );
+        }
+
+        if ($class === EloquentBuilder::class) {
+            $returnTypes = $this->reflectedFrameworkReturnTypes(
+                EloquentBuilder::class,
+                $method,
+                EloquentBuilder::class,
+            );
+
+            return $returnTypes !== []
+                ? $returnTypes
+                : $this->reflectedFrameworkReturnTypes(QueryBuilder::class, $method, EloquentBuilder::class);
+        }
+
+        if ($class === QueryBuilder::class) {
+            return $this->reflectedFrameworkReturnTypes(QueryBuilder::class, $method, QueryBuilder::class);
+        }
+
+        if ($class === EloquentCollection::class) {
+            return $this->reflectedFrameworkReturnTypes(
+                EloquentCollection::class,
+                $method,
+                EloquentCollection::class,
+            );
+        }
+
+        if ($class === SupportCollection::class) {
+            return $this->reflectedFrameworkReturnTypes(
+                SupportCollection::class,
+                $method,
+                SupportCollection::class,
+            );
+        }
+
+        return [];
+    }
+
+    /**
+     * Read Eloquent inheritance from parsed application source. This avoids
+     * autoloading application classes while still identifying model receivers.
+     *
+     * @param array<string, array{parent: ?string, traits: array<int, string>, methods: array<int, string>}> $hierarchy
+     */
+    private function isApplicationEloquentModel(string $class, array $hierarchy): bool
+    {
+        $visited = [];
+
+        while (isset($hierarchy[$class]) && ! isset($visited[$class])) {
+            $visited[$class] = true;
+            $parent = $hierarchy[$class]['parent'] ?? null;
+
+            if ($parent === Model::class) {
+                return true;
+            }
+
+            if (! is_string($parent)) {
+                return false;
+            }
+
+            $class = $parent;
+        }
+
+        return false;
+    }
+
+    /**
+     * Custom application methods and trait methods take precedence over
+     * framework proxy inference and must retain source-based inspection.
+     *
+     * @param array<string, array{parent: ?string, traits: array<int, string>, methods: array<int, string>}> $hierarchy
+     * @param array<string, bool> $visited
+     */
+    private function hasApplicationMethod(
+        string $class,
+        string $method,
+        array $hierarchy,
+        array &$visited = [],
+    ): bool {
+        if (isset($visited[$class]) || ! isset($hierarchy[$class])) {
+            return false;
+        }
+
+        $visited[$class] = true;
+        $metadata = $hierarchy[$class];
+
+        if (in_array($method, $metadata['methods'] ?? [], true)) {
+            return true;
+        }
+
+        foreach (($metadata['traits'] ?? []) as $trait) {
+            if ($this->hasApplicationMethod($trait, $method, $hierarchy, $visited)) {
+                return true;
+            }
+        }
+
+        $parent = $metadata['parent'] ?? null;
+
+        return is_string($parent)
+            && $this->hasApplicationMethod($parent, $method, $hierarchy, $visited);
+    }
+
+    /**
+     * Infer a return type from a concrete method implemented by Laravel.
+     * static preserves the framework receiver (for example, Eloquent
+     * Collection::filter remains an Eloquent collection).
+     *
+     * @return array<int, string>
+     */
+    private function reflectedFrameworkReturnTypes(
+        string $frameworkClass,
+        string $method,
+        string $runtimeClass,
+    ): array {
+        if (! method_exists($frameworkClass, $method)) {
+            return [];
+        }
+
+        $returnType = (new ReflectionMethod($frameworkClass, $method))->getReturnType();
+        $types = $returnType instanceof ReflectionUnionType
+            ? $returnType->getTypes()
+            : ($returnType !== null ? [$returnType] : []);
+        $resolved = [];
+
+        foreach ($types as $type) {
+            if (! $type instanceof ReflectionNamedType || $type->isBuiltin()) {
+                continue;
+            }
+
+            $name = $type->getName();
+            if ($name === 'static' || $name === 'self') {
+                $resolved[] = $runtimeClass;
+                continue;
+            }
+
+            $resolved[] = ltrim($name, '\\');
+        }
+
+        return array_values(array_unique($resolved));
     }
 
     private function staticCallRootClass(Node $expression): ?string
