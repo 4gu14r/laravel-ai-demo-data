@@ -22,7 +22,7 @@ class AggregatePayloadInspector
      * before database primary keys exist.
      *
      * @param array<string, mixed> $profile
-     * @return array{field: string}|null
+     * @return array{field: string, price_field: string|null}|null
      */
     private function referenceDefinition(array $profile, string $relatedClass): ?array
     {
@@ -267,6 +267,7 @@ class AggregatePayloadInspector
                 'local_key' => $relationship['local_key'] ?? null,
                 'factory_states' => $childSettings['factory_states'] ?? [],
                 'fields' => array_keys($childFields),
+                'field_definitions' => $childFields,
                 'references' => $references,
             ];
 
