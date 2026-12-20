@@ -128,6 +128,12 @@ class FactoryAllowedValuesInspector
     {
         $expression = trim($expression);
 
+        if (preg_match('/^(?:self|static)::([A-Za-z_][A-Za-z0-9_]*)\\s*->\\s*value$/', $expression, $match) === 1) {
+            $case = constant($enumClass.'::'.$match[1]);
+
+            return $case instanceof BackedEnum ? $case->value : null;
+        }
+
         if (preg_match('/^(\\\\)?([A-Za-z_][A-Za-z0-9_\\\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*->\s*value$/', $expression, $match) === 1) {
             $className = ($match[1] ?? '') === '\\' ? '\\'.$match[2] : $match[2];
             $resolvedClass = $this->resolveClass($className, $namespace, $imports);
