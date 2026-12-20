@@ -551,7 +551,6 @@ class ProjectProfileAnalyzer
     }
 
     /**
-     * @param array<int, string>|null $operationEvidence
      * @param array<int, string> $validatedEvidenceIds
      * @param array<int, string> $modelClasses
      * @return array<int, array<string, mixed>>
