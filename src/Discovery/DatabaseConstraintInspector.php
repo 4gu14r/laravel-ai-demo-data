@@ -164,19 +164,24 @@ class DatabaseConstraintInspector
     /**
      * @return array<string, array<int, string|int|float|bool>>
      */
-    private function mysql(Connection $connection, string $table): array
+    private function mysql(Connection $connection, string $table, ?string $schema): array
     {
         $allowed = [];
+        $columnSchemaFilter = $schema === null ? 'TABLE_SCHEMA = DATABASE()' : 'TABLE_SCHEMA = ?';
+        $constraintSchemaFilter = $schema === null
+            ? 'table_constraint.CONSTRAINT_SCHEMA = DATABASE()'
+            : 'table_constraint.CONSTRAINT_SCHEMA = ?';
+        $parameters = $schema === null ? [$table] : [$schema, $table];
 
         $enumRows = $connection->select(
-            <<<'SQL'
+            <<<SQL
                 SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type
                 FROM information_schema.COLUMNS
-                WHERE TABLE_SCHEMA = DATABASE()
+                WHERE {$columnSchemaFilter}
                   AND TABLE_NAME = ?
                   AND DATA_TYPE = 'enum'
             SQL,
-            [$table],
+            $parameters,
         );
 
         foreach ($enumRows as $row) {
@@ -194,17 +199,17 @@ class DatabaseConstraintInspector
         }
 
         $checkRows = $connection->select(
-            <<<'SQL'
+            <<<SQL
                 SELECT check_constraint.CHECK_CLAUSE AS definition
                 FROM information_schema.TABLE_CONSTRAINTS AS table_constraint
                 INNER JOIN information_schema.CHECK_CONSTRAINTS AS check_constraint
                     ON check_constraint.CONSTRAINT_SCHEMA = table_constraint.CONSTRAINT_SCHEMA
                    AND check_constraint.CONSTRAINT_NAME = table_constraint.CONSTRAINT_NAME
-                WHERE table_constraint.CONSTRAINT_SCHEMA = DATABASE()
+                WHERE {$constraintSchemaFilter}
                   AND table_constraint.TABLE_NAME = ?
                   AND table_constraint.CONSTRAINT_TYPE = 'CHECK'
             SQL,
-            [$table],
+            $parameters,
         );
 
         foreach ($checkRows as $row) {
