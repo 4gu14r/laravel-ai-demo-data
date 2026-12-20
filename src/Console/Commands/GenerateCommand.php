@@ -147,7 +147,7 @@ class GenerateCommand extends Command
                 }
 
                 if (! isset($available[$childClass])) {
-                    throw new \\InvalidArgumentException("Aggregate child {$childClass} is missing from the discovered profile. Run demo-data:discover again.");
+                    throw new \InvalidArgumentException("Aggregate child {$childClass} is missing from the discovered profile. Run demo-data:discover again.");
                 }
 
                 // Aggregate children remain in the filtered profile as structural
@@ -164,7 +164,7 @@ class GenerateCommand extends Command
 
                     $dependency = $childRelationship['related_model'];
                     if (! isset($selected[$dependency])) {
-                        throw new \\InvalidArgumentException(
+                        throw new \InvalidArgumentException(
                             "The --only selection omitted required aggregate catalog dependency {$dependency}. Include both {$modelClass} and {$dependency} so dry-run can validate the same linked records as a real generation.",
                         );
                     }
