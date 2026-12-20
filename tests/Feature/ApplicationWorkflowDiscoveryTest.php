@@ -106,31 +106,31 @@ PHP);
 
         try {
             $result = app(ApplicationWorkflowDiscovery::class)->discover([
-            'App\\Models\\Product' => [
-                'factory' => ['available' => true],
-                'relationships' => [[
-                    'name' => 'components',
-                    'type' => 'has_many',
-                    'related_model' => 'App\\Models\\ProductComponent',
-                    'foreign_key' => 'product_id',
-                ]],
-            ],
-            'App\\Models\\ProductComponent' => [
-                'factory' => ['available' => false],
-                'relationships' => [[
-                    'name' => 'component',
-                    'type' => 'belongs_to',
-                    'related_model' => 'App\\Models\\Product',
-                    'foreign_key' => 'component_id',
-                ]],
-            ],
-        ], $root);
+                'App\\Models\\Product' => [
+                    'factory' => ['available' => true],
+                    'relationships' => [[
+                        'name' => 'components',
+                        'type' => 'has_many',
+                        'related_model' => 'App\\Models\\ProductComponent',
+                        'foreign_key' => 'product_id',
+                    ]],
+                ],
+                'App\\Models\\ProductComponent' => [
+                    'factory' => ['available' => false],
+                    'relationships' => [[
+                        'name' => 'component',
+                        'type' => 'belongs_to',
+                        'related_model' => 'App\\Models\\Product',
+                        'foreign_key' => 'component_id',
+                    ]],
+                ],
+            ], $root);
 
-        $this->assertArrayHasKey('App\\Models\\ProductComponent', $result['aggregate_children']);
-        $this->assertSame(
-            'App\\Models\\Product',
-            $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['model'],
-        );
+            $this->assertArrayHasKey('App\\Models\\ProductComponent', $result['aggregate_children']);
+            $this->assertSame(
+                'App\\Models\\Product',
+                $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['model'],
+            );
             $this->assertSame(
                 'components',
                 $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['relationship'],
