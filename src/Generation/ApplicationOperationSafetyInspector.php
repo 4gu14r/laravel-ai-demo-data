@@ -269,6 +269,16 @@ class ApplicationOperationSafetyInspector
                 throw new InvalidArgumentException("The call chain for {$symbol} contains a blocked side effect {$target}().");
             }
 
+            if ($this->isModelClass($targetClass, $models)) {
+                $scopeSymbol = $this->resolveModelScopeSymbol($targetClass, $targetMethod, $models, $symbols);
+
+                if ($scopeSymbol !== null) {
+                    $this->inspectMethod($scopeSymbol, $graph, $models, $observers, $checked, $visited, $depth + 1);
+
+                    continue;
+                }
+            }
+
             if (str_starts_with($targetClass, 'App\\')) {
                 $hasApplicationOverride = isset($symbols[$targetClass]['methods'][$targetMethod]);
 
@@ -634,6 +644,73 @@ class ApplicationOperationSafetyInspector
     private function isModelClass(string $class, array $models): bool
     {
         return isset($models[$class]);
+    }
+
+    /**
+     * Resolve Laravel's dynamic local-scope dispatch to the actual application
+     * method. The method is still inspected as ordinary application code.
+     *
+     * Supports both the legacy scopeFoo() convention and #[Scope] methods,
+     * including inherited methods when their declaring source is in the graph.
+     *
+     * @param array<string, array<string, mixed>> $models
+     * @param array<string, mixed> $symbols
+     */
+    private function resolveModelScopeSymbol(
+        string $modelClass,
+        string $scopeName,
+        array $models,
+        array $symbols,
+    ): ?string {
+        if (! isset($models[$modelClass])
+            || ! class_exists($modelClass)
+            || ! is_subclass_of($modelClass, Model::class)) {
+            return null;
+        }
+
+        $scopeMethod = null;
+
+        // Laravel 12+ attribute-based local scopes use the query method name
+        // itself and mark it with Illuminate's Scope attribute.
+        if (method_exists($modelClass, $scopeName)) {
+            $candidate = new ReflectionMethod($modelClass, $scopeName);
+
+            if ($candidate->getAttributes(\\Illuminate\\Database\\Eloquent\\Attributes\\Scope::class) !== []) {
+                $scopeMethod = $candidate;
+            }
+        }
+
+        // Older Laravel applications conventionally define scopeFilter() for
+        // a dynamic filter() query. Never infer this from a name alone: require
+        // a real, non-private reflected method and a matching AST symbol.
+        if ($scopeMethod === null) {
+            $legacyMethod = 'scope'.ucfirst($scopeName);
+
+            if (method_exists($modelClass, $legacyMethod)) {
+                $candidate = new ReflectionMethod($modelClass, $legacyMethod);
+
+                if (! $candidate->isPrivate()) {
+                    $scopeMethod = $candidate;
+                }
+            }
+        }
+
+        if ($scopeMethod === null) {
+            return null;
+        }
+
+        $declaringClass = $scopeMethod->getDeclaringClass()->getName();
+        $methodName = $scopeMethod->getName();
+        $metadata = $symbols[$declaringClass]['methods'][$methodName] ?? null;
+        $sourceFile = is_array($symbols[$declaringClass] ?? null)
+            ? str_replace('\\\\', '/', (string) ($symbols[$declaringClass]['file'] ?? ''))
+            : '';
+
+        if (! is_array($metadata) || ! str_starts_with($sourceFile, 'app/')) {
+            return null;
+        }
+
+        return $declaringClass.'::'.$methodName;
     }
 
     /**
