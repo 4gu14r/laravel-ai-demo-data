@@ -391,7 +391,6 @@ class DataGenerationServiceTest extends TestCase
         app(DataGenerationService::class)->generate($this->movementProfile(), DemoMovement::class);
     }
 
-
     public function test_postgres_check_array_definitions_are_parsed_as_strict_allowed_values(): void
     {
         $inspector = app(DatabaseConstraintInspector::class);
@@ -539,7 +538,6 @@ class DataGenerationServiceTest extends TestCase
             ],
         ];
     }
-
 
     private function caseMovementProfile(): array
     {
