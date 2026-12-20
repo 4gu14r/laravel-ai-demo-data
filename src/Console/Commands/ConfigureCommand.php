@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Console\Commands;
 
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
@@ -19,10 +20,11 @@ class ConfigureCommand extends Command
         {--output= : Profile output path (defaults to config/demo-data-profile.php)}
         {--force : Replace an existing profile without asking}';
 
-    protected $description = 'Analyze the existing Laravel application with Gemini and create a ready-to-review demo-data profile';
+    protected $description = 'Analyze existing Laravel models and application workflows to create a ready-to-review demo-data profile';
 
     public function handle(
         ModelDiscovery $discovery,
+        ApplicationWorkflowDiscovery $workflows,
         ProjectProfileAnalyzer $analyzer,
         ProfileManager $profiles,
     ): int {
@@ -41,6 +43,10 @@ class ConfigureCommand extends Command
                 return self::FAILURE;
             }
 
+            // This is a static source scan. It does not instantiate observers or
+            // invoke providers, services, controllers, jobs, or model callbacks.
+            $discovered['workflow'] = $workflows->discover($discovered['models']);
+
             $output = (string) ($this->option('output') ?: config('demo-data.profile_path', 'config/demo-data-profile.php'));
             $outputPath = str_starts_with($output, DIRECTORY_SEPARATOR) ? $output : base_path($output);
 
@@ -51,7 +57,7 @@ class ConfigureCommand extends Command
                 }
             }
 
-            $this->components->info('Analyzing the existing Laravel application with Gemini...');
+            $this->components->info('Analyzing the existing Laravel application and its workflows with Gemini...');
 
             $result = $analyzer->configure($discovered);
             $profile = $result['profile'];
@@ -72,9 +78,18 @@ class ConfigureCommand extends Command
                 static fn (array $settings): bool => (bool) ($settings['enabled'] ?? false),
             );
 
+            $derived = array_filter(
+                $profile['models'],
+                static fn (array $settings): bool => ($settings['generation_mode'] ?? 'direct') === 'derived',
+            );
+
+            $aggregateChildren = $profile['workflow_analysis']['aggregate_children'] ?? [];
+
             $this->components->info('AI-configured demo-data profile created.');
             $this->line('Models inspected: '.count($discovered['models']));
-            $this->line('Models selected by Gemini: '.count($enabled));
+            $this->line('Models selected for direct generation: '.count($enabled));
+            $this->line('Observer-derived models excluded from direct generation: '.count($derived));
+            $this->line('Aggregate child models identified: '.count($aggregateChildren));
             $this->line('Relationships configured: '.$result['relationship_count']);
             $this->line('Profile: '.$outputPath);
 
@@ -82,7 +97,23 @@ class ConfigureCommand extends Command
                 $this->line('  '.class_basename($class).': '.(int) $settings['count'].' record(s)');
             }
 
-            $this->comment('Only structural metadata was analyzed. No application records were read, created, or modified.');
+            foreach ($derived as $class => $settings) {
+                $sources = array_map(
+                    static fn (string $source): string => class_basename($source),
+                    (array) ($settings['derived_from'] ?? []),
+                );
+                $this->line('  '.class_basename($class).': derived by '.implode(', ', $sources));
+            }
+
+            foreach ($aggregateChildren as $class => $metadata) {
+                $parents = array_map(
+                    static fn (array $parent): string => class_basename($parent['model']).'::'.$parent['relationship'],
+                    (array) ($metadata['parents'] ?? []),
+                );
+                $this->line('  '.class_basename($class).': aggregate child of '.implode(', ', $parents));
+            }
+
+            $this->comment('Only structural metadata and static workflow references were analyzed. No application code was executed and no application records were read, created, or modified.');
             $this->comment('Review the generated profile, then run demo-data:validate-profile and demo-data:generate --dry-run.');
 
             return self::SUCCESS;
