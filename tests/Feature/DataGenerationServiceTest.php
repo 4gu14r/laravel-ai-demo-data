@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
+use Aguiar\LaravelAiDemoData\Discovery\DatabaseConstraintInspector;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCaseMovement;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCaseMovementType;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoConstrainedMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovementType;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoSelectableMovement;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
@@ -16,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
+use ReflectionMethod;
 
 class DataGenerationServiceTest extends TestCase
 {
@@ -25,6 +31,7 @@ class DataGenerationServiceTest extends TestCase
 
         class_exists(DemoProduct::class);
         class_exists(DemoMovement::class);
+        class_exists(DemoCaseMovement::class);
 
         config()->set('database.default', 'sqlite');
         config()->set('database.connections.sqlite', [
@@ -44,12 +51,38 @@ class DataGenerationServiceTest extends TestCase
             $table->unsignedBigInteger('category_id')->nullable();
         });
 
-        Schema::connection('sqlite')->create('demo_movements', function (Blueprint $table): void {
-            $table->id();
-            $table->string('reference');
-            $table->string('type');
-            $table->decimal('subtotal', 10, 2)->default(0);
-        });
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE')),
+                subtotal DECIMAL(10, 2) NOT NULL DEFAULT 0
+            )
+        SQL);
+
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_constrained_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE', 'ADJUSTMENT'))
+            )
+        SQL);
+
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_case_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE'))
+            )
+        SQL);
+
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_selectable_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE', 'RETURN', 'TRANSFER', 'ADJUSTMENT'))
+            )
+        SQL);
 
         config()->set('demo-data.gemini.api_key', 'test-key');
         config()->set('demo-data.generation.cache', false);
@@ -213,6 +246,103 @@ class DataGenerationServiceTest extends TestCase
         });
     }
 
+    public function test_database_check_constraints_are_sent_to_gemini_as_a_strict_enum_without_model_or_factory_hints(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-DB-1001","type":"SALE"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $records = app(DataGenerationService::class)->generate(
+            $this->constrainedMovementProfile(),
+            DemoConstrainedMovement::class,
+        );
+
+        $this->assertSame('SALE', $records[0]['type']);
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+            $prompt = $request['contents'][0]['parts'][0]['text'];
+
+            return ($properties['type']['enum'] ?? null) === ['PURCHASE', 'SALE', 'ADJUSTMENT']
+                && str_contains($prompt, 'allowed values (strict enum)')
+                && str_contains($prompt, 'PURCHASE')
+                && str_contains($prompt, 'ADJUSTMENT');
+        });
+
+        $this->assertSame(0, DB::connection('sqlite')->table('demo_constrained_movements')->count());
+    }
+
+    public function test_database_check_constraint_values_are_validated_before_any_persistence(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-DB-1002","type":"compra_insumos"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("outside the allowed values for 'type'");
+
+        try {
+            app(DataGenerationService::class)->generate(
+                $this->constrainedMovementProfile(),
+                DemoConstrainedMovement::class,
+            );
+        } finally {
+            $this->assertSame(0, DB::connection('sqlite')->table('demo_constrained_movements')->count());
+        }
+    }
+
+    public function test_fixed_values_outside_database_check_constraints_are_rejected_during_profile_validation(): void
+    {
+        $profile = $this->constrainedMovementProfile();
+        $profile['models'][DemoConstrainedMovement::class]['fixed'] = [
+            'type' => 'compra_insumos',
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("fixed value for 'type' is outside the allowed database, model enum, or Factory values");
+
+        app(DataGenerationService::class)->generate($profile, DemoConstrainedMovement::class);
+    }
+
+    public function test_factory_selectable_enum_values_are_discovered_without_executing_the_enum_method(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-SEL-1001","type":"SALE"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        app(DataGenerationService::class)->generate(
+            $this->selectableMovementProfile(),
+            DemoSelectableMovement::class,
+        );
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+
+            return ($properties['type']['enum'] ?? null) === ['PURCHASE', 'SALE', 'ADJUSTMENT'];
+        });
+    }
+
     public function test_backed_enum_and_factory_constraints_are_sent_as_a_strict_structured_enum(): void
     {
         Http::fake([
@@ -236,7 +366,6 @@ class DataGenerationServiceTest extends TestCase
             return ($properties['type']['enum'] ?? null) === [
                 DemoMovementType::PURCHASE->value,
                 DemoMovementType::SALE->value,
-                DemoMovementType::ADJUSTMENT->value,
             ]
                 && ! array_key_exists('subtotal', $properties)
                 && str_contains($prompt, 'allowed values (strict enum)');
@@ -260,6 +389,203 @@ class DataGenerationServiceTest extends TestCase
         $this->expectExceptionMessage("outside the allowed values for 'type'");
 
         app(DataGenerationService::class)->generate($this->movementProfile(), DemoMovement::class);
+    }
+
+    public function test_postgres_check_array_definitions_are_parsed_as_strict_allowed_values(): void
+    {
+        $inspector = app(DatabaseConstraintInspector::class);
+        $method = new ReflectionMethod($inspector, 'valuesFromCheck');
+        $method->setAccessible(true);
+
+        $definition = "CHECK (((type)::text = ANY ((ARRAY['PURCHASE'::character varying, 'SALE'::character varying, 'ADJUSTMENT'::character varying])::text[])))";
+
+        $this->assertSame(
+            ['PURCHASE', 'SALE', 'ADJUSTMENT'],
+            $method->invoke($inspector, $definition, 'type'),
+        );
+    }
+
+    public function test_composite_and_logical_check_expressions_are_not_misread_as_finite_enums(): void
+    {
+        $inspector = app(DatabaseConstraintInspector::class);
+        $method = new ReflectionMethod($inspector, 'valuesFromCheck');
+        $method->setAccessible(true);
+
+        $this->assertNull($method->invoke(
+            $inspector,
+            "CHECK ((type IN ('PURCHASE', 'SALE') AND reference <> ''))",
+            'type',
+        ));
+
+        $this->assertNull($method->invoke(
+            $inspector,
+            "CHECK ((type IN ('PURCHASE', 'SALE') OR type = 'RETURN'))",
+            'type',
+        ));
+
+        $this->assertNull($method->invoke(
+            $inspector,
+            "CHECK (type NOT IN ('PURCHASE', 'SALE'))",
+            'type',
+        ));
+    }
+
+    public function test_multiple_simple_database_checks_are_intersected_strictly(): void
+    {
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_intersection_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type VARCHAR NOT NULL,
+                CHECK (type IN ('PURCHASE', 'SALE', 'ADJUSTMENT')),
+                CHECK (type IN ('PURCHASE', 'SALE'))
+            )
+        SQL);
+
+        $model = new DemoConstrainedMovement();
+        $model->setTable('demo_intersection_movements');
+
+        $this->assertSame(
+            ['PURCHASE', 'SALE'],
+            app(DatabaseConstraintInspector::class)->allowedValues($model)['type'],
+        );
+    }
+
+    public function test_composite_database_check_does_not_create_an_incomplete_allowlist(): void
+    {
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_composite_check_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type VARCHAR NOT NULL,
+                reference VARCHAR NOT NULL,
+                CHECK (type IN ('PURCHASE', 'SALE') AND reference <> '')
+            )
+        SQL);
+
+        $model = new DemoConstrainedMovement();
+        $model->setTable('demo_composite_check_movements');
+
+        $this->assertSame(
+            [],
+            app(DatabaseConstraintInspector::class)->allowedValues($model),
+        );
+    }
+
+    public function test_schema_qualified_sqlite_tables_are_discovered(): void
+    {
+        $model = new DemoConstrainedMovement();
+        $model->setTable('main.demo_constrained_movements');
+
+        $this->assertSame(
+            ['PURCHASE', 'SALE', 'ADJUSTMENT'],
+            app(DatabaseConstraintInspector::class)->allowedValues($model)['type'] ?? [],
+        );
+    }
+
+    public function test_contradictory_database_checks_fail_closed(): void
+    {
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_conflicting_check_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type VARCHAR NOT NULL,
+                CHECK (type IN ('PURCHASE')),
+                CHECK (type IN ('SALE'))
+            )
+        SQL);
+
+        $model = new DemoConstrainedMovement();
+        $model->setTable('demo_conflicting_check_movements');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Conflicting finite database constraints were found for column 'type'.");
+
+        app(DatabaseConstraintInspector::class)->allowedValues($model);
+    }
+
+    public function test_factory_random_element_of_backed_enum_cases_is_sent_as_a_strict_enum(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-CASE-1001","type":"SALE"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $records = app(DataGenerationService::class)->generate(
+            $this->caseMovementProfile(),
+            DemoCaseMovement::class,
+        );
+
+        $this->assertSame('SALE', $records[0]['type']);
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+
+            return ($properties['type']['enum'] ?? null) === [
+                DemoCaseMovementType::PURCHASE->value,
+                DemoCaseMovementType::SALE->value,
+            ];
+        });
+    }
+
+    private function constrainedMovementProfile(): array
+    {
+        return [
+            'name' => 'database-check-constraint-tests',
+            'context' => 'A Brazilian inventory application.',
+            'models' => [
+                DemoConstrainedMovement::class => [
+                    'count' => 1,
+                    'context' => 'Inventory movements.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
+    }
+
+    private function caseMovementProfile(): array
+    {
+        return [
+            'name' => 'factory-backed-enum-cases-tests',
+            'context' => 'An inventory application.',
+            'models' => [
+                DemoCaseMovement::class => [
+                    'count' => 1,
+                    'context' => 'Inventory movements.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
+    }
+
+    private function selectableMovementProfile(): array
+    {
+        return [
+            'name' => 'factory-selectable-enum-tests',
+            'context' => 'A Brazilian inventory application.',
+            'models' => [
+                DemoSelectableMovement::class => [
+                    'count' => 1,
+                    'context' => 'Inventory movements.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
     }
 
     private function movementProfile(): array

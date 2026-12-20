@@ -257,13 +257,19 @@ class ProfileManager
             if (! is_array($fixed)) {
                 $errors[] = "{$class}: fixed must be an associative array.";
             } else {
-                foreach (array_keys($fixed) as $name) {
+                foreach ($fixed as $name => $value) {
                     if (! is_string($name) || ! in_array($name, $columns, true)) {
                         $errors[] = "{$class}: fixed field '{$name}' is not a table column.";
                     } elseif ($this->isCredentialField($name)) {
                         $errors[] = "{$class}: credential field '{$name}' cannot be populated by this package.";
                     } elseif ($this->isManagedField($name)) {
                         $errors[] = "{$class}: managed field '{$name}' must be handled by Eloquent or a relationship hint.";
+                    } else {
+                        $allowedValues = $factory['field_constraints'][$name]['allowed_values'] ?? null;
+
+                        if (is_array($allowedValues) && ! in_array($value, $allowedValues, true)) {
+                            $errors[] = "{$class}: fixed value for '{$name}' is outside the allowed database, model enum, or Factory values.";
+                        }
                     }
                 }
             }

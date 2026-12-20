@@ -61,3 +61,72 @@ jobs:
         run: |
           php artisan migrate --force
           php artisan test tests/Feature
+
+  postgres-consumer:
+    name: Laravel ${{ matrix.laravel }} PostgreSQL consumer / PHP 8.3
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        laravel: ['12.0', '13.0']
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: consumer_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d consumer_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout package
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+
+      - name: Create a clean Laravel application
+        run: composer create-project "laravel/laravel:^${{ matrix.laravel }}" consumer-app --no-interaction --prefer-dist
+
+      - name: Install this package from the checkout
+        working-directory: consumer-app
+        run: |
+          composer config repositories.laravel-ai-demo-data path ../
+          composer require 4gu14r/laravel-ai-demo-data:@dev --no-interaction --prefer-dist
+
+      - name: Add isolated consumer fixtures
+        run: |
+          cp -R tests/ConsumerApp/app/. consumer-app/app/
+          cp -R tests/ConsumerApp/database/. consumer-app/database/
+          cp -R tests/ConsumerApp/tests/. consumer-app/tests/
+
+      - name: Configure PostgreSQL and Gemini
+        working-directory: consumer-app
+        run: |
+          APP_ENV=testing DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=consumer_test DB_USERNAME=postgres DB_PASSWORD=postgres php artisan key:generate --force
+          APP_ENV=testing DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=consumer_test DB_USERNAME=postgres DB_PASSWORD=postgres GEMINI_API_KEY=consumer-test-key php artisan demo-data:install --no-interaction
+
+      - name: Run migrations and PostgreSQL consumer integration tests
+        working-directory: consumer-app
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: pgsql
+          DB_URL: ""
+          DB_HOST: 127.0.0.1
+          DB_PORT: "5432"
+          DB_DATABASE: consumer_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+        run: |
+          php artisan migrate --force
+          php artisan test tests/Feature

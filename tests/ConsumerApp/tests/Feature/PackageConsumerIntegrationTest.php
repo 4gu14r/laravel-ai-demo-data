@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use Aguiar\LaravelAiDemoData\Discovery\DatabaseConstraintInspector;
+use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use App\Models\Category;
 use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -30,6 +33,11 @@ class PackageConsumerIntegrationTest extends TestCase
                 $record = [];
 
                 foreach ($properties as $name => $definition) {
+                    if (is_array($definition['enum'] ?? null) && $definition['enum'] !== []) {
+                        $record[$name] = $definition['enum'][0];
+                        continue;
+                    }
+
                     $record[$name] = match ($definition['type'] ?? 'STRING') {
                         'INTEGER' => $index + 1,
                         'NUMBER' => 19.90 + $index,
@@ -52,6 +60,23 @@ class PackageConsumerIntegrationTest extends TestCase
         });
 
         $originalCategory = Category::factory()->create();
+
+        $databaseValues = app(DatabaseConstraintInspector::class)->allowedValues(new Product());
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            $this->assertSame(['GOODS', 'SERVICES', 'ARCHIVED'], $databaseValues['type'] ?? []);
+
+            $qualifiedProduct = new Product();
+            $qualifiedProduct->setTable('public.products');
+            $qualifiedValues = app(DatabaseConstraintInspector::class)->allowedValues($qualifiedProduct);
+
+            $this->assertSame(['GOODS', 'SERVICES', 'ARCHIVED'], $qualifiedValues['type'] ?? []);
+
+            $qualifiedFactory = app(FactoryDefinitionInspector::class)->inspect($qualifiedProduct);
+            $this->assertSame(['GOODS', 'SERVICES'], $qualifiedFactory['attributes']['type']['allowed_values'] ?? []);
+        }
+
+        $factory = app(FactoryDefinitionInspector::class)->inspect(Product::class);
+        $this->assertSame(['GOODS', 'SERVICES'], $factory['attributes']['type']['allowed_values'] ?? []);
 
         $this->artisan('demo-data:install', ['--no-interaction' => true])
             ->assertSuccessful();
@@ -119,6 +144,16 @@ class PackageConsumerIntegrationTest extends TestCase
         $this->assertSame('gemini', $firstRun->provider);
         $this->assertSame(4, Category::query()->count());
         $this->assertSame(5, Product::query()->count());
+        $this->assertSame(
+            ['GOODS'],
+            Product::query()->distinct()->orderBy('type')->pluck('type')->all(),
+        );
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+
+            return ($properties['type']['enum'] ?? null) === ['GOODS', 'SERVICES'];
+        });
 
         foreach (Product::query()->get() as $product) {
             $this->assertNotNull($product->category);

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Discovery;
 
 use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
-use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataFieldConstraints;
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use BackedEnum;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -17,6 +17,11 @@ use Throwable;
 
 class FactoryDefinitionInspector
 {
+    public function __construct(
+        private readonly DatabaseConstraintInspector $databaseConstraints,
+        private readonly FactoryAllowedValuesInspector $factoryAllowedValues,
+    ) {}
+
     private const CREDENTIAL_FIELDS = [
         'password', 'password_confirmation', 'remember_token', 'token',
         'api_key', 'access_token', 'refresh_token', 'secret',
@@ -77,6 +82,8 @@ class FactoryDefinitionInspector
             }
 
             $columns = $this->columns($model);
+            $databaseAllowedValues = $this->databaseConstraints->allowedValues($model);
+            $factoryMethodAllowedValues = $this->factoryAllowedValues->allowedValues($factory);
             $excluded = array_fill_keys(array_map('strval', (array) ($settings['exclude'] ?? [])), true);
             $fixed = array_fill_keys(array_map('strval', array_keys((array) ($settings['fixed'] ?? []))), true);
             $instructions = is_array($settings['field_instructions'] ?? null)
@@ -102,6 +109,60 @@ class FactoryDefinitionInspector
                         throw new InvalidArgumentException("The allowed_values constraint for {$modelClass}.{$field} must contain only scalar values.");
                     }
                 }
+            }
+
+            $casts = $model->getCasts();
+            $fieldRules = [];
+
+            foreach ($columns as $name => $column) {
+                $sample = $definition[$name] ?? null;
+                $type = $this->generationType((string) ($column['type_name'] ?? $column['type'] ?? ''))
+                    ?? $this->typeFromSample($sample);
+                $constraint = $fieldConstraints[$name] ?? [];
+                $allowedSources = array_values(array_filter([
+                    $this->backedEnumValues($casts[$name] ?? null),
+                    $databaseAllowedValues[$name] ?? null,
+                    $factoryMethodAllowedValues[$name] ?? null,
+                    $constraint['allowed_values'] ?? null,
+                ], static fn (mixed $values): bool => is_array($values)));
+
+                $allowedValues = null;
+
+                foreach ($allowedSources as $sourceValues) {
+                    $allowedValues = $allowedValues === null
+                        ? $this->uniqueStrict($sourceValues)
+                        : array_values(array_filter(
+                            $allowedValues,
+                            static fn (string|int|float|bool $value): bool => in_array($value, $sourceValues, true),
+                        ));
+
+                    if ($allowedValues === []) {
+                        throw new InvalidArgumentException(
+                            "The database, model enum, and Factory constraints for {$modelClass}.{$name} do not share an allowed value.",
+                        );
+                    }
+                }
+
+                if ($allowedValues !== null && $type !== null) {
+                    foreach ($allowedValues as $allowedValue) {
+                        $matchesType = match ($type) {
+                            'string', 'date', 'date-time' => is_string($allowedValue),
+                            'integer' => is_int($allowedValue),
+                            'number' => is_int($allowedValue) || is_float($allowedValue),
+                            'boolean' => is_bool($allowedValue),
+                            default => false,
+                        };
+
+                        if (! $matchesType) {
+                            throw new InvalidArgumentException("An allowed value for {$modelClass}.{$name} does not match the discovered {$type} field type.");
+                        }
+                    }
+                }
+
+                $fieldRules[$name] = [
+                    'type' => $type,
+                    ...($allowedValues !== null ? ['allowed_values' => $allowedValues] : []),
+                ];
             }
 
             $attributes = [];
@@ -136,45 +197,23 @@ class FactoryDefinitionInspector
 
                 // Relations, nested factories, closures, arrays, and objects are
                 // factory-managed values, not scalar content for Gemini to invent.
-                if ($sample !== null && ! is_scalar($sample) && ! $sample instanceof DateTimeInterface) {
+                if ($sample !== null
+                    && ! is_scalar($sample)
+                    && ! ($sample instanceof DateTimeInterface)
+                    && ! ($sample instanceof BackedEnum)) {
                     $skipped[$name] = 'non-scalar factory value; left to Laravel';
                     continue;
                 }
 
                 $column = $columns[$name];
-                $type = $this->generationType((string) ($column['type_name'] ?? $column['type'] ?? ''))
-                    ?? $this->typeFromSample($sample);
+                $type = $fieldRules[$name]['type'] ?? null;
 
                 if ($type === null) {
                     $skipped[$name] = 'unsupported database or factory value type';
                     continue;
                 }
 
-                $casts = $model->getCasts();
-                $allowedValues = $this->backedEnumValues($casts[$name] ?? null);
-                if (array_key_exists('allowed_values', $constraint)) {
-                    $factoryAllowedValues = $constraint['allowed_values'];
-                    $allowedValues = $allowedValues === null
-                        ? array_values(array_unique($factoryAllowedValues, SORT_REGULAR))
-                        : array_values(array_filter($allowedValues, static fn (string|int $value): bool => in_array($value, $factoryAllowedValues, true)));
-                    if ($allowedValues === []) {
-                        throw new InvalidArgumentException("The factory allowed_values for {$modelClass}.{$name} do not match its backed enum.");
-                    }
-                }
-                if ($allowedValues !== null) {
-                    foreach ($allowedValues as $allowedValue) {
-                        $matchesType = match ($type) {
-                            'string', 'date', 'date-time' => is_string($allowedValue),
-                            'integer' => is_int($allowedValue),
-                            'number' => is_int($allowedValue) || is_float($allowedValue),
-                            'boolean' => is_bool($allowedValue),
-                            default => false,
-                        };
-                        if (! $matchesType) {
-                            throw new InvalidArgumentException("An allowed value for {$modelClass}.{$name} does not match the discovered {$type} field type.");
-                        }
-                    }
-                }
+                $allowedValues = $fieldRules[$name]['allowed_values'] ?? null;
                 $attributes[$name] = [
                     'type' => $type,
                     'database_type' => (string) ($column['type_name'] ?? $column['type'] ?? 'unknown'),
@@ -215,6 +254,7 @@ class FactoryDefinitionInspector
                 'available' => true,
                 'factory_class' => $factory::class,
                 'attributes' => $attributes,
+                'field_constraints' => $fieldRules,
                 'payload_schema' => $payloadSchema,
                 'workflow_class' => $workflowClass,
                 'skipped_attributes' => $skipped,
@@ -264,6 +304,23 @@ class FactoryDefinitionInspector
     }
 
     /**
+     * @param array<int, string|int|float|bool> $values
+     * @return array<int, string|int|float|bool>
+     */
+    private function uniqueStrict(array $values): array
+    {
+        $unique = [];
+
+        foreach ($values as $value) {
+            if (! in_array($value, $unique, true)) {
+                $unique[] = $value;
+            }
+        }
+
+        return $unique;
+    }
+
+    /**
      * @return array<int, string|int>|null
      */
     private function backedEnumValues(mixed $cast): ?array
@@ -292,6 +349,10 @@ class FactoryDefinitionInspector
 
     private function typeFromSample(mixed $sample): ?string
     {
+        if ($sample instanceof BackedEnum) {
+            return is_int($sample->value) ? 'integer' : 'string';
+        }
+
         return match (true) {
             is_bool($sample) => 'boolean',
             is_int($sample) => 'integer',
@@ -341,6 +402,7 @@ class FactoryDefinitionInspector
             'available' => false,
             'factory_class' => null,
             'attributes' => [],
+            'field_constraints' => [],
             'payload_schema' => [],
             'workflow_class' => null,
             'skipped_attributes' => [],
