@@ -371,7 +371,9 @@ class ProjectProfileAnalyzer
 
         $selectedRelationships = [];
         foreach ($validatedModels as $recommendation) {
-            array_push($selectedRelationships, ...$recommendation['relationships']);
+            foreach ($recommendation['relationships'] as $relationship) {
+                $selectedRelationships[] = $relationship;
+            }
         }
 
         return [
