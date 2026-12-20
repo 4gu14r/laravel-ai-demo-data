@@ -234,6 +234,14 @@ class AggregatePayloadInspector
                     'description' => "Choose the exact {$referenceField} of the related {$relatedClass} record. Available catalog records and their relevant values: ".json_encode($referenceDescriptions, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                     'allowed_values' => $allowedReferences,
                 ];
+
+                if (isset($properties['unit_price'])) {
+                    $properties['unit_price']['description'] = trim(
+                        (string) ($properties['unit_price']['description'] ?? '')
+                        ." Keep unit_price commercially consistent with the selected catalog record's price shown above; do not use an amount an order of magnitude above its catalog price.",
+                    );
+                }
+
                 $required[] = $payloadField;
                 $references[$childRelationName]['catalog_records'] = $referenceContext['records'];
             }
