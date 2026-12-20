@@ -56,6 +56,7 @@ class AggregatePayloadGenerationTest extends TestCase
             $table->foreignId('product_id')->constrained('aggregate_products');
             $table->unsignedInteger('quantity');
             $table->decimal('unit_price', 10, 2);
+            $table->string('direction');
         });
 
         config()->set('demo-data.gemini.api_key', 'test-key');
@@ -73,22 +74,24 @@ class AggregatePayloadGenerationTest extends TestCase
                 ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
                 : [
                     [
-                        'reference' => 'ORDER-1002',
+                        'reference' => 'ORDER-SALE',
                         'type' => 'SALE',
-                        'lines' => [[
-                            'quantity' => 3,
-                            'unit_price' => 89.50,
-                            'product_reference' => 'Cordless Drill',
-                        ]],
+                        'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],
                     ],
                     [
-                        'reference' => 'ORDER-1001',
+                        'reference' => 'ORDER-ADJUST-OUT',
+                        'type' => 'ADJUSTMENT',
+                        'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],
+                    ],
+                    [
+                        'reference' => 'ORDER-PURCHASE',
                         'type' => 'PURCHASE',
-                        'lines' => [[
-                            'quantity' => 5,
-                            'unit_price' => 29.50,
-                            'product_reference' => 'Cordless Drill',
-                        ]],
+                        'lines' => [['quantity' => 5, 'unit_price' => 29.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],
+                    ],
+                    [
+                        'reference' => 'ORDER-ADJUST-IN',
+                        'type' => 'ADJUSTMENT',
+                        'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],
                     ],
                 ];
 
@@ -121,11 +124,15 @@ class AggregatePayloadGenerationTest extends TestCase
 
         $this->assertSame('Cordless Drill', $products[0]['name']);
         $this->assertSame('PURCHASE', $orders[0]['type']);
-        $this->assertSame('SALE', $orders[1]['type']);
+        $this->assertSame('ADJUSTMENT', $orders[1]['type']);
+        $this->assertSame('SALE', $orders[2]['type']);
+        $this->assertSame('ADJUSTMENT', $orders[3]['type']);
         $this->assertSame('Cordless Drill', $orders[0]['lines'][0]['product_reference']);
         $this->assertSame(147.5, $orders[0]['subtotal']);
-        $this->assertSame(268.5, $orders[1]['subtotal']);
+        $this->assertSame(268.5, $orders[2]['subtotal']);
         $this->assertSame(5, $orders[0]['lines'][0]['quantity']);
+        $this->assertSame('IN', $orders[1]['lines'][0]['direction']);
+        $this->assertSame('OUT', $orders[3]['lines'][0]['direction']);
 
         Http::assertSent(function (Request $request): bool {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
@@ -274,7 +281,7 @@ class AggregatePayloadGenerationTest extends TestCase
                 ],
                 AggregateOrder::class => [
                     'enabled' => true,
-                    'count' => 2,
+                    'count' => 4,
                     'generation_mode' => 'direct',
                     'fixed' => [],
                     'exclude' => [],
