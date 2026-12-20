@@ -223,4 +223,3 @@ class DemoLimitedLabelFactory extends Factory
         ];
     }
 }
-
