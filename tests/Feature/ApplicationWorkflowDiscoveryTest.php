@@ -1,0 +1,132 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Tests\Feature;
+
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
+use Aguiar\LaravelAiDemoData\Tests\TestCase;
+use Illuminate\Support\Facades\File;
+
+class ApplicationWorkflowDiscoveryTest extends TestCase
+{
+    public function test_it_discovers_observer_model_writes_without_executing_application_code(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-workflow-'.bin2hex(random_bytes(8));
+        $provider = $root.'/app/Providers/AppServiceProvider.php';
+        $observer = $root.'/app/Observers/MovementObserver.php';
+        $marker = $root.'/application-code-was-executed';
+
+        File::ensureDirectoryExists(dirname($provider));
+        File::ensureDirectoryExists(dirname($observer));
+
+        File::put($provider, <<<'PHP'
+<?php
+
+namespace App\Providers;
+
+use App\Models\Movement;
+use App\Observers\MovementObserver;
+
+class AppServiceProvider
+{
+    public function boot(): void
+    {
+        Movement::observe(MovementObserver::class);
+        file_put_contents(__DIR__.'/../../application-code-was-executed', 'booted');
+    }
+}
+PHP);
+
+        File::put($observer, <<<'PHP'
+<?php
+
+namespace App\Observers;
+
+use App\Models\Movement;
+use App\Models\Stock;
+
+class MovementObserver
+{
+    public function __construct()
+    {
+        file_put_contents(__DIR__.'/../../application-code-was-executed', 'constructed');
+    }
+
+    public function created(Movement $movement): void
+    {
+        Stock::firstOrCreate(
+            ['product_id' => $movement->product_id],
+            ['quantity' => 0],
+        );
+    }
+
+    public function updated(Movement $movement): void
+    {
+        Stock::query()->where('product_id', $movement->product_id)->increment('quantity', 1);
+    }
+
+    public function deleted(Movement $movement): void
+    {
+        Stock::query()->where('product_id', $movement->product_id)->decrement('quantity', 1);
+    }
+}
+PHP);
+
+        try {
+            $result = app(ApplicationWorkflowDiscovery::class)->discover([
+                'App\\Models\\Movement' => ['factory' => ['available' => true], 'relationships' => []],
+                'App\\Models\\Stock' => ['factory' => ['available' => true], 'relationships' => []],
+            ], $root);
+
+            $this->assertCount(1, $result['observers']);
+            $this->assertSame('App\\Models\\Movement', $result['observers'][0]['source_model']);
+            $this->assertSame('App\\Observers\\MovementObserver', $result['observers'][0]['observer_class']);
+            $this->assertSame(['created', 'deleted', 'updated'], $result['observers'][0]['events']);
+            $this->assertSame('App\\Models\\Stock', $result['observers'][0]['effects'][0]['model']);
+            $this->assertContains('firstOrCreate', $result['observers'][0]['effects'][0]['operations']);
+
+            $this->assertSame(
+                ['App\\Models\\Movement'],
+                $result['derived_models']['App\\Models\\Stock']['sources'],
+            );
+            $this->assertFileDoesNotExist($marker);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
+    public function test_it_identifies_a_non_factory_has_many_target_as_an_aggregate_child(): void
+    {
+        $result = app(ApplicationWorkflowDiscovery::class)->discover([
+            'App\\Models\\Product' => [
+                'factory' => ['available' => true],
+                'relationships' => [[
+                    'name' => 'components',
+                    'type' => 'has_many',
+                    'related_model' => 'App\\Models\\ProductComponent',
+                    'foreign_key' => 'product_id',
+                ]],
+            ],
+            'App\\Models\\ProductComponent' => [
+                'factory' => ['available' => false],
+                'relationships' => [[
+                    'name' => 'component',
+                    'type' => 'belongs_to',
+                    'related_model' => 'App\\Models\\Product',
+                    'foreign_key' => 'component_id',
+                ]],
+            ],
+        ], sys_get_temp_dir());
+
+        $this->assertArrayHasKey('App\\Models\\ProductComponent', $result['aggregate_children']);
+        $this->assertSame(
+            'App\\Models\\Product',
+            $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['model'],
+        );
+        $this->assertSame(
+            'components',
+            $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['relationship'],
+        );
+    }
+}
