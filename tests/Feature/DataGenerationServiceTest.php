@@ -470,6 +470,17 @@ class DataGenerationServiceTest extends TestCase
         );
     }
 
+    public function test_schema_qualified_sqlite_tables_are_discovered(): void
+    {
+        $model = new DemoConstrainedMovement();
+        $model->setTable('main.demo_constrained_movements');
+
+        $this->assertSame(
+            ['PURCHASE', 'SALE', 'ADJUSTMENT'],
+            app(DatabaseConstraintInspector::class)->allowedValues($model)['type'] ?? [],
+        );
+    }
+
     public function test_contradictory_database_checks_fail_closed(): void
     {
         DB::connection('sqlite')->statement(<<<'SQL'
