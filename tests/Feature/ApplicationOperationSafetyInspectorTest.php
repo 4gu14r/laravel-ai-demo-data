@@ -479,6 +479,53 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         );
     }
 
+    public function test_it_inspects_an_application_override_of_a_framework_model_method(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Product::all',
+                            'method' => 'all',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            'App\\Models\\Product' => [
+                'file' => 'app/Models/Product.php',
+                'methods' => [
+                    'all' => [
+                        'visibility' => 'public',
+                        'static' => true,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Support\\Facades\\Mail::send',
+                            'method' => 'send',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('blocked side effect');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+    }
+
     public function test_it_blocks_external_mail_and_payment_side_effects(): void
     {
         foreach ([
