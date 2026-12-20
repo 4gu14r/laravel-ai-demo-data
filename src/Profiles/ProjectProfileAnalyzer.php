@@ -246,6 +246,7 @@ class ProjectProfileAnalyzer
                     'database_type' => $attribute['database_type'] ?? 'unknown',
                     'model_cast' => $attribute['model_cast'] ?? null,
                     'column_comment' => $attribute['column_comment'] ?? '',
+                    ...(! empty($attribute['allowed_values']) ? ['allowed_values' => $attribute['allowed_values']] : []),
                 ];
             }
 
