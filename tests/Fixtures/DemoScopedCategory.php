@@ -1,0 +1,28 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Tests\Fixtures;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Model;
+
+class DemoScopedCategory extends Model
+{
+    protected $connection = 'sqlite';
+    protected $table = 'demo_categories';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    public function scopeFilter(Builder $query): Builder
+    {
+        return $query->where('name', 'like', '%demo%');
+    }
+
+    #[Scope]
+    protected function featured(Builder $query): void
+    {
+        $query->where('featured', true);
+    }
+}
