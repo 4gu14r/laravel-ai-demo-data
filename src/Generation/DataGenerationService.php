@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Aguiar\LaravelAiDemoData\Discovery\AggregatePayloadInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
@@ -19,6 +20,7 @@ class DataGenerationService
         private readonly AiProviderResolver $providers,
         private readonly ProfileManager $profiles,
         private readonly FactoryDefinitionInspector $factories,
+        private readonly AggregatePayloadInspector $aggregates,
     ) {}
 
     /**
@@ -54,7 +56,12 @@ class DataGenerationService
         }
 
         $fields = $factory['attributes'];
-        $payloadSchema = $factory['payload_schema'] ?? [];
+        $aggregate = $this->aggregates->inspect($profile, $modelClass, $factory);
+        $payloadSchema = array_merge($factory['payload_schema'] ?? [], $aggregate['payload_schema']);
+
+        foreach ($aggregate['derived_fields'] as $field => $calculation) {
+            unset($fields[$field]);
+        }
 
         // A factory can intentionally own all values through callbacks or
         // relationships. No AI request is needed when it exposes no safe fields.
@@ -80,6 +87,8 @@ class DataGenerationService
                 $factory,
                 $currentBatchSize,
                 $batchIndex,
+                $payloadSchema,
+                $aggregate['derived_fields'],
             );
 
             $providerOptions = array_merge($options, [
@@ -100,6 +109,10 @@ class DataGenerationService
             $records = $this->validatePayload($data, $fields, $payloadSchema, $currentBatchSize);
 
             foreach ($records as $record) {
+                foreach ($aggregate['derived_fields'] as $field => $calculation) {
+                    $record[$field] = $this->calculateAggregateTotal($record, $calculation, $field);
+                }
+
                 $generated[] = array_merge($record, $fixed);
             }
 
@@ -287,6 +300,8 @@ class DataGenerationService
         array $factory,
         int $count,
         int $batchIndex,
+        array $payloadSchema = [],
+        array $derivedFields = [],
     ): string {
         $instructions = [];
 
@@ -335,11 +350,52 @@ class DataGenerationService
             ."Fixed profile values are added after generation and must not be invented or altered.\n"
             .($context !== '' ? "Project context: {$context}\n" : '')
             ."Model attributes inferred from its Laravel factory definition:\n".implode("\n", $instructions)
-            .(($factory['payload_schema'] ?? []) !== []
-                ? "\nAdditional structured workflow payload requested by the factory: ".json_encode($factory['payload_schema'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            .($payloadSchema !== []
+                ? "\nAdditional structured data requested by the factory or inferred from aggregate relationships: ".json_encode($payloadSchema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                : '')
+            .($derivedFields !== []
+                ? "\nCalculated aggregate fields (do not generate them; the package calculates them from child quantity and unit_price values): ".implode(', ', array_keys($derivedFields))
                 : '');
     }
 
+    /**
+     * Calculate a conventional aggregate total using integer cents to avoid
+     * floating-point drift across multiple child rows.
+     *
+     * @param array<string, mixed> $record
+     * @param array<string, string> $calculation
+     */
+    private function calculateAggregateTotal(array $record, array $calculation, string $field): float
+    {
+        $relationship = $calculation['relationship'];
+        $quantityField = $calculation['quantity'];
+        $unitPriceField = $calculation['unit_price'];
+        $items = $record[$relationship] ?? null;
+
+        if (! is_array($items)) {
+            throw new InvalidArgumentException("Cannot calculate {$field}: aggregate relationship '{$relationship}' is missing or invalid.");
+        }
+
+        $totalCents = 0;
+
+        foreach ($items as $index => $item) {
+            $quantity = $item[$quantityField] ?? null;
+            $unitPrice = $item[$unitPriceField] ?? null;
+
+            if ((! is_int($quantity) && ! is_float($quantity))
+                || (! is_int($unitPrice) && ! is_float($unitPrice))
+                || ! is_finite((float) $quantity)
+                || ! is_finite((float) $unitPrice)
+                || $quantity <= 0
+                || $unitPrice < 0) {
+                throw new InvalidArgumentException("Cannot calculate {$field}: '{$relationship}[{$index}]' must contain a positive quantity and a non-negative unit price.");
+            }
+
+            $totalCents += (int) round((float) $quantity * (float) $unitPrice * 100);
+        }
+
+        return round($totalCents / 100, 2);
+    }
     /**
      * @param array<string, mixed> $schema
      * @param array<string, mixed> $options
