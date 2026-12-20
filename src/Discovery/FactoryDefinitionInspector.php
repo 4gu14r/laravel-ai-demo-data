@@ -19,6 +19,7 @@ class FactoryDefinitionInspector
 {
     public function __construct(
         private readonly DatabaseConstraintInspector $databaseConstraints,
+        private readonly FactoryAllowedValuesInspector $factoryAllowedValues,
     ) {}
 
     private const CREDENTIAL_FIELDS = [
@@ -82,6 +83,7 @@ class FactoryDefinitionInspector
 
             $columns = $this->columns($model);
             $databaseAllowedValues = $this->databaseConstraints->allowedValues($model);
+            $factoryMethodAllowedValues = $this->factoryAllowedValues->allowedValues($factory);
             $excluded = array_fill_keys(array_map('strval', (array) ($settings['exclude'] ?? [])), true);
             $fixed = array_fill_keys(array_map('strval', array_keys((array) ($settings['fixed'] ?? []))), true);
             $instructions = is_array($settings['field_instructions'] ?? null)
@@ -120,6 +122,7 @@ class FactoryDefinitionInspector
                 $allowedSources = array_values(array_filter([
                     $this->backedEnumValues($casts[$name] ?? null),
                     $databaseAllowedValues[$name] ?? null,
+                    $factoryMethodAllowedValues[$name] ?? null,
                     $constraint['allowed_values'] ?? null,
                 ], static fn (mixed $values): bool => is_array($values)));
 
