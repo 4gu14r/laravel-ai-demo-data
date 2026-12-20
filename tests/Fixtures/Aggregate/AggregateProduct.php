@@ -84,6 +84,13 @@ class AggregateOrderLine extends Model
     }
 }
 
+class AggregateStock extends Model
+{
+    protected $connection = 'sqlite';
+    protected $table = 'aggregate_stocks';
+    public $timestamps = false;
+    protected $guarded = [];
+}
 class AggregateProductFactory extends Factory
 {
     protected $model = AggregateProduct::class;
