@@ -126,6 +126,7 @@ class ApplicationCodeEvidenceCollector
                     'file' => $relativeFile,
                     'start_line' => $start,
                     'end_line' => $end,
+                    'source_hash' => (string) ($method['source_hash'] ?? ''),
                     'visibility' => (string) ($method['visibility'] ?? 'unknown'),
                     'parameters' => array_values((array) ($method['parameters'] ?? [])),
                     'return_type' => $method['return_type'] ?? null,
