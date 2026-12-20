@@ -29,6 +29,13 @@ enum AggregateOrderType: string
 {
     case PURCHASE = 'PURCHASE';
     case SALE = 'SALE';
+    case ADJUSTMENT = 'ADJUSTMENT';
+}
+
+enum AggregateOrderLineDirectionEnum: string
+{
+    case IN = 'IN';
+    case OUT = 'OUT';
 }
 
 class AggregateOrder extends Model
@@ -113,6 +120,7 @@ class AggregateOrderLineFactory extends Factory
         return [
             'quantity' => fake()->numberBetween(1, 5),
             'unit_price' => fake()->randomFloat(2, 1, 100),
+            'direction' => AggregateOrderLineDirectionEnum::IN,
         ];
     }
 }
