@@ -126,7 +126,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         $this->configureAndDryRun();
 
         $this->assertSame(0, InventoryBalance::query()->count(), 'Dry run must not create observer-derived rows.');
-        $this->artisan('demo-data:generate')->assertSuccessful();
+        $this->generateAndAssertSuccess();
 
         $run = DemoDataRun::query()->latest('id')->firstOrFail();
         $balance = InventoryBalance::query()->where('product_id', $product->getKey())->firstOrFail();
@@ -157,7 +157,7 @@ class DomainWorkflowIntegrationTest extends TestCase
 
         $this->configureAndDryRun();
 
-        $this->artisan('demo-data:generate')->assertSuccessful();
+        $this->generateAndAssertSuccess();
 
         $run = DemoDataRun::query()->latest('id')->firstOrFail();
         $reservation = Reservation::query()->firstOrFail();
