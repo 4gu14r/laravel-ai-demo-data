@@ -247,7 +247,7 @@ class ApplicationCodeEvidenceCollector
                 $literal = substr($text, 1, -1);
                 $literal = stripcslashes($literal);
 
-                if (preg_match('/^(?:[A-Z][A-Z0-9_]{0,39}|[a-z][a-z0-9_]{0,29})$/', $literal) === 1
+                if (preg_match('/^[A-Z][A-Z_]{0,39}$/', $literal) === 1
                     && preg_match('/(password|secret|token|credential|api[_-]?key|private[_-]?key|authorization)/i', $literal) !== 1) {
                     $output .= $quote.$literal.$quote;
                 } else {
