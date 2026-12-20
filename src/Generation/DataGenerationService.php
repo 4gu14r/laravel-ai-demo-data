@@ -56,7 +56,7 @@ class DataGenerationService
         }
 
         $fields = $factory['attributes'];
-        $aggregate = $this->aggregates->inspect($profile, $modelClass, $factory);
+        $aggregate = $this->aggregates->inspect($profile, $modelClass, $factory, $options['aggregate_references'] ?? []);
         $payloadSchema = array_merge($factory['payload_schema'] ?? [], $aggregate['payload_schema']);
 
         foreach ($aggregate['derived_fields'] as $field => $calculation) {
@@ -95,7 +95,7 @@ class DataGenerationService
                 'record_count' => $currentBatchSize,
                 'factory_class' => $factory['factory_class'],
             ]);
-            unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only']);
+            unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references']);
 
             $data = $this->getPayload(
                 $providerName,
