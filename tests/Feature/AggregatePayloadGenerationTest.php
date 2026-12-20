@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrder;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLine;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateStock;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
@@ -50,6 +54,12 @@ class AggregatePayloadGenerationTest extends TestCase
             $table->decimal('subtotal', 10, 2)->default(0);
         });
 
+        $schema->create('aggregate_stocks', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('product_id')->constrained('aggregate_products');
+            $table->integer('quantity')->default(0);
+        });
+
         $schema->create('aggregate_order_lines', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('order_id')->constrained('aggregate_orders');
@@ -58,6 +68,8 @@ class AggregatePayloadGenerationTest extends TestCase
             $table->decimal('unit_price', 10, 2);
             $table->string('direction');
         });
+
+        $this->artisan('migrate', ['--database' => 'sqlite', '--force' => true])->assertExitCode(0);
 
         config()->set('demo-data.gemini.api_key', 'test-key');
         config()->set('demo-data.generation.cache', false);
@@ -149,6 +161,58 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_order_lines')->count());
     }
 
+    public function test_persister_creates_aggregate_items_and_tracks_observer_derived_stock_for_cleanup(): void
+    {
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $records = isset($properties['sale_price'])
+                ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
+                : [
+                    ['reference' => 'PERSIST-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],],
+                    ['reference' => 'PERSIST-ADJUST-OUT', 'type' => 'ADJUSTMENT', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],],
+                    ['reference' => 'PERSIST-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 5, 'unit_price' => 29.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],],
+                    ['reference' => 'PERSIST-ADJUST-IN', 'type' => 'ADJUSTMENT', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],],
+                ];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR)]]]]]]);
+        });
+
+        Event::listen('eloquent.created: '.AggregateOrderLine::class, function (AggregateOrderLine $line): void {
+            $stock = AggregateStock::query()->firstOrNew(['product_id' => $line->product_id]);
+            $stock->quantity = (int) ($stock->quantity ?? 0);
+            $isInbound = $line->order->type === AggregateOrderType::PURCHASE
+                || ($line->order->type === AggregateOrderType::ADJUSTMENT && $line->direction === AggregateOrderLineDirectionEnum::IN->value);
+            $stock->quantity += $isInbound ? (int) $line->quantity : -(int) $line->quantity;
+            $stock->save();
+        });
+
+        $run = app(DemoDataPersister::class)->generate($this->profile());
+
+        $this->assertSame('completed', $run->status);
+        $this->assertSame(1, AggregateProduct::query()->count());
+        $this->assertSame(4, AggregateOrder::query()->count());
+        $this->assertSame(4, AggregateOrderLine::query()->count());
+        $this->assertSame(1, AggregateStock::query()->count());
+        $this->assertSame(2, (int) AggregateStock::query()->value('quantity'));
+        $this->assertSame(10, $run->items()->count());
+        $this->assertSame(4, $run->items()->where('model_class', AggregateOrderLine::class)->count());
+        $this->assertSame(1, $run->items()->where('model_class', AggregateStock::class)->count());
+        $this->assertDatabaseHas('aggregate_order_lines', [
+            'product_id' => AggregateProduct::query()->value('id'),
+            'order_id' => AggregateOrder::query()->where('reference', 'PERSIST-PURCHASE')->value('id'),
+            'quantity' => 5,
+            'unit_price' => 29.50,
+            'direction' => 'IN',
+        ], 'sqlite');
+
+        app(DemoDataCleanupService::class)->cleanup($run);
+
+        $this->assertSame('cleaned', $run->fresh()->status);
+        $this->assertSame(0, AggregateProduct::query()->count());
+        $this->assertSame(0, AggregateOrder::query()->count());
+        $this->assertSame(0, AggregateOrderLine::query()->count());
+        $this->assertSame(0, AggregateStock::query()->count());
+    }
     public function test_it_rejects_an_aggregate_item_that_references_a_nonexistent_catalog_record(): void
     {
         Http::fake(function (Request $request) {
