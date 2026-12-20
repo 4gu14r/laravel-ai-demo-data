@@ -142,7 +142,6 @@ class FactoryAllowedValuesInspector
             return $case instanceof BackedEnum ? $case->value : null;
         }
 
-
         if (preg_match("/^'((?:\\\\\\\\.|[^'])*)'$/s", $expression, $match) === 1) {
             return str_replace(["\\\\'", "\\\\\\\\"], ["'", "\\\\"], $match[1]);
         }
