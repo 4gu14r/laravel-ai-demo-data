@@ -7,10 +7,12 @@ namespace Aguiar\LaravelAiDemoData\Discovery;
 use Illuminate\Support\Facades\File;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
+use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
@@ -77,7 +79,7 @@ class ApplicationCodeAnalyzer
                         continue;
                     }
 
-                    $classMetadata = $this->inspectClass($classNode, $className, $root, $file, $finder);
+                    $classMetadata = $this->inspectClass($classNode, $className, $root, $file, $finder, hash('sha256', $source));
                     $symbols[$className] = $classMetadata;
 
                     foreach ($classMetadata['dependencies'] as $dependency) {
@@ -130,6 +132,7 @@ class ApplicationCodeAnalyzer
         string $root,
         string $file,
         NodeFinder $finder,
+        string $sourceHash,
     ): array {
         $propertyTypes = [];
         $dependencies = [];
@@ -198,10 +201,17 @@ class ApplicationCodeAnalyzer
                 }
             }
 
+            $parameterArrayKeys = $this->parameterArrayKeys($statement, $parameters);
+
             $methods[$methodName] = [
+                'source_hash' => $sourceHash,
                 'visibility' => $statement->isPublic() ? 'public' : ($statement->isProtected() ? 'protected' : 'private'),
                 'static' => $statement->isStatic(),
-                'parameters' => $parameters,
+                'parameters' => array_map(static function (array $parameter) use ($parameterArrayKeys): array {
+                    $parameter['array_keys'] = $parameterArrayKeys[$parameter['name']] ?? [];
+
+                    return $parameter;
+                }, $parameters),
                 'return_type' => $this->typeToString($statement->returnType),
                 'line' => $statement->getStartLine(),
                 'end_line' => $statement->getEndLine(),
@@ -260,6 +270,55 @@ class ApplicationCodeAnalyzer
             'dependencies' => $dependencyList,
             'methods' => $methods,
         ];
+    }
+
+    /**
+     * Discover string-keyed array input reads for each method parameter.
+     * Keys are structural evidence only; values and literals are never returned.
+     *
+     * @param array<int, array<string, mixed>> $parameters
+     * @return array<string, array<int, string>>
+     */
+    private function parameterArrayKeys(ClassMethod $method, array $parameters): array
+    {
+        if ($method->stmts === null) {
+            return [];
+        }
+
+        $arrayParameters = [];
+        foreach ($parameters as $parameter) {
+            if (($parameter['type'] ?? null) === 'array' && is_string($parameter['name'] ?? null)) {
+                $arrayParameters[$parameter['name']] = [];
+            }
+        }
+
+        if ($arrayParameters === []) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        foreach ($finder->findInstanceOf($method->stmts, ArrayDimFetch::class) as $access) {
+            if (! $access->var instanceof Node\Expr\Variable
+                || ! is_string($access->var->name)
+                || ! array_key_exists($access->var->name, $arrayParameters)
+                || ! $access->dim instanceof String_) {
+                continue;
+            }
+
+            $key = $access->dim->value;
+            if ($key !== ''
+                && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/', $key) === 1
+                && ! preg_match('/(password|secret|token|credential|api[_-]?key|private[_-]?key|authorization)/i', $key)) {
+                $arrayParameters[$access->var->name][$key] = true;
+            }
+        }
+
+        foreach ($arrayParameters as $name => $keys) {
+            $arrayParameters[$name] = array_keys($keys);
+            sort($arrayParameters[$name]);
+        }
+
+        return $arrayParameters;
     }
 
     private function describeCall(
