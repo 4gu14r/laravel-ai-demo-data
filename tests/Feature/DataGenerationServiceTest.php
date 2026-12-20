@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
-use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Discovery\DatabaseConstraintInspector;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCaseMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCaseMovementType;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoConstrainedMovement;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoSelectableMovement;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovementType;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoSelectableMovement;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
