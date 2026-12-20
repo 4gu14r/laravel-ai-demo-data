@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\File;
  */
 class ApplicationWorkflowDiscovery
 {
+    public function __construct(private readonly ApplicationCodeAnalyzer $codeAnalyzer) {}
     private const WRITE_METHODS = [
         'create',
         'createMany',
@@ -216,6 +217,7 @@ class ApplicationWorkflowDiscovery
             'observers' => $observers,
             'derived_models' => $normalizedDerived,
             'aggregate_children' => $this->aggregateChildren($models),
+            'code_graph' => $this->codeAnalyzer->discover($root),
         ];
     }
 

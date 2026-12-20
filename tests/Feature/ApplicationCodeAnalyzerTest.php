@@ -1,0 +1,154 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Tests\Feature;
+
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationCodeAnalyzer;
+use Aguiar\LaravelAiDemoData\Tests\TestCase;
+use Illuminate\Support\Facades\File;
+
+class ApplicationCodeAnalyzerTest extends TestCase
+{
+    public function test_it_builds_a_static_dependency_and_call_graph_without_running_application_code(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-code-graph-'.bin2hex(random_bytes(8));
+        $service = $root.'/app/Services/CheckoutService.php';
+        $action = $root.'/app/Actions/ReserveInventory.php';
+        $gateway = $root.'/app/Services/PaymentGateway.php';
+        $marker = $root.'/application-code-was-executed';
+
+        File::ensureDirectoryExists(dirname($service));
+        File::ensureDirectoryExists(dirname($action));
+
+        File::put($service, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+use App\Actions\ReserveInventory;
+use App\Models\Order;
+
+class CheckoutService
+{
+    public function __construct(private readonly ReserveInventory $reserve)
+    {
+        file_put_contents(__DIR__.'/../../application-code-was-executed', 'constructed');
+    }
+
+    public function checkout(Order $order): void
+    {
+        $this->reserve->execute($order);
+        $this->normalize($order);
+        Order::query()->create([]);
+        new PaymentGateway();
+    }
+
+    private function normalize(Order $order): void
+    {
+        $order->save();
+    }
+}
+PHP);
+
+        File::put($action, <<<'PHP'
+<?php
+
+namespace App\Actions;
+
+use App\Models\Order;
+
+class ReserveInventory
+{
+    public function execute(Order $order): void
+    {
+        $order->save();
+    }
+}
+PHP);
+
+        File::put($gateway, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+class PaymentGateway
+{
+}
+PHP);
+
+        try {
+            $graph = app(ApplicationCodeAnalyzer::class)->discover($root);
+
+            $this->assertSame(3, $graph['parsed_files']);
+            $this->assertArrayHasKey('App\\Services\\CheckoutService', $graph['symbols']);
+            $this->assertSame(
+                ['App\\Actions\\ReserveInventory'],
+                $graph['symbols']['App\\Services\\CheckoutService']['dependencies'],
+            );
+
+            $edges = $graph['edges'];
+            $this->assertContains([
+                'from' => 'App\\Services\\CheckoutService::__construct',
+                'to' => 'App\\Actions\\ReserveInventory',
+                'kind' => 'constructor_injection',
+                'line' => 8,
+                'confidence' => 'high',
+            ], $edges);
+
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Actions\\ReserveInventory::execute', 'method_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\CheckoutService::normalize', 'method_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Models\\Order::query', 'static_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\PaymentGateway', 'construction'));
+            $this->assertFileDoesNotExist($marker);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
+    public function test_it_reports_invalid_php_without_failing_the_complete_discovery(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-code-graph-invalid-'.bin2hex(random_bytes(8));
+        $valid = $root.'/app/Services/ValidService.php';
+        $invalid = $root.'/app/Services/BrokenService.php';
+
+        File::ensureDirectoryExists(dirname($valid));
+        File::put($valid, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+class ValidService
+{
+    public function run(): void
+    {
+    }
+}
+PHP);
+        File::put($invalid, '<?php namespace App\\Services; class BrokenService { public function broken( { }');
+
+        try {
+            $graph = app(ApplicationCodeAnalyzer::class)->discover($root);
+
+            $this->assertSame(1, $graph['parsed_files']);
+            $this->assertArrayHasKey('App\\Services\\ValidService', $graph['symbols']);
+            $this->assertNotEmpty($graph['warnings']);
+            $this->assertStringContainsString('BrokenService.php', $graph['warnings'][0]);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
+    private function hasEdge(array $edges, string $from, string $to, string $kind): bool
+    {
+        foreach ($edges as $edge) {
+            if (($edge['from'] ?? null) === $from
+                && ($edge['to'] ?? null) === $to
+                && ($edge['kind'] ?? null) === $kind) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

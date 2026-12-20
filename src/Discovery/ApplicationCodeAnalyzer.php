@@ -1,0 +1,519 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Discovery;
+
+use Illuminate\Support\Facades\File;
+use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Property;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
+use Throwable;
+
+/**
+ * Builds a read-only, evidence-based symbol and call graph from application PHP.
+ *
+ * No application class is autoloaded or instantiated, and no method is executed.
+ * The output contains structural metadata only; source text and literal values
+ * are intentionally not returned.
+ */
+class ApplicationCodeAnalyzer
+{
+    private const SOURCE_DIRECTORIES = ['app', 'routes', 'bootstrap'];
+
+    public function discover(?string $applicationRoot = null): array
+    {
+        $root = rtrim($applicationRoot ?? base_path(), DIRECTORY_SEPARATOR);
+        $files = $this->sourceFiles($root);
+        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        $symbols = [];
+        $edges = [];
+        $warnings = [];
+        $parsedFiles = [];
+
+        foreach ($files as $file) {
+            try {
+                $source = File::get($file);
+                $errorHandler = new Collecting();
+                $nodes = $parser->parse($source, $errorHandler) ?? [];
+
+                if ($errorHandler->hasErrors()) {
+                    foreach ($errorHandler->getErrors() as $error) {
+                        $warnings[] = $this->warning($root, $file, $error->getMessage(), $error->getStartLine());
+                    }
+
+                    continue;
+                }
+
+                $traverser = new NodeTraverser();
+                $traverser->addVisitor(new NameResolver());
+                $nodes = $traverser->traverse($nodes);
+                $parsedFiles[] = $this->relativePath($root, $file);
+
+                $finder = new NodeFinder();
+                $classes = $finder->findInstanceOf($nodes, ClassLike::class);
+
+                foreach ($classes as $classNode) {
+                    if (! $classNode instanceof ClassLike
+                        || ! property_exists($classNode, 'name')
+                        || $classNode->name === null) {
+                        continue;
+                    }
+
+                    $className = $this->resolvedClassLikeName($classNode, $this->namespaceForLine($nodes, $classNode->getStartLine()));
+
+                    if ($className === null) {
+                        continue;
+                    }
+
+                    $classMetadata = $this->inspectClass($classNode, $className, $root, $file, $finder);
+                    $symbols[$className] = $classMetadata;
+
+                    foreach ($classMetadata['dependencies'] as $dependency) {
+                        $edges[] = [
+                            'from' => $className.'::__construct',
+                            'to' => $dependency,
+                            'kind' => 'constructor_injection',
+                            'line' => $classMetadata['line'],
+                            'confidence' => 'high',
+                        ];
+                    }
+
+                    foreach ($classMetadata['methods'] as $methodName => $method) {
+                        foreach ($method['calls'] as $call) {
+                            $edges[] = [
+                                'from' => $className.'::'.$methodName,
+                                ...$call,
+                            ];
+                        }
+                    }
+                }
+            } catch (Throwable $exception) {
+                $warnings[] = $this->warning($root, $file, $exception->getMessage());
+            }
+        }
+
+        ksort($symbols);
+        $edges = $this->normalizeEdges($edges);
+        sort($parsedFiles);
+        sort($warnings);
+
+        return [
+            'schema_version' => 1,
+            'source_directories' => self::SOURCE_DIRECTORIES,
+            'scanned_files' => count($files),
+            'parsed_files' => count($parsedFiles),
+            'files' => $parsedFiles,
+            'symbols' => $symbols,
+            'edges' => $edges,
+            'warnings' => array_values(array_unique($warnings)),
+        ];
+    }
+
+    private function inspectClass(
+        ClassLike $class,
+        string $className,
+        string $root,
+        string $file,
+        NodeFinder $finder,
+    ): array {
+        $propertyTypes = [];
+        $dependencies = [];
+
+        foreach ($class->stmts ?? [] as $statement) {
+            if ($statement instanceof Property) {
+                foreach ($statement->props as $property) {
+                    $propertyTypes[$property->name->toString()] = $this->classTypes($statement->type);
+                    foreach ($propertyTypes[$property->name->toString()] as $type) {
+                        $dependencies[$type] = true;
+                    }
+                }
+            }
+        }
+
+        $methods = [];
+        foreach ($class->stmts ?? [] as $statement) {
+            if (! $statement instanceof ClassMethod) {
+                continue;
+            }
+
+            $methodName = $statement->name->toString();
+            $parameterTypes = [];
+            $parameters = [];
+
+            foreach ($statement->params as $parameter) {
+                $parameterName = $parameter->var instanceof Node\Expr\Variable
+                    && is_string($parameter->var->name)
+                    ? $parameter->var->name
+                    : 'unknown';
+
+                $parameterType = $this->typeToString($parameter->type);
+                $types = $this->classTypes($parameter->type);
+                if ($parameterName !== 'unknown') {
+                    $parameterTypes[$parameterName] = $types;
+                }
+
+                $parameters[] = [
+                    'name' => $parameterName,
+                    'type' => $parameterType,
+                    'variadic' => $parameter->variadic,
+                    'by_reference' => $parameter->byRef,
+                    'has_default' => $parameter->default !== null,
+                ];
+
+                if ($methodName === '__construct') {
+                    foreach ($types as $type) {
+                        $dependencies[$type] = true;
+                    }
+
+                    if ($parameter->flags !== 0 && $parameterName !== 'unknown') {
+                        $propertyTypes[$parameterName] = $types;
+                    }
+                }
+            }
+
+            $calls = [];
+            if ($statement->stmts !== null) {
+                foreach ([StaticCall::class, MethodCall::class, New_::class] as $callType) {
+                    foreach ($finder->findInstanceOf($statement->stmts, $callType) as $callNode) {
+                        $call = $this->describeCall($callNode, $className, $parameterTypes, $propertyTypes);
+                        if ($call !== null) {
+                            $calls[] = $call;
+                        }
+                    }
+                }
+            }
+
+            $methods[$methodName] = [
+                'visibility' => $statement->isPublic() ? 'public' : ($statement->isProtected() ? 'protected' : 'private'),
+                'static' => $statement->isStatic(),
+                'parameters' => $parameters,
+                'return_type' => $this->typeToString($statement->returnType),
+                'line' => $statement->getStartLine(),
+                'end_line' => $statement->getEndLine(),
+                'calls' => $this->normalizeEdges($calls),
+            ];
+        }
+
+        $parent = null;
+        $implements = [];
+        if ($class instanceof Node\Stmt\Class_) {
+            $parent = $this->nameToString($class->extends);
+            $implements = array_values(array_filter(array_map(fn (Name $name): ?string => $this->nameToString($name), $class->implements)));
+        } elseif ($class instanceof Node\Stmt\Interface_) {
+            $implements = array_values(array_filter(array_map(fn (Name $name): ?string => $this->nameToString($name), $class->extends)));
+        } elseif ($class instanceof Node\Stmt\Enum_) {
+            $implements = array_values(array_filter(array_map(fn (Name $name): ?string => $this->nameToString($name), $class->implements)));
+        }
+
+        $traits = [];
+        foreach ($class->stmts ?? [] as $statement) {
+            if ($statement instanceof Node\Stmt\TraitUse) {
+                foreach ($statement->traits as $trait) {
+                    $traitName = $this->nameToString($trait);
+                    if ($traitName !== null) {
+                        $traits[] = $traitName;
+                        $dependencies[$traitName] = true;
+                    }
+                }
+            }
+        }
+
+        foreach ($implements as $interface) {
+            $dependencies[$interface] = true;
+        }
+        if ($parent !== null) {
+            $dependencies[$parent] = true;
+        }
+
+        ksort($methods);
+        $dependencyList = array_keys($dependencies);
+        sort($dependencyList);
+
+        return [
+            'kind' => match (true) {
+                $class instanceof Node\Stmt\Interface_ => 'interface',
+                $class instanceof Node\Stmt\Trait_ => 'trait',
+                $class instanceof Node\Stmt\Enum_ => 'enum',
+                default => 'class',
+            },
+            'file' => $this->relativePath($root, $file),
+            'line' => $class->getStartLine(),
+            'end_line' => $class->getEndLine(),
+            'extends' => $parent,
+            'implements' => $implements,
+            'traits' => array_values(array_unique($traits)),
+            'dependencies' => $dependencyList,
+            'methods' => $methods,
+        ];
+    }
+
+    private function describeCall(
+        Node $node,
+        string $className,
+        array $parameterTypes,
+        array $propertyTypes,
+    ): ?array {
+        if ($node instanceof New_) {
+            $target = $this->nameToString($node->class);
+            if ($target === null) {
+                return null;
+            }
+
+            return [
+                'to' => $target,
+                'method' => '__construct',
+                'kind' => 'construction',
+                'line' => $node->getStartLine(),
+                'confidence' => 'high',
+            ];
+        }
+
+        if ($node instanceof StaticCall) {
+            $targetClass = $this->nameToString($node->class);
+            $method = $node->name instanceof Node\Identifier ? $node->name->toString() : null;
+
+            if ($targetClass === null || $method === null) {
+                return null;
+            }
+
+            $targetClass = match ($targetClass) {
+                'self', 'static' => $className,
+                default => $targetClass,
+            };
+
+            return [
+                'to' => $targetClass.'::'.$method,
+                'kind' => 'static_call',
+                'line' => $node->getStartLine(),
+                'confidence' => 'high',
+            ];
+        }
+
+        if ($node instanceof MethodCall) {
+            $method = $node->name instanceof Node\Identifier ? $node->name->toString() : null;
+            if ($method === null) {
+                return null;
+            }
+
+            $targetTypes = $this->receiverTypes($node->var, $className, $parameterTypes, $propertyTypes);
+            $target = count($targetTypes) === 1 ? $targetTypes[0].'::'.$method : null;
+
+            return [
+                'to' => $target,
+                'method' => $method,
+                'receiver' => $this->receiverDescription($node->var),
+                'kind' => 'method_call',
+                'line' => $node->getStartLine(),
+                'confidence' => $target !== null ? 'high' : 'unresolved',
+            ];
+        }
+
+        return null;
+    }
+
+    private function receiverTypes(Node $receiver, string $className, array $parameterTypes, array $propertyTypes): array
+    {
+        if ($receiver instanceof Node\Expr\Variable) {
+            if ($receiver->name === 'this') {
+                return [$className];
+            }
+
+            return is_string($receiver->name) ? ($parameterTypes[$receiver->name] ?? []) : [];
+        }
+
+        if ($receiver instanceof PropertyFetch && $receiver->var instanceof Node\Expr\Variable && $receiver->var->name === 'this' && $receiver->name instanceof Node\Identifier) {
+            return $propertyTypes[$receiver->name->toString()] ?? [];
+        }
+
+        if ($receiver instanceof New_) {
+            $name = $this->nameToString($receiver->class);
+            return $name !== null ? [$name] : [];
+        }
+
+        return [];
+    }
+
+    private function receiverDescription(Node $receiver): string
+    {
+        if ($receiver instanceof Node\Expr\Variable) {
+            return is_string($receiver->name) ? '$'.$receiver->name : 'dynamic variable';
+        }
+
+        if ($receiver instanceof PropertyFetch && $receiver->var instanceof Node\Expr\Variable && $receiver->var->name === 'this' && $receiver->name instanceof Node\Identifier) {
+            return '$this->'.$receiver->name->toString();
+        }
+
+        return $receiver::class;
+    }
+
+    private function resolvedClassLikeName(ClassLike $class, string $namespace): ?string
+    {
+        $name = $class->getAttribute('namespacedName');
+
+        if ($name instanceof Name) {
+            return $name->toString();
+        }
+
+        if (is_string($name) && $name !== '') {
+            return ltrim($name, '\\');
+        }
+
+        if (! property_exists($class, 'name') || $class->name === null) {
+            return null;
+        }
+
+        return trim($namespace.'\\'.$class->name->toString(), '\\');
+    }
+
+    private function namespaceForLine(array $nodes, int $line): string
+    {
+        foreach ($nodes as $node) {
+            if ($node instanceof Node\Stmt\Namespace_
+                && $line >= $node->getStartLine()
+                && $line <= $node->getEndLine()) {
+                return $node->name?->toString() ?? '';
+            }
+        }
+
+        return '';
+    }
+
+    private function nameToString(?Node $node): ?string
+    {
+        if ($node instanceof Name) {
+            $resolved = $node->getAttribute('resolvedName');
+            $name = $resolved instanceof Name ? $resolved->toString() : $node->toString();
+
+            return in_array(strtolower($name), ['self', 'static', 'parent'], true)
+                ? strtolower($name)
+                : ltrim($name, '\\');
+        }
+
+        return null;
+    }
+
+    private function classTypes(?Node $type): array
+    {
+        if ($type === null) {
+            return [];
+        }
+
+        if ($type instanceof Node\NullableType) {
+            return $this->classTypes($type->type);
+        }
+
+        if ($type instanceof Node\UnionType || $type instanceof Node\IntersectionType) {
+            $types = [];
+            foreach ($type->types as $part) {
+                $types = array_merge($types, $this->classTypes($part));
+            }
+
+            return array_values(array_unique($types));
+        }
+
+        if ($type instanceof Name) {
+            $name = $this->nameToString($type);
+            return $name !== null && ! in_array(strtolower($name), ['self', 'static', 'parent'], true) ? [$name] : [];
+        }
+
+        return [];
+    }
+
+    private function typeToString(?Node $type): ?string
+    {
+        if ($type === null) {
+            return null;
+        }
+
+        if ($type instanceof Node\NullableType) {
+            return '?'.$this->typeToString($type->type);
+        }
+
+        if ($type instanceof Node\UnionType || $type instanceof Node\IntersectionType) {
+            $separator = $type instanceof Node\UnionType ? '|' : '&';
+
+            return implode($separator, array_filter(array_map(fn (Node $part): ?string => $this->typeToString($part), $type->types)));
+        }
+
+        if ($type instanceof Name) {
+            return $this->nameToString($type);
+        }
+
+        if ($type instanceof Node\Identifier) {
+            return $type->toString();
+        }
+
+        return null;
+    }
+
+    private function sourceFiles(string $root): array
+    {
+        $files = [];
+
+        foreach (self::SOURCE_DIRECTORIES as $directory) {
+            $path = $root.DIRECTORY_SEPARATOR.$directory;
+            if (! is_dir($path)) {
+                continue;
+            }
+
+            foreach (File::allFiles($path) as $file) {
+                if (strtolower($file->getExtension()) === 'php') {
+                    $files[] = $file->getPathname();
+                }
+            }
+        }
+
+        $files = array_values(array_unique($files));
+        sort($files);
+
+        return $files;
+    }
+
+    private function relativePath(string $root, string $file): string
+    {
+        return ltrim(str_replace($root, '', $file), DIRECTORY_SEPARATOR);
+    }
+
+    private function warning(string $root, string $file, string $message, ?int $line = null): string
+    {
+        $location = $this->relativePath($root, $file).($line !== null ? ':'.$line : '');
+
+        return $location.': '.$message;
+    }
+
+    private function normalizeEdges(array $edges): array
+    {
+        $unique = [];
+        foreach ($edges as $edge) {
+            $key = json_encode($edge, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $unique[$key] = $edge;
+        }
+
+        $edges = array_values($unique);
+        usort($edges, static fn (array $a, array $b): int => [
+            (string) ($a['from'] ?? ''),
+            (string) ($a['to'] ?? ''),
+            (string) ($a['kind'] ?? ''),
+            (int) ($a['line'] ?? 0),
+        ] <=> [
+            (string) ($b['from'] ?? ''),
+            (string) ($b['to'] ?? ''),
+            (string) ($b['kind'] ?? ''),
+            (int) ($b['line'] ?? 0),
+        ]);
+
+        return $edges;
+    }
+}
