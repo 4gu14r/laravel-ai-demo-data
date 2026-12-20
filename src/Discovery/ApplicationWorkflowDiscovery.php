@@ -21,13 +21,10 @@ class ApplicationWorkflowDiscovery
         'createMany',
         'forceCreate',
         'firstOrCreate',
-        'firstOrNew',
         'updateOrCreate',
         'upsert',
         'insert',
         'insertGetId',
-        'save',
-        'saveMany',
         'update',
         'increment',
         'decrement',
@@ -103,6 +100,23 @@ class ApplicationWorkflowDiscovery
 
                 if (isset($models[$modelClass])) {
                     $registrations[$modelClass][$observerClass] = true;
+                }
+            }
+
+            // Model-local boot methods commonly use static::observe(...) or
+            // self::observe(...) instead of naming the model class explicitly.
+            $declaredModel = $this->declaredClass($source);
+
+            if ($declaredModel !== null && isset($models[$declaredModel])) {
+                preg_match_all(
+                    '/\b(?:static|self)\s*::\s*observe\s*\(\s*([A-Za-z_\\\\][A-Za-z0-9_\\\\]*)\s*::\s*class\s*\)/',
+                    $source,
+                    $localMatches,
+                );
+
+                foreach ($localMatches[1] as $observerName) {
+                    $observerClass = $this->resolveClass($observerName, $namespace, $imports);
+                    $registrations[$declaredModel][$observerClass] = true;
                 }
             }
 
@@ -264,7 +278,7 @@ class ApplicationWorkflowDiscovery
         $effects = [];
 
         preg_match_all(
-            '/\b([A-Za-z_][A-Za-z0-9_]*)\s*::\s*('.implode('|', self::WRITE_METHODS).')\s*\(/i',
+            '/\b([A-Za-z_\\\\][A-Za-z0-9_\\\\]*)\s*::\s*('.implode('|', self::WRITE_METHODS).')\s*\(/i',
             $source,
             $matches,
             PREG_SET_ORDER,
@@ -414,7 +428,7 @@ class ApplicationWorkflowDiscovery
                 T_START_HEREDOC,
                 T_END_HEREDOC,
             ], true)) {
-                $filtered .= str_repeat(' ', strlen($text));
+                $filtered .= preg_replace('/[^\\r\\n]/', ' ', $text) ?? str_repeat(' ', strlen($text));
                 continue;
             }
 
