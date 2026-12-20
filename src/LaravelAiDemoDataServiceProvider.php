@@ -20,6 +20,8 @@ use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryAllowedValuesInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelFieldEnumInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationExecutor;
+use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
@@ -58,6 +60,8 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(DomainScenarioPlanner::class);
         $this->app->singleton(ProjectProfileAnalyzer::class);
         $this->app->singleton(DataGenerationService::class);
+        $this->app->singleton(ApplicationOperationSafetyInspector::class);
+        $this->app->singleton(ApplicationOperationExecutor::class);
         $this->app->singleton(DemoDataPersister::class);
         $this->app->singleton(DemoDataCleanupService::class);
     }
