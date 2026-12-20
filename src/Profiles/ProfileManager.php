@@ -35,6 +35,7 @@ class ProfileManager
         $withoutFactory = [];
         $workflow = is_array($discovery['workflow'] ?? null) ? $discovery['workflow'] : [];
         $derivedModels = is_array($workflow['derived_models'] ?? null) ? $workflow['derived_models'] : [];
+        $aggregateChildren = is_array($workflow['aggregate_children'] ?? null) ? $workflow['aggregate_children'] : [];
 
         foreach (($discovery['models'] ?? []) as $class => $metadata) {
             $factory = $metadata['factory'] ?? [];
@@ -58,16 +59,19 @@ class ProfileManager
             }
 
             $derivedEvidence = $derivedModels[$class] ?? null;
+            $aggregateEvidence = $aggregateChildren[$class] ?? null;
             $isDerived = is_array($derivedEvidence);
+            $isAggregateChild = is_array($aggregateEvidence);
+            $isDirectTarget = ! $isDerived && ! $isAggregateChild;
             $excludedFields = array_values(array_unique(array_merge(
                 array_keys($metadata['excluded_fields'] ?? []),
                 array_keys($factory['skipped_attributes'] ?? []),
             )));
 
             $models[$class] = [
-                'enabled' => ! $isDerived,
-                'count' => $isDerived ? 0 : 1,
-                'generation_mode' => $isDerived ? 'derived' : 'direct',
+                'enabled' => $isDirectTarget,
+                'count' => $isDirectTarget ? 1 : 0,
+                'generation_mode' => $isDerived ? 'derived' : ($isAggregateChild ? 'aggregate_child' : 'direct'),
                 'context' => '',
                 'fixed' => [],
                 'field_instructions' => [],
@@ -81,6 +85,10 @@ class ProfileManager
                 ...($isDerived ? [
                     'derived_from' => $derivedEvidence['sources'] ?? [],
                     'generation_reason' => $derivedEvidence['reason'] ?? 'This model is written by an application observer and must not be generated independently.',
+                ] : []),
+                ...($isAggregateChild ? [
+                    'aggregate_parents' => $aggregateEvidence['parents'] ?? [],
+                    'generation_reason' => $aggregateEvidence['reason'] ?? 'This model is owned by a parent aggregate and must not be generated independently.',
                 ] : []),
             ];
         }
