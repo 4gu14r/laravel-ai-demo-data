@@ -823,7 +823,7 @@ class ApplicationCodeAnalyzer
             $declaredTypes = explode('|', preg_replace('/<.*$/', '', $matches[1]) ?? $matches[1]);
 
             foreach ($declaredTypes as $declaredType) {
-                $declaredType = trim($declaredType, " \\t\\n\\r\\0\\x0B?");
+                $declaredType = trim($declaredType, " \t\n\r\0\x0B?");
                 if ($declaredType === '' || in_array($declaredType, ['mixed', 'null'], true)) {
                     continue;
                 }
@@ -838,14 +838,14 @@ class ApplicationCodeAnalyzer
                     continue;
                 }
 
-                if ($declaredType[0] !== '\\\\'
-                    && ! str_contains($declaredType, '\\\\')
+                if ($declaredType[0] !== '\\'
+                    && ! str_contains($declaredType, '\\')
                     && ! in_array($declaredType, ['array', 'bool', 'boolean', 'int', 'float', 'string', 'void', 'never', 'iterable', 'callable', 'object'], true)) {
                     $declaredType = $reflection->getDeclaringClass()->getNamespaceName().'\\\\'.$declaredType;
                 }
 
                 if ($declaredType !== '') {
-                    $resolved[] = ltrim($declaredType, '\\\\');
+                    $resolved[] = ltrim($declaredType, '\\');
                 }
             }
         }
