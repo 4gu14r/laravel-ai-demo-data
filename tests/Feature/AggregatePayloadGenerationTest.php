@@ -279,7 +279,7 @@ class AggregatePayloadGenerationTest extends TestCase
                         'lines' => [[
                             'quantity' => 3,
                             'unit_price' => 89.50,
-                            'direction' => 'OUT',
+                            'direction' => 'IN',
                             'product_reference' => 'Cordless Drill',
                         ]],
                     ],
@@ -299,7 +299,7 @@ class AggregatePayloadGenerationTest extends TestCase
                         'lines' => [[
                             'quantity' => 5,
                             'unit_price' => 29.50,
-                            'direction' => 'IN',
+                            'direction' => 'OUT',
                             'product_reference' => 'Cordless Drill',
                         ]],
                     ],
