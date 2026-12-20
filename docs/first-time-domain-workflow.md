@@ -76,7 +76,7 @@ The command:
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
 ### What is sent to Gemini
-Finite allowed values discovered from supported database CHECK constraints and native enum columns are included in the structured schema. The package also recognizes conventional Factory expressions such as `fake()->randomElement(Enum::cases())` and `fake()->randomElement(Enum::selectableValues())` by reading simple literal enum methods without invoking them. These lists are intersected with PHP backed-enum casts and explicit Factory field constraints. Gemini must choose from the resulting values; its response and fixed profile values are checked again before persistence. Composite, logical, or otherwise non-finite CHECK expressions are not guessed.
+Finite allowed values discovered from supported database CHECK constraints and native enum columns are included in the structured schema. The package also recognizes conventionally named model-field backed enums (for example, `ModelNameFieldNameEnum` in a sibling `Enums` namespace) and Factory expressions such as `fake()->randomElement(Enum::cases())` or `fake()->randomElement(Enum::selectableValues())`. Enum cases are read without invoking application-defined enum methods. These lists are intersected with PHP backed-enum casts and explicit Factory field constraints. Bounded character-column lengths are sent as generation limits and validated in PHP. Gemini must choose from the allowed values; generated and fixed values are checked again before persistence. Composite, logical, or otherwise non-finite CHECK expressions are not guessed.
 
 
 
