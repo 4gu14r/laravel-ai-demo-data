@@ -205,7 +205,8 @@ class ApplicationOperationExecutor
 
                 $name = $parameter['name'];
                 $type = (string) ($parameter['type'] ?? 'mixed');
-                if ($type === 'array' || $this->isModelParameter($type, $modelMetadata)) {
+                $normalizedType = ltrim($type, '?\\');
+                if ($normalizedType === 'array' || $this->isModelParameter($normalizedType, $modelMetadata)) {
                     continue;
                 }
 
@@ -258,9 +259,23 @@ class ApplicationOperationExecutor
                     }
                 }
 
+                $arrayInputKeys = $arrayParameters[0]['array_keys'] ?? [];
+                $foreignKeyInputs = [];
+                if ($targetModel !== null) {
+                    foreach (($modelMetadata[$targetModel]['relationships'] ?? []) as $relationship) {
+                        if (is_array($relationship)
+                            && ($relationship['type'] ?? null) === 'belongs_to'
+                            && is_string($relationship['foreign_key'] ?? null)
+                            && in_array($relationship['foreign_key'], $arrayInputKeys, true)) {
+                            $foreignKeyInputs[] = $relationship['foreign_key'];
+                        }
+                    }
+                }
+
                 $invocations[] = [
                     'arguments' => $arguments,
                     'target_model' => $targetModel,
+                    'foreign_key_inputs' => $foreignKeyInputs,
                 ];
             }
 
@@ -295,6 +310,20 @@ class ApplicationOperationExecutor
             return $created;
         }
 
+        // Snapshot each model declared as modified before any operation runs.
+        // This includes query-builder increments that may bypass Eloquent events.
+        $modelsToSnapshot = [];
+        foreach (($prepared['steps'] ?? []) as $plannedStep) {
+            foreach ((array) ($plannedStep['operation']['modifies_models'] ?? []) as $modelClass) {
+                if (is_string($modelClass)) {
+                    $modelsToSnapshot[$modelClass] = true;
+                }
+            }
+        }
+        foreach (array_keys($modelsToSnapshot) as $modelClass) {
+            $context->snapshotExistingModelRows($modelClass);
+        }
+
         foreach (($prepared['steps'] ?? []) as $step) {
             $entrypoint = (string) ($step['entrypoint'] ?? '');
             $separator = strrpos($entrypoint, '::');
@@ -319,6 +348,10 @@ class ApplicationOperationExecutor
             }
 
             $operation = (array) ($step['operation'] ?? []);
+            $methodParameters = [];
+            foreach ($reflection->getParameters() as $parameter) {
+                $methodParameters[$parameter->getName()] = $parameter;
+            }
             $producedModels = array_values((array) ($operation['produces_models'] ?? []));
             $beforeCounts = [];
             foreach ($producedModels as $modelClass) {
@@ -338,6 +371,10 @@ class ApplicationOperationExecutor
                         ));
 
                         if ($candidates === []) {
+                            if (($methodParameters[$name] ?? null)?->isOptional()) {
+                                continue;
+                            }
+
                             throw new InvalidArgumentException("Operation {$operation['name']} requires a {$modelClass} created by an earlier scenario step.");
                         }
 
@@ -351,6 +388,7 @@ class ApplicationOperationExecutor
                             $value,
                             $context,
                             (array) ($prepared['models'] ?? []),
+                            (array) ($invocation['foreign_key_inputs'] ?? []),
                         );
                     }
 
@@ -396,7 +434,7 @@ class ApplicationOperationExecutor
             }
 
             $role = $plan['model_roles'][$modelClass]['generation_mode'] ?? null;
-            if ($role === 'derived') {
+            if (in_array($role, ['derived', 'aggregate_child'], true)) {
                 continue;
             }
 
@@ -427,7 +465,9 @@ class ApplicationOperationExecutor
 
     private function isModelParameter(string $type, array $modelMetadata): bool
     {
-        return isset($modelMetadata[$type]) && is_subclass_of($type, Model::class);
+        $type = ltrim($type, '?\\');
+
+        return isset($modelMetadata[$type]) && class_exists($type) && is_subclass_of($type, Model::class);
     }
 
     private function isBelongsToForeignKey(string $modelClass, string $key, array $modelMetadata): bool
@@ -670,12 +710,14 @@ class ApplicationOperationExecutor
         array $attributes,
         DemoDataRunContext $context,
         array $modelMetadata,
+        array $requiredForeignKeys = [],
     ): array {
         foreach (($modelMetadata[$modelClass]['relationships'] ?? []) as $relationship) {
             if (! is_array($relationship)
                 || ($relationship['type'] ?? null) !== 'belongs_to'
                 || ! is_string($relationship['foreign_key'] ?? null)
                 || ! is_string($relationship['related_model'] ?? null)
+                || ! in_array($relationship['foreign_key'], $requiredForeignKeys, true)
                 || array_key_exists($relationship['foreign_key'], $attributes)) {
                 continue;
             }
@@ -685,10 +727,12 @@ class ApplicationOperationExecutor
                 static fn (Model $model): bool => $model->exists,
             ));
 
-            if ($relatedModels !== []) {
-                $related = $relatedModels[array_rand($relatedModels)];
-                $attributes[$relationship['foreign_key']] = $related->getAttribute($relationship['local_key'] ?? $related->getKeyName());
+            if ($relatedModels === []) {
+                throw new InvalidArgumentException("Operation input requires {$modelClass}::".($relationship['name'] ?? 'belongsTo')." but no related {$relationship['related_model']} record was created earlier in this scenario.");
             }
+
+            $related = $relatedModels[array_rand($relatedModels)];
+            $attributes[$relationship['foreign_key']] = $related->getAttribute($relationship['local_key'] ?? $related->getKeyName());
         }
 
         return $attributes;
