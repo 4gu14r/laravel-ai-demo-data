@@ -40,6 +40,83 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
     }
 
+    public function test_it_allows_the_verified_laravel_redirect_helper_chain(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [
+                            [
+                                'to' => 'redirect',
+                                'method' => 'redirect',
+                                'kind' => 'function_call',
+                                'confidence' => 'high',
+                            ],
+                            [
+                                'to' => 'Illuminate\\Routing\\Redirector::route',
+                                'method' => 'route',
+                                'kind' => 'method_call',
+                                'confidence' => 'high',
+                            ],
+                            [
+                                'to' => 'Illuminate\\Http\\RedirectResponse::with',
+                                'method' => 'with',
+                                'kind' => 'method_call',
+                                'confidence' => 'high',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_does_not_allow_unmapped_redirect_response_methods(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Http\\RedirectResponse::unverifiedOperation',
+                            'method' => 'unverifiedOperation',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('unverified dependency');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+    }
+
     public function test_it_checks_observers_for_children_created_through_a_local_eloquent_relationship(): void
     {
         $graph = $this->graph([
