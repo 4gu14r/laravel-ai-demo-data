@@ -26,6 +26,7 @@ class OrderService
     public function createOrder(): void
     {
         $direction = 'PURCHASE';
+        $unverified = 'SECRET_MODE';
         $secret = 'Bearer sk-live-this-must-not-leave-the-project';
         $message = 'Customer name and private details';
         Order::query()->create(['direction' => $direction, 'api_key' => $secret]);
@@ -63,6 +64,7 @@ PHP);
             $this->assertNotEmpty($result['evidence'][0]['id']);
             $this->assertSame('App\\Services\\OrderService::createOrder', $result['evidence'][0]['symbol']);
             $this->assertStringContainsString("'PURCHASE'", $result['evidence'][0]['excerpt']);
+            $this->assertStringNotContainsString('SECRET_MODE', $result['evidence'][0]['excerpt']);
             $this->assertStringContainsString('[redacted literal]', $result['evidence'][0]['excerpt']);
             $this->assertStringNotContainsString('sk-live-this-must-not-leave-the-project', $result['evidence'][0]['excerpt']);
             $this->assertStringNotContainsString('Customer name and private details', $result['evidence'][0]['excerpt']);
