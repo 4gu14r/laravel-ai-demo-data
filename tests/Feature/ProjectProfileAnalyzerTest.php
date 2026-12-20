@@ -184,6 +184,7 @@ PHP);
                     'modifies_models' => [],
                     'side_effects' => [],
                     'invariants' => ['The operation uses the discovered product model.'],
+                    'state_transitions' => [],
                 ]],
             ];
             $this->fakeGemini($recommendation, [
