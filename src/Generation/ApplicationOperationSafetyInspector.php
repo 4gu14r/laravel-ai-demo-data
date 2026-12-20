@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Generation;
 
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use InvalidArgumentException;
@@ -675,7 +676,7 @@ class ApplicationOperationSafetyInspector
         if (method_exists($modelClass, $scopeName)) {
             $candidate = new ReflectionMethod($modelClass, $scopeName);
 
-            if ($candidate->getAttributes(\\Illuminate\\Database\\Eloquent\\Attributes\\Scope::class) !== []) {
+            if ($candidate->getAttributes(Scope::class) !== []) {
                 $scopeMethod = $candidate;
             }
         }
@@ -703,7 +704,7 @@ class ApplicationOperationSafetyInspector
         $methodName = $scopeMethod->getName();
         $metadata = $symbols[$declaringClass]['methods'][$methodName] ?? null;
         $sourceFile = is_array($symbols[$declaringClass] ?? null)
-            ? str_replace('\\\\', '/', (string) ($symbols[$declaringClass]['file'] ?? ''))
+            ? str_replace('\\', '/', (string) ($symbols[$declaringClass]['file'] ?? ''))
             : '';
 
         if (! is_array($metadata) || ! str_starts_with($sourceFile, 'app/')) {
