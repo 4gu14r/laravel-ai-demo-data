@@ -113,7 +113,7 @@ class ConfigureCommand extends Command
                 $this->line('  '.class_basename($class).': aggregate child of '.implode(', ', $parents));
             }
 
-            $this->comment('Only structural metadata and static workflow references were analyzed. No application code was executed and no application records were read, created, or modified.');
+            $this->comment('Only structural metadata and static workflow references were analyzed. No observer, controller, service, or business workflow was executed, and no application records were read, created, or modified.');
             $this->comment('Review the generated profile, then run demo-data:validate-profile and demo-data:generate --dry-run.');
 
             return self::SUCCESS;
