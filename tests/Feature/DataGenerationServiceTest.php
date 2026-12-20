@@ -45,12 +45,14 @@ class DataGenerationServiceTest extends TestCase
             $table->unsignedBigInteger('category_id')->nullable();
         });
 
-        Schema::connection('sqlite')->create('demo_movements', function (Blueprint $table): void {
-            $table->id();
-            $table->string('reference');
-            $table->string('type');
-            $table->decimal('subtotal', 10, 2)->default(0);
-        });
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE')),
+                subtotal DECIMAL(10, 2) NOT NULL DEFAULT 0
+            )
+        SQL);
 
         DB::connection('sqlite')->statement(<<<'SQL'
             CREATE TABLE demo_constrained_movements (
@@ -317,7 +319,6 @@ class DataGenerationServiceTest extends TestCase
             return ($properties['type']['enum'] ?? null) === [
                 DemoMovementType::PURCHASE->value,
                 DemoMovementType::SALE->value,
-                DemoMovementType::ADJUSTMENT->value,
             ]
                 && ! array_key_exists('subtotal', $properties)
                 && str_contains($prompt, 'allowed values (strict enum)');
