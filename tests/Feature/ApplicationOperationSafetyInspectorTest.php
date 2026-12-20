@@ -9,6 +9,7 @@ use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCustomMethodProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoScopedCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoAttributeScopedCategory;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoTraitScopedCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoStock;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use InvalidArgumentException;
@@ -211,6 +212,63 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
 
         $this->assertContains(
             'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\DemoAttributeScopedCategoryBase::featured',
+            $result['checked_methods'],
+        );
+    }
+
+    public function test_it_resolves_local_scopes_composed_through_application_traits(): void
+    {
+        class_exists(DemoTraitScopedCategory::class);
+
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => DemoTraitScopedCategory::class.'::byName',
+                            'method' => 'byName',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            DemoTraitScopedCategory::class => [
+                'file' => 'app/Models/Category.php',
+                'traits' => ['App\\Models\\Traits\\CategoryFilterScope'],
+                'methods' => [],
+            ],
+            'App\\Models\\Traits\\CategoryFilterScope' => [
+                'file' => 'app/Models/Traits/CategoryFilterScope.php',
+                'kind' => 'trait',
+                'methods' => [
+                    'scopeByName' => [
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Database\\Eloquent\\Builder::where',
+                            'method' => 'where',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoTraitScopedCategory::class => []],
+        );
+
+        $this->assertContains(
+            'App\\Models\\Traits\\CategoryFilterScope::scopeByName',
             $result['checked_methods'],
         );
     }
