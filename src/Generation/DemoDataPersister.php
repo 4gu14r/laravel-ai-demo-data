@@ -165,8 +165,11 @@ class DemoDataPersister
                 $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $modelOptions);
             }
 
-            $ignoredModels = array_keys($profile['workflow_analysis']['derived_models'] ?? []);
-            $context = new DemoDataRunContext($run, $connectionName, 'default', $ignoredModels);
+            // Derived models are not generated directly, but records newly created
+            // by application observers belong to this run and must be tracked for cleanup.
+            // Existing derived rows are only updated, so the created-event listener will
+            // not register or delete those pre-existing records.
+            $context = new DemoDataRunContext($run, $connectionName);
             app()->instance(DemoDataRunContext::class, $context);
 
             try {
