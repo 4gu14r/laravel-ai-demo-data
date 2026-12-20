@@ -129,3 +129,37 @@ class DemoSelectableMovementFactory extends Factory
     }
 }
 
+enum DemoCaseMovementType: string
+{
+    case PURCHASE = 'PURCHASE';
+    case SALE = 'SALE';
+}
+
+class DemoCaseMovement extends Model
+{
+    use HasFactory;
+
+    protected $connection = 'sqlite';
+    protected $table = 'demo_case_movements';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoCaseMovementFactory::new();
+    }
+}
+
+class DemoCaseMovementFactory extends Factory
+{
+    protected $model = DemoCaseMovement::class;
+
+    public function definition(): array
+    {
+        return [
+            'reference' => fake()->bothify('MOV-####'),
+            'type' => fake()->randomElement(DemoCaseMovementType::cases()),
+        ];
+    }
+}
+
