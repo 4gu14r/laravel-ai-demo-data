@@ -164,6 +164,7 @@ class ProjectProfileAnalyzer
                 if (! is_string($name)
                     || ! is_string($target)
                     || ! isset($models[$target])
+                    || $target === $source
                     || ! in_array($type, ['belongs_to', 'has_one', 'has_many', 'belongs_to_many', 'morph_one', 'morph_many'], true)) {
                     continue;
                 }
