@@ -174,7 +174,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         $this->assertSame(2, $run->items()->where('model_class', ReservationTimeline::class)->count());
         $this->assertSame(1, $run->items()->where('model_class', Reservation::class)->count());
 
-        $this->artisan('demo-data:clear', ['--run' => $run->getKey()])->assertSuccessful();
+        $this->clearAndAssertSuccess($run->getKey());
 
         $this->assertSame(0, ReservationTimeline::query()->count());
         $this->assertSame(0, Reservation::query()->count());
