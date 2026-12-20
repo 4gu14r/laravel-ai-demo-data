@@ -281,6 +281,19 @@ class DataGenerationServiceTest extends TestCase
         }
     }
 
+    public function test_fixed_values_outside_database_check_constraints_are_rejected_during_profile_validation(): void
+    {
+        $profile = $this->constrainedMovementProfile();
+        $profile['models'][DemoConstrainedMovement::class]['fixed'] = [
+            'type' => 'compra_insumos',
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("fixed value for 'type' is outside the allowed database, model enum, or Factory values");
+
+        app(DataGenerationService::class)->generate($profile, DemoConstrainedMovement::class);
+    }
+
     public function test_backed_enum_and_factory_constraints_are_sent_as_a_strict_structured_enum(): void
     {
         Http::fake([
