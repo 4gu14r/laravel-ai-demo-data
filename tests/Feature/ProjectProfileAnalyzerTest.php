@@ -165,13 +165,25 @@ class ProjectProfileAnalyzerTest extends TestCase
         $this->assertArrayHasKey('workflow_analysis', $profile);
     }
 
-    public function test_profile_validation_rejects_direct_generation_of_a_derived_model(): void
+    public function test_profile_validation_rejects_direct_generation_of_a_model_marked_derived_by_workflow_analysis(): void
     {
         $profile = app(ProfileManager::class)->fromDiscovery($this->discover());
-        $profile['models'][ProjectProduct::class]['generation_mode'] = 'derived';
+        $profile['workflow_analysis'] = [
+            'derived_models' => [
+                ProjectProduct::class => [
+                    'sources' => [ProjectCategory::class],
+                    'observers' => ['App\\Observers\\CategoryObserver'],
+                    'operations' => ['firstOrCreate'],
+                ],
+            ],
+        ];
+
+        // Even if a profile is manually edited to say "direct", the workflow
+        // evidence remains authoritative until the developer removes it.
+        $profile['models'][ProjectProduct::class]['generation_mode'] = 'direct';
 
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('derived models must have enabled=false and count=0');
+        $this->expectExceptionMessage('workflow analysis marks this model as observer-derived');
 
         app(ProfileManager::class)->validate($profile);
     }
