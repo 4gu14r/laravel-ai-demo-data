@@ -90,7 +90,13 @@ class FactoryAllowedValuesInspector
             return null;
         }
 
-        $source = preg_replace('/^.*?\{\s*/s', '', $source, 1) ?? $source;,        $source = preg_replace('/\}\s*$/', '', $source, 1) ?? $source;,,        if (preg_match('/^\s*return\s*\[(.*)\]\s*;\s*$/s', $source, $match) !== 1) {,            return null;,        }
+        $source = $this->withoutComments($source);
+        $source = preg_replace('/^.*?\{\s*/s', '', $source, 1) ?? $source;
+        $source = preg_replace('/\}\s*$/', '', $source, 1) ?? $source;
+
+        if (preg_match('/^\s*return\s*\[(.*)\]\s*;\s*$/s', $source, $match) !== 1) {
+            return null;
+        }
 
         $items = $this->splitArrayItems($match[1]);
         $definitionClass = $reflection->getDeclaringClass();
@@ -122,8 +128,9 @@ class FactoryAllowedValuesInspector
     {
         $expression = trim($expression);
 
-        if (preg_match('/^(?:self|static)::([A-Za-z_][A-Za-z0-9_]*)\s*->\s*value$/', $expression, $match) === 1) {
-            $case = constant($enumClass.'::'.$match[1]);
+        if (preg_match('/^(\\\\)?([A-Za-z_][A-Za-z0-9_\\\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*->\s*value$/', $expression, $match) === 1) {
+            $resolvedClass = $this->resolveClass($match[2], $namespace, $imports);
+            $case = constant($resolvedClass.'::'.$match[3]);
 
             return $case instanceof BackedEnum ? $case->value : null;
         }
