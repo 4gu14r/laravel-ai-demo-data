@@ -6,6 +6,8 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovement;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovementType;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
@@ -22,6 +24,7 @@ class DataGenerationServiceTest extends TestCase
         parent::setUp();
 
         class_exists(DemoProduct::class);
+        class_exists(DemoMovement::class);
 
         config()->set('database.default', 'sqlite');
         config()->set('database.connections.sqlite', [
@@ -39,6 +42,13 @@ class DataGenerationServiceTest extends TestCase
             $table->string('email')->nullable();
             $table->string('password')->nullable();
             $table->unsignedBigInteger('category_id')->nullable();
+        });
+
+        Schema::connection('sqlite')->create('demo_movements', function (Blueprint $table): void {
+            $table->id();
+            $table->string('reference');
+            $table->string('type');
+            $table->decimal('subtotal', 10, 2)->default(0);
         });
 
         config()->set('demo-data.gemini.api_key', 'test-key');
@@ -201,6 +211,74 @@ class DataGenerationServiceTest extends TestCase
 
             return ! array_key_exists('name', $attributes) && array_key_exists('sale_price', $attributes);
         });
+    }
+
+    public function test_backed_enum_and_factory_constraints_are_sent_as_a_strict_structured_enum(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-1001","type":"PURCHASE"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $records = app(DataGenerationService::class)->generate($this->movementProfile(), DemoMovement::class);
+        $this->assertSame('PURCHASE', $records[0]['type']);
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+            $prompt = $request['contents'][0]['parts'][0]['text'];
+
+            return ($properties['type']['enum'] ?? null) === [
+                DemoMovementType::PURCHASE->value,
+                DemoMovementType::SALE->value,
+                DemoMovementType::ADJUSTMENT->value,
+            ]
+                && ! array_key_exists('subtotal', $properties)
+                && str_contains($prompt, 'allowed values (strict enum)');
+        });
+    }
+
+    public function test_generated_values_outside_the_factory_enum_allowlist_are_rejected(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-1002","type":"entrada"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("outside the allowed values for 'type'");
+
+        app(DataGenerationService::class)->generate($this->movementProfile(), DemoMovement::class);
+    }
+
+    private function movementProfile(): array
+    {
+        return [
+            'name' => 'movement-enum-tests',
+            'context' => 'A Brazilian inventory application.',
+            'models' => [
+                DemoMovement::class => [
+                    'count' => 1,
+                    'context' => 'Inventory movements.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
     }
 
     private function profile(int $count): array
