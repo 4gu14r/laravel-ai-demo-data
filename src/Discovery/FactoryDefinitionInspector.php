@@ -130,7 +130,7 @@ class FactoryDefinitionInspector
 
                 foreach ($allowedSources as $sourceValues) {
                     $allowedValues = $allowedValues === null
-                        ? array_values(array_unique($sourceValues, SORT_REGULAR))
+                        ? $this->uniqueStrict($sourceValues)
                         : array_values(array_filter(
                             $allowedValues,
                             static fn (string|int|float|bool $value): bool => in_array($value, $sourceValues, true),
@@ -197,7 +197,10 @@ class FactoryDefinitionInspector
 
                 // Relations, nested factories, closures, arrays, and objects are
                 // factory-managed values, not scalar content for Gemini to invent.
-                if ($sample !== null && ! is_scalar($sample) && ! $sample instanceof DateTimeInterface) {
+                if ($sample !== null
+                    && ! is_scalar($sample)
+                    && ! $sample instanceof DateTimeInterface
+                    && ! $sample instanceof BackedEnum) {
                     $skipped[$name] = 'non-scalar factory value; left to Laravel';
                     continue;
                 }
@@ -301,6 +304,23 @@ class FactoryDefinitionInspector
     }
 
     /**
+     * @param array<int, string|int|float|bool> $values
+     * @return array<int, string|int|float|bool>
+     */
+    private function uniqueStrict(array $values): array
+    {
+        $unique = [];
+
+        foreach ($values as $value) {
+            if (! in_array($value, $unique, true)) {
+                $unique[] = $value;
+            }
+        }
+
+        return $unique;
+    }
+
+    /**
      * @return array<int, string|int>|null
      */
     private function backedEnumValues(mixed $cast): ?array
@@ -329,6 +349,10 @@ class FactoryDefinitionInspector
 
     private function typeFromSample(mixed $sample): ?string
     {
+        if ($sample instanceof BackedEnum) {
+            return is_int($sample->value) ? 'integer' : 'string';
+        }
+
         return match (true) {
             is_bool($sample) => 'boolean',
             is_int($sample) => 'integer',
