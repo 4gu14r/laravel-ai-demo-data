@@ -571,6 +571,7 @@ class ApplicationOperationSafetyInspector
             'strtolower', 'strtoupper', 'trim', 'strlen', 'intval',
             'floatval', 'is_array', 'is_string', 'is_int', 'is_numeric',
             'in_array', 'round', 'max', 'min', 'abs',
+            'redirect', 'back', 'to_route',
         ], true);
     }
 
@@ -581,6 +582,14 @@ class ApplicationOperationSafetyInspector
 
         if ($class === 'Illuminate\\Support\\Facades\\DB') {
             return $method === 'transaction';
+        }
+
+        if ($class === 'Illuminate\\Routing\\Redirector') {
+            return in_array($method, ['route', 'to', 'back'], true);
+        }
+
+        if ($class === 'Illuminate\\Http\\RedirectResponse') {
+            return in_array($method, ['with', 'withinput', 'witherrors'], true);
         }
 
         if ($class === 'Illuminate\\Support\\Facades\\Validator') {

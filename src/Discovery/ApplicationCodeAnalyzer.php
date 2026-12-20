@@ -466,22 +466,95 @@ class ApplicationCodeAnalyzer
 
         if ($receiver instanceof New_) {
             $name = $this->nameToString($receiver->class);
+
             return $name !== null ? [$name] : [];
+        }
+
+        if ($receiver instanceof FuncCall) {
+            $function = $this->nameToString($receiver->name);
+
+            return $function !== null ? $this->functionReturnTypes($function, $receiver) : [];
         }
 
         if ($receiver instanceof StaticCall) {
-            $name = $this->nameToString($receiver->class);
+            $class = $this->nameToString($receiver->class);
+            $method = $receiver->name instanceof Node\Identifier ? $receiver->name->toString() : null;
 
-            return $name !== null ? [$name] : [];
+            if ($class === null) {
+                return [];
+            }
+
+            $returnTypes = $method !== null
+                ? $this->frameworkMethodReturnTypes($class, $method)
+                : [];
+
+            return $returnTypes !== [] ? $returnTypes : [$class];
         }
 
         if ($receiver instanceof MethodCall) {
+            $method = $receiver->name instanceof Node\Identifier ? $receiver->name->toString() : null;
+            $receiverTypes = $this->receiverTypes($receiver->var, $className, $parameterTypes, $propertyTypes);
+            $returnTypes = [];
+
+            if ($method !== null) {
+                foreach ($receiverTypes as $receiverType) {
+                    $returnTypes = array_merge(
+                        $returnTypes,
+                        $this->frameworkMethodReturnTypes($receiverType, $method),
+                    );
+                }
+            }
+
+            if ($returnTypes !== []) {
+                return array_values(array_unique($returnTypes));
+            }
+
+            // Preserve the analyzer's existing conservative root-class inference
+            // for application/Eloquent fluent calls whose return type is not mapped.
             $rootClass = $this->staticCallRootClass($receiver);
 
             return $rootClass !== null ? [$rootClass] : [];
         }
 
         return [];
+    }
+
+    /**
+     * Infer return types only for explicitly recognized Laravel redirect helpers.
+     * Other functions remain unresolved as receivers and therefore fail closed.
+     *
+     * @return array<int, string>
+     */
+    private function functionReturnTypes(string $function, FuncCall $call): array
+    {
+        return match (strtolower(ltrim($function, '\\'))) {
+            'redirect' => $call->args === []
+                ? ['Illuminate\Routing\Redirector']
+                : ['Illuminate\Http\RedirectResponse'],
+            'back', 'to_route' => ['Illuminate\Http\RedirectResponse'],
+            default => [],
+        };
+    }
+
+    /**
+     * Return types for the small, explicit set of Laravel redirect methods
+     * needed to follow a fluent redirect response without guessing.
+     *
+     * @return array<int, string>
+     */
+    private function frameworkMethodReturnTypes(string $class, string $method): array
+    {
+        $call = strtolower(ltrim($class, '\\').'::'.$method);
+
+        return match ($call) {
+            'illuminate\routing\redirector::route',
+            'illuminate\routing\redirector::to',
+            'illuminate\routing\redirector::back' => ['Illuminate\Http\RedirectResponse'],
+            'illuminate\http\redirectresponse::with',
+            'illuminate\http\redirectresponse::withinput',
+            'illuminate\http\redirectresponse::witherrors' => ['Illuminate\Http\RedirectResponse'],
+            default => [],
+        };
     }
 
     private function staticCallRootClass(Node $expression): ?string

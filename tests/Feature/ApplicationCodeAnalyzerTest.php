@@ -60,6 +60,11 @@ class CheckoutService
         $order = Order::query()->create([]);
         $order->items()->create([]);
     }
+
+    public function redirectAfterCreate(): mixed
+    {
+        return redirect()->route('products.index')->with('success', 'Product created.');
+    }
 }
 PHP);
 
@@ -117,6 +122,9 @@ PHP);
             $this->assertSame(['App\\Models\\Order'], $graph['symbols']['App\\Services\\CheckoutService']['methods']['createOrderWithItems']['local_variables']['order']);
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createOrderWithItems', 'App\\Models\\Order::create', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createFrom', 'trim', 'function_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::redirectAfterCreate', 'redirect', 'function_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::redirectAfterCreate', 'Illuminate\\Routing\\Redirector::route', 'method_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::redirectAfterCreate', 'Illuminate\\Http\\RedirectResponse::with', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createFrom', 'App\\Models\\Order::create', 'static_call'));
             $this->assertFileDoesNotExist($marker);
         } finally {
