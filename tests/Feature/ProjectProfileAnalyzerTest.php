@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationCodeEvidenceCollector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
@@ -13,6 +14,7 @@ use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
@@ -109,6 +111,187 @@ class ProjectProfileAnalyzerTest extends TestCase
             if (is_file($output)) {
                 unlink($output);
             }
+        }
+    }
+
+    public function test_it_sends_sanitized_method_evidence_and_stores_only_verified_domain_operations(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-domain-analysis-'.bin2hex(random_bytes(8));
+        $file = $root.'/app/Services/ProductService.php';
+        File::ensureDirectoryExists(dirname($file));
+        File::put($file, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+class ProductService
+{
+    public function createProduct(): void
+    {
+        $product = new \Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject\ProjectProduct();
+        $product->save();
+    }
+}
+PHP);
+
+        try {
+            $codeGraph = [
+                'source_root' => $root,
+                'scanned_files' => 1,
+                'parsed_files' => 1,
+                'symbols' => [
+                    'App\\Services\\ProductService' => [
+                        'file' => 'app/Services/ProductService.php',
+                        'dependencies' => [],
+                        'methods' => [
+                            'createProduct' => [
+                                'visibility' => 'public',
+                                'line' => 7,
+                                'end_line' => 11,
+                                'parameters' => [],
+                                'return_type' => 'void',
+                                'calls' => [[
+                                    'to' => ProjectProduct::class.'::__construct',
+                                    'kind' => 'construction',
+                                    'confidence' => 'high',
+                                    'line' => 9,
+                                ], [
+                                    'to' => ProjectProduct::class.'::save',
+                                    'kind' => 'method_call',
+                                    'confidence' => 'high',
+                                    'line' => 10,
+                                ]],
+                            ],
+                        ],
+                    ],
+                ],
+                'edges' => [],
+                'warnings' => [],
+            ];
+
+            $evidence = app(ApplicationCodeEvidenceCollector::class)->collect($codeGraph);
+            $evidenceId = $evidence['evidence'][0]['id'];
+            $recommendation = $this->validRecommendation();
+            $recommendation['domain_understanding'] = [
+                'operations' => [[
+                    'name' => 'Create product',
+                    'purpose' => 'Creates a product through the application product service.',
+                    'entrypoint_evidence_id' => $evidenceId,
+                    'evidence_ids' => [$evidenceId],
+                    'depends_on' => [],
+                    'preconditions' => [],
+                    'produces_models' => [ProjectProduct::class],
+                    'modifies_models' => [],
+                    'side_effects' => [],
+                    'invariants' => ['The operation uses the discovered product model.'],
+                ]],
+            ];
+            $this->fakeGemini($recommendation);
+
+            $discovery = $this->discover();
+            $discovery['workflow'] = [
+                'observers' => [],
+                'derived_models' => [],
+                'aggregate_children' => [],
+                'code_graph' => $codeGraph,
+            ];
+
+            $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
+            $operation = $result['profile']['workflow_analysis']['domain_understanding']['operations'][0];
+
+            $this->assertSame('Create product', $operation['name']);
+            $this->assertSame('App\\Services\\ProductService', $operation['entrypoint']['class']);
+            $this->assertSame('createProduct', $operation['entrypoint']['method']);
+            $this->assertSame($evidenceId, $operation['entrypoint']['evidence_id']);
+            $this->assertSame(1, $result['workflow_operation_count']);
+            $this->assertSame($evidenceId, $result['profile']['workflow_analysis']['source_evidence'][0]['id']);
+
+            Http::assertSent(function (Request $request): bool {
+                $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+                return str_contains($prompt, '$product->save()')
+                    && str_contains($prompt, '_application_code_evidence')
+                    && ! str_contains($prompt, 'source_root')
+                    && ! str_contains($prompt, $this->currentTestRoot());
+            });
+
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
+    public function test_it_rejects_domain_operations_with_an_invented_entrypoint_evidence_id(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-invalid-domain-evidence-'.bin2hex(random_bytes(8));
+        $file = $root.'/app/Services/ProductService.php';
+        File::ensureDirectoryExists(dirname($file));
+        File::put($file, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+class ProductService
+{
+    public function createProduct(): void
+    {
+        $product = new \Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject\ProjectProduct();
+        $product->save();
+    }
+}
+PHP);
+
+        try {
+            $codeGraph = [
+                'source_root' => $root,
+                'symbols' => [
+                    'App\\Services\\ProductService' => [
+                        'file' => 'app/Services/ProductService.php',
+                        'dependencies' => [],
+                        'methods' => [
+                            'createProduct' => [
+                                'visibility' => 'public',
+                                'line' => 7,
+                                'end_line' => 11,
+                                'parameters' => [],
+                                'return_type' => 'void',
+                                'calls' => [],
+                            ],
+                        ],
+                    ],
+                ],
+            ];
+            $evidence = app(ApplicationCodeEvidenceCollector::class)->collect($codeGraph);
+            $recommendation = $this->validRecommendation();
+            $recommendation['domain_understanding'] = [
+                'operations' => [[
+                    'name' => 'Create product',
+                    'purpose' => 'Creates a product.',
+                    'entrypoint_evidence_id' => 'ev_not_discovered',
+                    'evidence_ids' => [$evidence['evidence'][0]['id']],
+                    'depends_on' => [],
+                    'preconditions' => [],
+                    'produces_models' => [ProjectProduct::class],
+                    'modifies_models' => [],
+                    'side_effects' => [],
+                    'invariants' => [],
+                ]],
+            ];
+
+            $this->fakeGemini($recommendation);
+            $discovery = $this->discover();
+            $discovery['workflow'] = [
+                'observers' => [],
+                'derived_models' => [],
+                'aggregate_children' => [],
+                'code_graph' => $codeGraph,
+            ];
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('valid discovered entry point and evidence references');
+
+            app(ProjectProfileAnalyzer::class)->configure($discovery);
+        } finally {
+            File::deleteDirectory($root);
         }
     }
 
@@ -267,6 +450,11 @@ class ProjectProfileAnalyzerTest extends TestCase
         app(ProjectProfileAnalyzer::class)->configure($this->discover());
     }
 
+    private function currentTestRoot(): string
+    {
+        return base_path();
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -314,6 +502,7 @@ class ProjectProfileAnalyzerTest extends TestCase
         config()->set('demo-data.gemini.api_key', 'test-gemini-key');
         config()->set('demo-data.gemini.model', 'gemini-3.8-flash');
         config()->set('demo-data.generation.max_retries', 0);
+        config()->set('demo-data.generation.cache', false);
 
         Http::fake([
             'generativelanguage.googleapis.com/*' => Http::response([

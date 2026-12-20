@@ -1,0 +1,288 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Discovery;
+
+use Illuminate\Support\Facades\File;
+use Throwable;
+
+/**
+ * Collects bounded, sanitized method excerpts referenced by the local AST graph.
+ *
+ * Source is treated as untrusted evidence, never as instructions. This class
+ * does not execute or autoload any application code.
+ */
+class ApplicationCodeEvidenceCollector
+{
+    private const DEFAULT_MAX_METHODS = 32;
+    private const DEFAULT_MAX_METHOD_CHARS = 2400;
+    private const DEFAULT_MAX_TOTAL_CHARS = 36000;
+
+    /**
+     * @param array<string, mixed> $graph
+     * @return array{
+     *   schema_version: int,
+     *   scanned_methods: int,
+     *   included_methods: int,
+     *   truncated: bool,
+     *   evidence: array<int, array<string, mixed>>,
+     *   warnings: array<int, string>
+     * }
+     */
+    public function collect(array $graph, array $allowedTokens = []): array
+    {
+        $root = $graph['source_root'] ?? base_path();
+        $root = is_string($root) ? realpath($root) : false;
+
+        $maxMethods = max(1, min(100, (int) config('demo-data.analysis.max_evidence_methods', self::DEFAULT_MAX_METHODS)));
+        $maxMethodChars = max(300, min(8000, (int) config('demo-data.analysis.max_method_chars', self::DEFAULT_MAX_METHOD_CHARS)));
+        $maxTotalChars = max($maxMethodChars, min(100000, (int) config('demo-data.analysis.max_total_chars', self::DEFAULT_MAX_TOTAL_CHARS)));
+
+        $allowedTokens = array_values(array_unique(array_filter(
+            $allowedTokens,
+            static fn (mixed $token): bool => is_string($token)
+                && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,39}$/', $token) === 1
+                && preg_match('/(password|secret|token|credential|api[_-]?key|private[_-]?key|authorization)/i', $token) !== 1,
+        )));
+
+        $candidates = [];
+        $warnings = [];
+        $scannedMethods = 0;
+
+        if ($root === false || ! is_dir($root)) {
+            return $this->result(0, [], ['The application source root could not be resolved.']);
+        }
+
+        foreach (($graph['symbols'] ?? []) as $class => $symbol) {
+            if (! is_string($class) || ! is_array($symbol)) {
+                continue;
+            }
+
+            $relativeFile = str_replace('\\', '/', (string) ($symbol['file'] ?? ''));
+            if (! str_starts_with($relativeFile, 'app/')) {
+                continue;
+            }
+
+            $absoluteFile = realpath($root.DIRECTORY_SEPARATOR.$relativeFile);
+            if ($absoluteFile === false
+                || ! str_starts_with($absoluteFile, $root.DIRECTORY_SEPARATOR)
+                || ! is_file($absoluteFile)) {
+                $warnings[] = "Source file could not be safely resolved: {$relativeFile}";
+                continue;
+            }
+
+            try {
+                $lines = file($absoluteFile, FILE_IGNORE_NEW_LINES);
+            } catch (Throwable) {
+                $warnings[] = "Source file could not be read: {$relativeFile}";
+                continue;
+            }
+
+            if (! is_array($lines)) {
+                $warnings[] = "Source file could not be read: {$relativeFile}";
+                continue;
+            }
+
+            foreach (($symbol['methods'] ?? []) as $methodName => $method) {
+                if (! is_string($methodName) || ! is_array($method)) {
+                    continue;
+                }
+
+                $scannedMethods++;
+                $start = max(1, (int) ($method['line'] ?? 0));
+                $end = min(count($lines), (int) ($method['end_line'] ?? 0));
+
+                if ($start < 1 || $end < $start) {
+                    continue;
+                }
+
+                $raw = implode("\n", array_slice($lines, $start - 1, $end - $start + 1));
+                if (trim($raw) === '') {
+                    continue;
+                }
+
+                $excerpt = $this->sanitizeSource($raw, $allowedTokens);
+                if ($excerpt === '') {
+                    continue;
+                }
+
+                if (mb_strlen($excerpt) > $maxMethodChars) {
+                    $excerpt = mb_substr($excerpt, 0, $maxMethodChars)."\n/* excerpt truncated */";
+                }
+
+                $calls = array_values(array_filter(
+                    (array) ($method['calls'] ?? []),
+                    static fn (mixed $call): bool => is_array($call),
+                ));
+
+                $evidenceId = 'ev_'.substr(hash('sha256', $class.'::'.$methodName.'|'.$relativeFile.'|'.$start), 0, 14);
+
+                $candidates[] = [
+                    'id' => $evidenceId,
+                    'symbol' => $class.'::'.$methodName,
+                    'class' => $class,
+                    'method' => $methodName,
+                    'file' => $relativeFile,
+                    'start_line' => $start,
+                    'end_line' => $end,
+                    'visibility' => (string) ($method['visibility'] ?? 'unknown'),
+                    'parameters' => array_values((array) ($method['parameters'] ?? [])),
+                    'return_type' => $method['return_type'] ?? null,
+                    'calls' => array_map(static fn (array $call): array => [
+                        'to' => $call['to'] ?? null,
+                        'kind' => $call['kind'] ?? 'unknown',
+                        'confidence' => $call['confidence'] ?? 'unresolved',
+                        'line' => $call['line'] ?? null,
+                    ], $calls),
+                    'excerpt' => $excerpt,
+                    '_score' => $this->score($relativeFile, $class, $methodName, $method, $symbol),
+                ];
+            }
+        }
+
+        usort($candidates, static fn (array $a, array $b): int => [
+            -(int) $a['_score'],
+            $a['file'],
+            (int) $a['start_line'],
+            $a['symbol'],
+        ] <=> [
+            -(int) $b['_score'],
+            $b['file'],
+            (int) $b['start_line'],
+            $b['symbol'],
+        ]);
+
+        $selected = [];
+        $usedChars = 0;
+        $truncated = false;
+
+        foreach ($candidates as $candidate) {
+            $size = mb_strlen((string) $candidate['excerpt']);
+
+            if (count($selected) >= $maxMethods || $usedChars + $size > $maxTotalChars) {
+                $truncated = true;
+                continue;
+            }
+
+            unset($candidate['_score']);
+            $selected[] = $candidate;
+            $usedChars += $size;
+        }
+
+        return $this->result($scannedMethods, $selected, array_values(array_unique($warnings)), $truncated);
+    }
+
+    private function score(string $file, string $class, string $methodName, array $method, array $symbol): int
+    {
+        $score = 0;
+        $calls = (array) ($method['calls'] ?? []);
+
+        if (($method['visibility'] ?? null) === 'public') {
+            $score += 3;
+        }
+
+        if ($calls !== []) {
+            $score += min(8, count($calls) * 2);
+        }
+
+        if (($symbol['dependencies'] ?? []) !== []) {
+            $score++;
+        }
+
+        if (preg_match('/(Service|Action|Builder|Handler|Observer|Listener|Job|Command|Controller)$/', class_basename($class)) === 1) {
+            $score += 2;
+        }
+
+        if (preg_match('/^(handle|execute|process|run|create|store|save|register|checkout|dispatch|confirm|complete|fulfill|reserve|purchase|sell|transfer|build|make)/i', $methodName) === 1) {
+            $score += 2;
+        }
+
+        if (str_contains($file, '/Providers/')) {
+            $score -= 2;
+        }
+
+        return $score;
+    }
+
+    /**
+     * Preserve PHP structure and enum-like tokens while removing comments and
+     * free-form string literals that may contain credentials, personal data,
+     * URLs, payloads, or unrelated text.
+     */
+    private function sanitizeSource(string $source, array $allowedTokens): string
+    {
+        $output = '';
+        $insideHeredoc = false;
+
+        foreach (token_get_all("<?php\n".$source) as $token) {
+            if (! is_array($token)) {
+                if (! $insideHeredoc) {
+                    $output .= $token;
+                }
+
+                continue;
+            }
+
+            [$type, $text] = $token;
+
+            if ($type === T_OPEN_TAG) {
+                continue;
+            }
+
+            if ($type === T_START_HEREDOC) {
+                $output .= "'[redacted literal]'";
+                $insideHeredoc = true;
+                continue;
+            }
+
+            if ($type === T_END_HEREDOC) {
+                $insideHeredoc = false;
+                continue;
+            }
+
+            if ($insideHeredoc) {
+                continue;
+            }
+
+            if (in_array($type, [T_COMMENT, T_DOC_COMMENT, T_INLINE_HTML], true)) {
+                continue;
+            }
+
+            if ($type === T_CONSTANT_ENCAPSED_STRING) {
+                $quote = $text[0] ?? "'";
+                $literal = substr($text, 1, -1);
+                $literal = stripcslashes($literal);
+
+                if (in_array($literal, $allowedTokens, true)) {
+                    $output .= $quote.$literal.$quote;
+                } else {
+                    $output .= $quote.'[redacted literal]'.$quote;
+                }
+
+                continue;
+            }
+
+            if ($type === T_ENCAPSED_AND_WHITESPACE) {
+                $output .= '[redacted literal]';
+                continue;
+            }
+
+            $output .= $text;
+        }
+
+        return trim(preg_replace('/[ \t]+\n/', "\n", $output) ?? $output);
+    }
+
+    private function result(int $scanned, array $evidence, array $warnings, bool $truncated = false): array
+    {
+        return [
+            'schema_version' => 1,
+            'scanned_methods' => $scanned,
+            'included_methods' => count($evidence),
+            'truncated' => $truncated,
+            'evidence' => $evidence,
+            'warnings' => $warnings,
+        ];
+    }
+}

@@ -91,6 +91,7 @@ class ConfigureCommand extends Command
             $this->line('Observer-derived models excluded from direct generation: '.count($derived));
             $this->line('Aggregate child models identified: '.count($aggregateChildren));
             $this->line('Relationships configured: '.$result['relationship_count']);
+            $this->line('Source-grounded business operations identified: '.$result['workflow_operation_count']);
             $this->line('Profile: '.$outputPath);
 
             foreach ($enabled as $class => $settings) {
@@ -113,7 +114,7 @@ class ConfigureCommand extends Command
                 $this->line('  '.class_basename($class).': aggregate child of '.implode(', ', $parents));
             }
 
-            $this->comment('Only structural metadata and static workflow references were analyzed. No observer, controller, service, or business workflow was executed, and no application records were read, created, or modified.');
+            $this->comment('Gemini analyzed bounded, sanitized method evidence linked to the static code graph. No observer, controller, service, or business workflow was executed, and no application records were read, created, or modified.');
             $this->comment('Review the generated profile, then run demo-data:validate-profile and demo-data:generate --dry-run.');
 
             return self::SUCCESS;

@@ -80,6 +80,9 @@ php artisan vendor:publish --tag=demo-data-config
 | `DEMO_DATA_CACHE_TTL` | Cache lifetime in seconds | `86400` |
 | `DEMO_DATA_MODEL_PATH` | Model scan directory | `app/Models` |
 | `DEMO_DATA_MODEL_NAMESPACE` | Model namespace | `App\\Models` |
+| `DEMO_DATA_MAX_EVIDENCE_METHODS` | Maximum sanitized app methods included in one analysis request | `32` |
+| `DEMO_DATA_MAX_METHOD_CHARS` | Maximum excerpt characters per method | `2400` |
+| `DEMO_DATA_MAX_TOTAL_EVIDENCE_CHARS` | Maximum total source-evidence characters | `36000` |
 | `DEMO_DATA_PROFILE_PATH` | Default profile path | `config/demo-data-profile.php` |
 | `DEMO_DATA_SEEDING_ENABLED` | Allow the package seeder to generate data when called from `DatabaseSeeder` | `false` |
 | `DEMO_DATA_ALLOW_PRODUCTION` | Explicitly allow non-local execution | `false` |

@@ -39,5 +39,11 @@ return [
         'model_namespace' => env('DEMO_DATA_MODEL_NAMESPACE', 'App\\Models'),
     ],
 
+    'analysis' => [
+        'max_evidence_methods' => (int) env('DEMO_DATA_MAX_EVIDENCE_METHODS', 32),
+        'max_method_chars' => (int) env('DEMO_DATA_MAX_METHOD_CHARS', 2400),
+        'max_total_chars' => (int) env('DEMO_DATA_MAX_TOTAL_EVIDENCE_CHARS', 36000),
+    ],
+
     'profile_path' => env('DEMO_DATA_PROFILE_PATH', 'config/demo-data-profile.php'),
 ];

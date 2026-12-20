@@ -111,6 +111,9 @@ class ApplicationCodeAnalyzer
 
         return [
             'schema_version' => 1,
+            // Local-only path used to read the already-discovered source files.
+            // This value is never included in Gemini requests or generated profiles.
+            'source_root' => $root,
             'source_directories' => self::SOURCE_DIRECTORIES,
             'scanned_files' => count($files),
             'parsed_files' => count($parsedFiles),
