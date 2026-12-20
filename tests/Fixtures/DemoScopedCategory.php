@@ -25,6 +25,24 @@ class DemoAttributeScopedCategory extends DemoAttributeScopedCategoryBase
     protected $guarded = [];
 }
 
+trait DemoCategoryFilterScope
+{
+    public function scopeByName(Builder $query): Builder
+    {
+        return $query->where('name', 'demo');
+    }
+}
+
+class DemoTraitScopedCategory extends Model
+{
+    use DemoCategoryFilterScope;
+
+    protected $connection = 'sqlite';
+    protected $table = 'demo_categories';
+    public $timestamps = false;
+    protected $guarded = [];
+}
+
 class DemoScopedCategory extends Model
 {
     protected $connection = 'sqlite';
