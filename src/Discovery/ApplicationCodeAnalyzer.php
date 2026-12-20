@@ -381,6 +381,7 @@ class ApplicationCodeAnalyzer
 
             return [
                 'to' => $function,
+                'method' => $function,
                 'kind' => 'function_call',
                 'line' => $node->getStartLine(),
                 'confidence' => 'high',
@@ -417,6 +418,8 @@ class ApplicationCodeAnalyzer
 
             return [
                 'to' => $targetClass.'::'.$method,
+                'method' => $method,
+                'receiver' => $targetClass,
                 'kind' => 'static_call',
                 'line' => $node->getStartLine(),
                 'confidence' => 'high',
