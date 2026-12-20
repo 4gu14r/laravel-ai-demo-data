@@ -46,6 +46,7 @@ class AggregatePayloadGenerationTest extends TestCase
         $schema->create('aggregate_orders', function (Blueprint $table): void {
             $table->id();
             $table->string('reference')->unique();
+            $table->string('type');
             $table->decimal('subtotal', 10, 2)->default(0);
         });
 
@@ -70,14 +71,26 @@ class AggregatePayloadGenerationTest extends TestCase
 
             $records = isset($properties['sale_price'])
                 ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
-                : [[
-                    'reference' => 'ORDER-1001',
-                    'lines' => [[
-                        'quantity' => 2,
-                        'unit_price' => 29.50,
-                        'product_reference' => 'Cordless Drill',
-                    ]],
-                ]];
+                : [
+                    [
+                        'reference' => 'ORDER-1002',
+                        'type' => 'SALE',
+                        'lines' => [[
+                            'quantity' => 3,
+                            'unit_price' => 89.50,
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                    [
+                        'reference' => 'ORDER-1001',
+                        'type' => 'PURCHASE',
+                        'lines' => [[
+                            'quantity' => 5,
+                            'unit_price' => 29.50,
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                ];
 
             return Http::response([
                 'candidates' => [[
@@ -107,9 +120,12 @@ class AggregatePayloadGenerationTest extends TestCase
         );
 
         $this->assertSame('Cordless Drill', $products[0]['name']);
+        $this->assertSame('PURCHASE', $orders[0]['type']);
+        $this->assertSame('SALE', $orders[1]['type']);
         $this->assertSame('Cordless Drill', $orders[0]['lines'][0]['product_reference']);
-        $this->assertSame(59.0, $orders[0]['subtotal']);
-        $this->assertSame(2, $orders[0]['lines'][0]['quantity']);
+        $this->assertSame(147.5, $orders[0]['subtotal']);
+        $this->assertSame(268.5, $orders[1]['subtotal']);
+        $this->assertSame(5, $orders[0]['lines'][0]['quantity']);
 
         Http::assertSent(function (Request $request): bool {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
@@ -134,6 +150,7 @@ class AggregatePayloadGenerationTest extends TestCase
                 ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
                 : [[
                     'reference' => 'ORDER-1002',
+                    'type' => 'PURCHASE',
                     'lines' => [[
                         'quantity' => 1,
                         'unit_price' => 30.00,
@@ -172,6 +189,56 @@ class AggregatePayloadGenerationTest extends TestCase
         );
     }
 
+    public function test_it_rejects_sales_that_exceed_the_quantity_purchased_in_the_same_scenario(): void
+    {
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $records = isset($properties['sale_price'])
+                ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
+                : [
+                    ['reference' => 'ORDER-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'product_reference' => 'Cordless Drill']]],
+                    ['reference' => 'ORDER-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 2, 'unit_price' => 29.50, 'product_reference' => 'Cordless Drill']]],
+                ];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR)]]]]]]);
+        });
+
+        $profile = $this->profile();
+        $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("requests 3 units, but only 2 units were purchased");
+
+        app(DataGenerationService::class)->generate($profile, AggregateOrder::class, [
+            'aggregate_references' => ['lines' => ['product' => ['records' => $products]]],
+        ]);
+    }
+
+    public function test_it_rejects_purchase_prices_that_are_an_order_of_magnitude_above_catalog_price(): void
+    {
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $records = isset($properties['sale_price'])
+                ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
+                : [
+                    ['reference' => 'ORDER-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'product_reference' => 'Cordless Drill']]],
+                    ['reference' => 'ORDER-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 2, 'unit_price' => 1250.00, 'product_reference' => 'Cordless Drill']]],
+                ];
+
+            return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR)]]]]]]);
+        });
+
+        $profile = $this->profile();
+        $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('more than 10 times its discovered catalog price');
+
+        app(DataGenerationService::class)->generate($profile, AggregateOrder::class, [
+            'aggregate_references' => ['lines' => ['product' => ['records' => $products]]],
+        ]);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -207,7 +274,7 @@ class AggregatePayloadGenerationTest extends TestCase
                 ],
                 AggregateOrder::class => [
                     'enabled' => true,
-                    'count' => 1,
+                    'count' => 2,
                     'generation_mode' => 'direct',
                     'fixed' => [],
                     'exclude' => [],
