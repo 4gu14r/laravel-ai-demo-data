@@ -167,6 +167,7 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
 
     public function test_it_resolves_inherited_attribute_based_local_scopes_to_the_declaring_source(): void
     {
+        class_exists(DemoScopedCategory::class);
         class_exists(DemoAttributeScopedCategory::class);
 
         $graph = $this->graph([
@@ -218,6 +219,7 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
 
     public function test_it_resolves_local_scopes_composed_through_application_traits(): void
     {
+        class_exists(DemoScopedCategory::class);
         class_exists(DemoTraitScopedCategory::class);
 
         $graph = $this->graph([
