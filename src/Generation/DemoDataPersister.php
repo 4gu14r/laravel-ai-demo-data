@@ -53,7 +53,7 @@ class DemoDataPersister
 
             if ($workflowClass === null) {
                 $factory = $this->makeFactory($modelClass, $settings['factory_states'] ?? []);
-                if (is_callable([$factory, 'demoDataWorkflow'])) {
+                if (method_exists($factory, 'demoDataWorkflow')) {
                     $workflowClass = $factory->demoDataWorkflow();
                 }
             }
