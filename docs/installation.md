@@ -1,6 +1,6 @@
 # Installation and configuration
 
-For the complete first-time workflow, including factory discovery, profile setup, preview, generation, and cleanup, start with the **[Getting Started guide](getting-started.md)**.
+For the first-time workflow, start with the **[existing-app setup guide](first-time-domain-workflow.md)** or the [Getting Started guide](getting-started.md). Both use `php artisan demo-data:configure` to let Gemini prepare the initial profile from the application's existing structure.
 
 To connect Demo Data to Laravel's `migrate:fresh --seed` workflow, follow the **[Laravel database seeding guide](laravel-seeding.md)**.
 
