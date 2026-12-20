@@ -6,7 +6,6 @@ namespace Aguiar\LaravelAiDemoData\Profiles;
 
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use InvalidArgumentException;
-use Throwable;
 
 class ProjectProfileAnalyzer
 {
