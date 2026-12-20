@@ -90,6 +90,7 @@ class DemoDataCleanupService
                     continue;
                 }
 
+                $this->cleanupLegacyDerivedRowsReferencing($model, $run, $connectionName);
                 $this->assertNoExternalForeignKeyReferences($model);
 
                 if (in_array(SoftDeletes::class, class_uses_recursive($modelClass), true)) {
@@ -142,6 +143,167 @@ class DemoDataCleanupService
     {
         if (! class_exists($class) || ! is_subclass_of($class, Model::class)) {
             throw new UnsafeCleanupException("Tracked model class '{$class}' is not an available Eloquent model.");
+        }
+    }
+
+    /**
+     * Remove legacy observer-derived rows that an older package version did not
+     * register in the run tracker. Cleanup requires independent evidence from
+     * run metadata, source tracking, a real foreign key, and creation timestamps.
+     *
+     * @throws UnsafeCleanupException When discovered metadata is ambiguous.
+     */
+    private function cleanupLegacyDerivedRowsReferencing(
+        Model $source,
+        DemoDataRun $run,
+        string $connectionName,
+    ): void {
+        $workflowAnalysis = $run->metadata['workflow_analysis'] ?? [];
+        $derivedModels = $workflowAnalysis['derived_models'] ?? [];
+
+        if (! is_array($derivedModels) || $derivedModels === []) {
+            return;
+        }
+
+        if (! $run->started_at || ! $run->completed_at) {
+            return;
+        }
+
+        $trackedClasses = $run->items()
+            ->distinct()
+            ->pluck('model_class')
+            ->filter(fn (mixed $class): bool => is_string($class) && $class !== '')
+            ->values()
+            ->all();
+
+        if ($trackedClasses === []) {
+            return;
+        }
+
+        $connection = DB::connection($connectionName);
+        $schema = $connection->getSchemaBuilder();
+
+        if (! method_exists($schema, 'hasColumn') || ! method_exists($schema, 'getForeignKeys')) {
+            return;
+        }
+
+        foreach ($derivedModels as $derivedClass => $evidence) {
+            if (! is_string($derivedClass)
+                || ! class_exists($derivedClass)
+                || ! is_subclass_of($derivedClass, Model::class)
+                || ! is_array($evidence)) {
+                continue;
+            }
+
+            $sourceClasses = $evidence['sources'] ?? [];
+            if (! is_array($sourceClasses)) {
+                continue;
+            }
+
+            $trackedSources = array_values(array_intersect(
+                array_filter($sourceClasses, 'is_string'),
+                $trackedClasses,
+            ));
+
+            if ($trackedSources === []) {
+                continue;
+            }
+
+            // All tracked source records must already have been removed. This
+            // prevents deleting a derived row while another source can still
+            // legitimately update it later in the cleanup order.
+            $sourcesAreCleaned = true;
+
+            foreach ($trackedSources as $sourceClass) {
+                $this->assertModelClass($sourceClass);
+
+                $sourceModel = (new $sourceClass())->setConnection($connectionName);
+                $sourceIds = $run->items()
+                    ->where('model_class', $sourceClass)
+                    ->pluck('model_id')
+                    ->all();
+
+                if ($sourceIds !== [] && $sourceModel->newQueryWithoutScopes()
+                    ->whereIn($sourceModel->getKeyName(), $sourceIds)
+                    ->exists()) {
+                    $sourcesAreCleaned = false;
+                    break;
+                }
+            }
+
+            if (! $sourcesAreCleaned) {
+                continue;
+            }
+
+            $derived = (new $derivedClass())->setConnection($connectionName);
+            $derivedTable = $derived->getTable();
+
+            // A creation timestamp is required to distinguish rows created by
+            // this run from older application data that an observer may update.
+            if (! $schema->hasTable($derivedTable) || ! $schema->hasColumn($derivedTable, 'created_at')) {
+                continue;
+            }
+
+            $matchingForeignKeys = [];
+
+            foreach ($schema->getForeignKeys($derivedTable) as $foreignKey) {
+                $foreignTable = (string) ($foreignKey['foreign_table'] ?? '');
+                if (str_contains($foreignTable, '.')) {
+                    $foreignTable = substr($foreignTable, strrpos($foreignTable, '.') + 1);
+                }
+
+                if ($foreignTable !== $source->getTable()) {
+                    continue;
+                }
+
+                $columns = $foreignKey['columns'] ?? [];
+                $foreignColumns = $foreignKey['foreign_columns'] ?? [];
+
+                if (count($columns) !== 1
+                    || count($foreignColumns) !== 1
+                    || $foreignColumns[0] !== $source->getKeyName()) {
+                    throw new UnsafeCleanupException(
+                        "Legacy cleanup cannot safely identify the foreign key from '{$derivedTable}' to '{$source->getTable()}'. No records were deleted.",
+                    );
+                }
+
+                $matchingForeignKeys[] = $columns[0];
+            }
+
+            if (count($matchingForeignKeys) > 1) {
+                throw new UnsafeCleanupException(
+                    "Legacy cleanup found multiple foreign keys from '{$derivedTable}' to '{$source->getTable()}'. No records were deleted.",
+                );
+            }
+
+            if ($matchingForeignKeys === []) {
+                continue;
+            }
+
+            $candidates = $derived->newQueryWithoutScopes()
+                ->where($matchingForeignKeys[0], $source->getKey())
+                ->whereBetween('created_at', [$run->started_at, $run->completed_at])
+                ->get();
+
+            foreach ($candidates as $candidate) {
+                $alreadyTracked = $run->items()
+                    ->where('model_class', $derivedClass)
+                    ->where('model_id', (string) $candidate->getKey())
+                    ->exists();
+
+                if ($alreadyTracked) {
+                    // Normal run-item cleanup owns this row. Never double-delete it.
+                    continue;
+                }
+
+                $this->assertNoExternalForeignKeyReferences($candidate);
+
+                if (in_array(SoftDeletes::class, class_uses_recursive($derivedClass), true)) {
+                    $candidate->forceDelete();
+                } else {
+                    $candidate->delete();
+                }
+            }
         }
     }
 
