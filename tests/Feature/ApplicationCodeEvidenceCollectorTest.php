@@ -56,7 +56,7 @@ PHP);
                         ],
                     ],
                 ],
-            ]);
+            ], ['PURCHASE']);
 
             $this->assertSame(1, $result['scanned_methods']);
             $this->assertSame(1, $result['included_methods']);
