@@ -183,7 +183,8 @@ class AggregatePayloadGenerationTest extends TestCase
             $lineProperties = $properties['lines']['items']['properties'] ?? [];
             $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
 
-            return ! array_key_exists('subtotal', $properties)
+            return isset($properties['lines'])
+                && ! array_key_exists('subtotal', $properties)
                 && ! array_key_exists('parent_reference', $lineProperties)
                 && ! array_key_exists('minItems', $properties['lines'])
                 && ! array_key_exists('maxItems', $properties['lines'])
