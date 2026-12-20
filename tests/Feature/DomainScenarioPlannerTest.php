@@ -52,18 +52,7 @@ class DomainScenarioPlannerTest extends TestCase
             'aggregate_children' => [
                 'App\\Models\\TransitionItem' => ['parents' => []],
             ],
-        ], [
-            [
-                'id' => 'ev_product_create',
-                'parameters' => [[
-                    'name' => 'attributes',
-                    'type' => 'array',
-                    'has_default' => false,
-                    'variadic' => false,
-                    'by_reference' => false,
-                ]],
-            ],
-        ], [
+        ], $this->sourceEvidence(), [
             'App\\Models\\Product' => [
                 'count' => 5,
                 'discovered_relationships' => [[
@@ -107,7 +96,7 @@ class DomainScenarioPlannerTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('omitted required prerequisite Receive purchase');
 
-        app(DomainScenarioPlanner::class)->plan($this->operations());
+        app(DomainScenarioPlanner::class)->plan($this->operations(), [], $this->sourceEvidence());
     }
 
     public function test_it_rejects_unknown_operations_from_gemini(): void
@@ -137,7 +126,7 @@ class DomainScenarioPlannerTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Circular domain workflow dependencies');
 
-        app(DomainScenarioPlanner::class)->plan($operations);
+        app(DomainScenarioPlanner::class)->plan($operations, [], $this->sourceEvidence());
     }
 
     public function test_it_revalidates_a_saved_plan_and_its_dependency_order_before_dry_run(): void
@@ -169,7 +158,7 @@ class DomainScenarioPlannerTest extends TestCase
 
         $validated = app(DomainScenarioPlanner::class)->validateStoredPlan(
             $operations,
-            [],
+            ['source_evidence' => $this->sourceEvidence()],
             $plan,
         );
 
@@ -188,6 +177,42 @@ class DomainScenarioPlannerTest extends TestCase
         $this->assertSame('not_available', $plan['status']);
         $this->assertSame([], $plan['steps']);
         Http::assertNothingSent();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function sourceEvidence(): array
+    {
+        return [
+            [
+                'id' => 'ev_product_create',
+                'symbol' => 'App\\Services\\ProductService::create',
+                'parameters' => [[
+                    'name' => 'attributes',
+                    'type' => 'array',
+                    'has_default' => false,
+                    'variadic' => false,
+                    'by_reference' => false,
+                ]],
+                'return_type' => 'Product',
+                'calls' => [],
+            ],
+            [
+                'id' => 'ev_purchase_receive',
+                'symbol' => 'App\\Services\\TransitionService::receivePurchase',
+                'parameters' => [],
+                'return_type' => 'Transition',
+                'calls' => [],
+            ],
+            [
+                'id' => 'ev_sale_record',
+                'symbol' => 'App\\Services\\TransitionService::sell',
+                'parameters' => [],
+                'return_type' => 'Transition',
+                'calls' => [],
+            ],
+        ];
     }
 
     /**
