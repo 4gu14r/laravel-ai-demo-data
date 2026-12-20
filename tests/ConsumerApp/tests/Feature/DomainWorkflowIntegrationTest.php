@@ -79,6 +79,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         $order = SalesOrder::query()->firstOrFail();
 
         $this->assertSame('completed', $run->status);
+        $this->assertSame([], (array) ($run->metadata['workflow_classes'] ?? []));
         $this->assertStringStartsWith('Generated reference ', $order->reference);
         $this->assertSame(1, SalesOrder::query()->count());
         $this->assertSame(1, SalesOrderItem::query()->count());
@@ -107,6 +108,42 @@ class DomainWorkflowIntegrationTest extends TestCase
         $this->assertSame('cleaned', $run->fresh()->status);
     }
 
+    public function test_commerce_observer_creates_a_derived_inventory_row_when_no_balance_exists(): void
+    {
+        $category = Category::factory()->create(['name' => 'Existing category']);
+        $product = Product::factory()->create([
+            'category_id' => $category->getKey(),
+            'name' => 'Product without inventory',
+        ]);
+
+        [$discovery, $evidence] = $this->discoverApplication();
+        $operation = $this->commerceOperation($evidence);
+        $this->fakeGemini($discovery, [$operation], [
+            ['operation' => $operation['name'], 'rationale' => 'Create a sales order through the real service.'],
+        ], [Category::class, Product::class, SalesOrder::class]);
+
+        $this->configureAndDryRun();
+
+        $this->assertSame(0, InventoryBalance::query()->count(), 'Dry run must not create observer-derived rows.');
+        $this->artisan('demo-data:generate')->assertSuccessful();
+
+        $run = DemoDataRun::query()->latest('id')->firstOrFail();
+        $balance = InventoryBalance::query()->where('product_id', $product->getKey())->firstOrFail();
+
+        $this->assertSame(4, $balance->quantity);
+        $this->assertSame(1, $run->items()->where('model_class', SalesOrderItem::class)->count());
+        $this->assertSame(1, $run->items()->where('model_class', InventoryBalance::class)->count());
+        $this->assertSame([], (array) ($run->metadata['workflow_classes'] ?? []));
+
+        $this->artisan('demo-data:clear', ['--run' => $run->getKey()])->assertSuccessful();
+
+        $this->assertSame(0, InventoryBalance::query()->count());
+        $this->assertSame(0, SalesOrderItem::query()->count());
+        $this->assertSame(0, SalesOrder::query()->count());
+        $this->assertDatabaseHas('products', ['id' => $product->getKey()]);
+        $this->assertDatabaseHas('categories', ['id' => $category->getKey()]);
+    }
+
     public function test_reservation_scenario_resolves_a_model_from_an_earlier_step_and_tracks_lifecycle_observers(): void
     {
         [$discovery, $evidence] = $this->discoverApplication();
@@ -125,6 +162,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         $reservation = Reservation::query()->firstOrFail();
 
         $this->assertSame('completed', $run->status);
+        $this->assertSame([], (array) ($run->metadata['workflow_classes'] ?? []));
         $this->assertSame('confirmed', $reservation->status);
         $this->assertSame(1, Venue::query()->count());
         $this->assertSame(1, Reservation::query()->count());
