@@ -362,7 +362,11 @@ class ApplicationCodeAnalyzer
     {
         $name = $class->getAttribute('namespacedName');
 
-        return $name instanceof Name ? $name->toString() : null;
+        if ($name instanceof Name) {
+            return $name->toString();
+        }
+
+        return is_string($name) && $name !== '' ? ltrim($name, '\\') : null;
     }
 
     private function nameToString(Node $node): ?string
