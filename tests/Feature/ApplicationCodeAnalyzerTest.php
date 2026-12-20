@@ -61,6 +61,11 @@ class CheckoutService
         $order->items()->create([]);
     }
 
+    public function deleteOrderItems(Order $order): void
+    {
+        $order->items()->delete();
+    }
+
     public function redirectAfterCreate(): mixed
     {
         return redirect()->route('products.index')->with('success', 'Product created.');
@@ -126,6 +131,16 @@ PHP);
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::redirectAfterCreate', 'Illuminate\\Routing\\Redirector::route', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::redirectAfterCreate', 'Illuminate\\Http\\RedirectResponse::with', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createFrom', 'App\\Models\\Order::create', 'static_call'));
+
+            $deleteCalls = array_values(array_filter(
+                $graph['symbols']['App\\Services\\CheckoutService']['methods']['deleteOrderItems']['calls'],
+                static fn (array $call): bool => ($call['method'] ?? null) === 'delete',
+            ));
+            $this->assertCount(1, $deleteCalls);
+            $this->assertNull($deleteCalls[0]['to']);
+            $this->assertSame('$order->items()', $deleteCalls[0]['receiver']);
+            $this->assertSame('unresolved', $deleteCalls[0]['confidence']);
+
             $this->assertFileDoesNotExist($marker);
         } finally {
             File::deleteDirectory($root);
