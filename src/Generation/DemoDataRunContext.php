@@ -24,6 +24,7 @@ class DemoDataRunContext
         private readonly DemoDataRun $run,
         private readonly string $connectionName,
         private string $scope = 'default',
+        private readonly array $ignoredModelClasses = [],
     ) {}
 
     public function run(): DemoDataRun
@@ -63,6 +64,10 @@ class DemoDataRunContext
         }
 
         $modelClass = $model::class;
+        if (in_array($modelClass, $this->ignoredModelClasses, true)) {
+            return $model;
+        }
+
         if ($model->getConnection()->getName() !== $this->connectionName) {
             throw new InvalidArgumentException(
                 "Tracked model {$modelClass} must use database connection '{$this->connectionName}'.",
