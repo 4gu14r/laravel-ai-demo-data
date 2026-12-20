@@ -120,21 +120,9 @@ class AggregatePayloadGenerationTest extends TestCase
         });
 
         $profile = $this->profile();
-        $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
-
-        $orders = app(DataGenerationService::class)->generate(
-            $profile,
-            AggregateOrder::class,
-            [
-                'aggregate_references' => [
-                    'lines' => [
-                        'product' => [
-                            'records' => $products,
-                        ],
-                    ],
-                ],
-            ],
-        );
+        $plan = app(DataGenerationService::class)->generateProfile($profile);
+        $products = $plan['payloads'][AggregateProduct::class];
+        $orders = $plan['payloads'][AggregateOrder::class];
 
         $this->assertSame('Cordless Drill', $products[0]['name']);
         $this->assertSame('PURCHASE', $orders[0]['type']);
