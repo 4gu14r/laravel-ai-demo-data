@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Models\Product;
 use App\Models\SalesOrder;
+use App\Models\Product;
 
 class SalesOrderService
 {
-    public function create(string $reference, int $quantity, Product $product): SalesOrder
+    public function create(string $reference, int $quantity): SalesOrder
     {
+        $product = Product::query()->firstOrFail();
         $order = SalesOrder::query()->create([
             'reference' => $reference,
         ]);
