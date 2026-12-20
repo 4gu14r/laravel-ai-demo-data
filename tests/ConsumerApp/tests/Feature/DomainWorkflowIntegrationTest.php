@@ -74,7 +74,7 @@ class DomainWorkflowIntegrationTest extends TestCase
 
         $this->configureAndDryRun();
 
-        $this->artisan('demo-data:generate')->assertSuccessful();
+        $this->generateAndAssertSuccess();
 
         $run = DemoDataRun::query()->latest('id')->firstOrFail();
         $order = SalesOrder::query()->firstOrFail();
@@ -194,9 +194,12 @@ class DomainWorkflowIntegrationTest extends TestCase
 
         config()->set('app.fail_reservation_confirmation', true);
 
-        $this->artisan('demo-data:generate')
-            ->assertExitCode(1)
-            ->expectsOutputToContain('Synthetic reservation confirmation failure.');
+        $exitCode = Artisan::call('demo-data:generate');
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode, "Expected the reservation workflow to fail:
+".$output);
+        $this->assertStringContainsString('Synthetic reservation confirmation failure.', $output);
 
         $this->assertSame(0, Venue::query()->count());
         $this->assertSame(0, Reservation::query()->count());
@@ -309,6 +312,14 @@ class DomainWorkflowIntegrationTest extends TestCase
                 ]],
             ],
         ];
+    }
+
+    private function generateAndAssertSuccess(): void
+    {
+        $exitCode = Artisan::call('demo-data:generate');
+        $output = Artisan::output();
+
+        $this->assertSame(0, $exitCode, "demo-data:generate failed:\n".$output);
     }
 
     private function configureAndDryRun(): void
