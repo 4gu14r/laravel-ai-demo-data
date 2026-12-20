@@ -188,7 +188,22 @@ class ApplicationOperationSafetyInspector
             $confidence = $call['confidence'] ?? null;
 
             if (! is_string($target) || $target === '' || $confidence === 'unresolved') {
-                if ($this->isVerifiedRelationshipCall($call, $methodMetadata, $models)) {
+                $relationshipCall = $this->verifiedRelationshipCall($call, $methodMetadata, $models);
+
+                if ($relationshipCall !== null) {
+                    if (($relationshipCall['writes'] ?? false) === true) {
+                        $this->inspectModelObservers(
+                            $relationshipCall['related_model'],
+                            (string) ($call['method'] ?? ''),
+                            $graph,
+                            $models,
+                            $observers,
+                            $checked,
+                            $visited,
+                            $depth + 1,
+                        );
+                    }
+
                     continue;
                 }
 
@@ -363,26 +378,26 @@ class ApplicationOperationSafetyInspector
         }
     }
 
-    private function isVerifiedRelationshipCall(array $call, array $methodMetadata, array $models): bool
+    private function verifiedRelationshipCall(array $call, array $methodMetadata, array $models): ?array
     {
         if (! in_array(strtolower((string) ($call['method'] ?? '')), [
             'create', 'createmany', 'firstorcreate', 'updateorcreate', 'save', 'savemany',
             'associate', 'dissociate', 'get', 'first', 'exists', 'where', 'wherein',
         ], true)) {
-            return false;
+            return null;
         }
 
         $receiver = $call['receiver'] ?? null;
         if (! is_string($receiver)
             || preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)((?:->[A-Za-z_][A-Za-z0-9_]*\(\))+)$/', $receiver, $matches) !== 1) {
-            return false;
+            return null;
         }
 
         $rootVariable = $matches[1];
         preg_match_all('/->([A-Za-z_][A-Za-z0-9_]*)\(\)/', $matches[2], $relationMatches);
         $relationNames = $relationMatches[1] ?? [];
         if ($relationNames === []) {
-            return false;
+            return null;
         }
 
         $rootType = null;
@@ -395,8 +410,15 @@ class ApplicationOperationSafetyInspector
             }
         }
 
+        if ($rootType === null) {
+            $localTypes = $methodMetadata['local_variables'][$rootVariable] ?? [];
+            if (is_array($localTypes) && count($localTypes) === 1 && is_string($localTypes[0])) {
+                $rootType = $localTypes[0];
+            }
+        }
+
         if (! is_string($rootType) || ! isset($models[$rootType])) {
-            return false;
+            return null;
         }
 
         $currentClass = $rootType;
@@ -415,7 +437,7 @@ class ApplicationOperationSafetyInspector
             if (! is_array($relation)
                 || ! is_string($relation['related_model'] ?? null)
                 || ! isset($models[$relation['related_model']])) {
-                return false;
+                return null;
             }
 
             $finalRelationType = $relation['type'] ?? null;
@@ -425,16 +447,22 @@ class ApplicationOperationSafetyInspector
 
         $callMethod = strtolower((string) ($call['method'] ?? ''));
         if (in_array($callMethod, ['associate', 'dissociate'], true)) {
-            return $finalRelationType === 'belongs_to';
+            return $finalRelationType === 'belongs_to'
+                ? ['related_model' => $finalRelatedModel, 'writes' => false]
+                : null;
         }
 
         if (in_array($callMethod, ['create', 'createmany', 'firstorcreate', 'updateorcreate', 'save', 'savemany'], true)) {
             return in_array($finalRelationType, ['has_one', 'has_many', 'morph_one', 'morph_many'], true)
-                && is_string($finalRelatedModel);
+                && is_string($finalRelatedModel)
+                ? ['related_model' => $finalRelatedModel, 'writes' => true]
+                : null;
         }
 
         return in_array($finalRelationType, ['belongs_to', 'has_one', 'has_many', 'belongs_to_many', 'morph_one', 'morph_many'], true)
-            && in_array($callMethod, ['get', 'first', 'exists', 'where', 'wherein'], true);
+            && in_array($callMethod, ['get', 'first', 'exists', 'where', 'wherein'], true)
+            ? ['related_model' => $finalRelatedModel, 'writes' => false]
+            : null;
     }
 
     private function isForbiddenClass(string $class): bool
