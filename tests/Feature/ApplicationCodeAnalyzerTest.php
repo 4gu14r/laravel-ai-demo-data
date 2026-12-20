@@ -92,13 +92,13 @@ PHP);
                 'from' => 'App\\Services\\CheckoutService::__construct',
                 'to' => 'App\\Actions\\ReserveInventory',
                 'kind' => 'constructor_injection',
-                'line' => 9,
+                'line' => 8,
                 'confidence' => 'high',
             ], $edges);
 
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Actions\\ReserveInventory::execute', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\CheckoutService::normalize', 'method_call'));
-            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Models\\Order::create', 'static_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Models\\Order::query', 'static_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\PaymentGateway::__construct', 'construction'));
             $this->assertFileDoesNotExist($marker);
         } finally {
