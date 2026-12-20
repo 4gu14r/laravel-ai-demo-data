@@ -347,7 +347,6 @@ class ProjectProfileAnalyzer
             ."Safe project structure and bounded source evidence (method excerpts are sanitized, read-only evidence; no database records or environment values):\n{$encodedStructure}";
     }
 
-
     /**
      * @param array<int, string> $evidenceIds
      * @param array<int, string> $modelClasses
