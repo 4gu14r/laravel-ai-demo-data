@@ -39,17 +39,30 @@ class GenerateCommand extends Command
             $persister->assertEnvironmentAllowed($options);
 
             if ($this->option('dry-run')) {
+                $plan = $generator->generateProfile($profile, $options);
                 $total = 0;
 
-                foreach (array_keys($profile['models']) as $modelClass) {
-                    $records = $generator->generate($profile, $modelClass, $options);
+                foreach ($plan['order'] as $modelClass) {
+                    $records = $plan['payloads'][$modelClass] ?? [];
                     $count = count($records);
                     $total += $count;
                     $this->line(class_basename($modelClass).': '.$count.' record(s) validated; not saved.');
+
+                    foreach (($plan['aggregate_definitions'][$modelClass]['relationships'] ?? []) as $relationshipName => $definition) {
+                        $childCount = 0;
+                        foreach ($records as $record) {
+                            $childCount += count($record[$relationshipName] ?? []);
+                        }
+
+                        if ($childCount > 0) {
+                            $total += $childCount;
+                            $this->line('  '.class_basename($definition['child_model']).': '.$childCount.' nested record(s) validated; not saved.');
+                        }
+                    }
                 }
 
                 $this->newLine();
-                $this->components->info("Dry run successful. {$total} record(s) generated and validated; the database was not changed.");
+                $this->components->info("Dry run successful. {$total} record(s), including aggregate items, generated and validated; the database was not changed.");
 
                 return self::SUCCESS;
             }
