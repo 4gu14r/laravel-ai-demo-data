@@ -469,6 +469,12 @@ class ApplicationCodeAnalyzer
             return $name !== null ? [$name] : [];
         }
 
+        if ($receiver instanceof StaticCall) {
+            $name = $this->nameToString($receiver->class);
+
+            return $name !== null ? [$name] : [];
+        }
+
         if ($receiver instanceof MethodCall) {
             $rootClass = $this->staticCallRootClass($receiver);
 
