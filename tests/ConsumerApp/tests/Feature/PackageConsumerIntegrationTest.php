@@ -81,7 +81,12 @@ class PackageConsumerIntegrationTest extends TestCase
         $factory = app(FactoryDefinitionInspector::class)->inspect(Product::class);
         $this->assertSame(['GOODS', 'SERVICES'], $factory['attributes']['type']['allowed_values'] ?? []);
         $this->assertSame(['IN', 'OUT'], $factory['attributes']['direction']['allowed_values'] ?? []);
-        $this->assertSame(3, $factory['attributes']['direction']['max_length'] ?? null);
+
+        // PostgreSQL enforces and reports VARCHAR(n) bounds. SQLite's type
+        // affinity intentionally discards the declared length in this migration.
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            $this->assertSame(3, $factory['attributes']['direction']['max_length'] ?? null);
+        }
 
         $this->artisan('demo-data:install', ['--no-interaction' => true])
             ->assertSuccessful();
