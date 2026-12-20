@@ -210,6 +210,30 @@ class DemoDataWorkflowTest extends TestCase
                     'factory_states' => [],
                     'relationships' => [],
                 ],
+                ConventionDemoLine::class => [
+                    'enabled' => true,
+                    'count' => 1,
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+            'workflow_analysis' => [
+                'observers' => [],
+                'derived_models' => [],
+                'aggregate_children' => [
+                    ConventionDemoLine::class => [
+                        'parents' => [[
+                            'model' => ConventionDemoRecord::class,
+                            'relationship' => 'lines',
+                            'type' => 'has_many',
+                            'foreign_key' => 'record_id',
+                        ]],
+                        'reason' => 'This model is owned by a parent aggregate and must be created through its parent workflow.',
+                    ],
+                ],
             ],
         ];
 
@@ -230,6 +254,9 @@ class DemoDataWorkflowTest extends TestCase
                 && isset($properties['lines']['items']['properties']['quantity'])
                 && ! isset($properties['subtotal']);
         });
+        // The legacy profile tried to generate the aggregate child directly.
+        // Runtime workflow safety must suppress that second generation request.
+        Http::assertSentCount(1);
 
         $cleaned = app(DemoDataCleanupService::class)->cleanup($run);
 
