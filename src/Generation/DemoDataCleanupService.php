@@ -52,6 +52,8 @@ class DemoDataCleanupService
 
             $this->restoreExistingModelSnapshots($run, $connectionName);
 
+            $this->restoreExistingModelSnapshots($run, $connectionName);
+
             $relations = $run->relations()->orderByDesc('id')->get();
 
             foreach ($relations as $tracked) {
