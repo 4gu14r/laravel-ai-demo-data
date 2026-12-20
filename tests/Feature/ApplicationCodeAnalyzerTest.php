@@ -99,7 +99,7 @@ PHP);
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Actions\\ReserveInventory::execute', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\CheckoutService::normalize', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Models\\Order::query', 'static_call'));
-            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\PaymentGateway::__construct', 'construction'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\PaymentGateway', 'construction'));
             $this->assertFileDoesNotExist($marker);
         } finally {
             File::deleteDirectory($root);
