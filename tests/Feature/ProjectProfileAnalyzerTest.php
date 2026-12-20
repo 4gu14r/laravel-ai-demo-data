@@ -7,10 +7,8 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCategory;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoStock;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoTag;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject\ProjectCategory;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject\ProjectProduct;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
@@ -25,8 +23,7 @@ class ProjectProfileAnalyzerTest extends TestCase
     {
         parent::setUp();
 
-        // DemoProduct.php declares the related fixture models and factories.
-        class_exists(DemoProduct::class);
+        class_exists(ProjectProduct::class);
 
         config()->set('database.default', 'sqlite');
         config()->set('database.connections.sqlite', [
@@ -39,41 +36,18 @@ class ProjectProfileAnalyzerTest extends TestCase
 
         $schema = Schema::connection('sqlite');
 
-        $schema->create('demo_categories', function (Blueprint $table): void {
+        $schema->create('ai_project_categories', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
-            $table->unsignedBigInteger('owner_product_id')->nullable();
         });
 
-        $schema->create('demo_products', function (Blueprint $table): void {
+        $schema->create('ai_project_products', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
             $table->string('email')->nullable();
             $table->string('password')->nullable();
-            $table->foreignId('category_id')->nullable()->constrained('demo_categories');
+            $table->foreignId('category_id')->nullable()->constrained('ai_project_categories');
             $table->decimal('sale_price', 10, 2)->default(0);
-        });
-
-        $schema->create('demo_stocks', function (Blueprint $table): void {
-            $table->id();
-            $table->foreignId('product_id')->constrained('demo_products');
-            $table->integer('quantity');
-        });
-
-        $schema->create('demo_tags', function (Blueprint $table): void {
-            $table->id();
-            $table->string('name');
-        });
-
-        $schema->create('demo_product_tag', function (Blueprint $table): void {
-            $table->foreignId('product_id')->constrained('demo_products');
-            $table->foreignId('tag_id')->constrained('demo_tags');
-        });
-
-        $schema->create('demo_comments', function (Blueprint $table): void {
-            $table->id();
-            $table->morphs('commentable');
-            $table->text('content');
         });
     }
 
@@ -81,35 +55,32 @@ class ProjectProfileAnalyzerTest extends TestCase
     {
         $this->fakeGemini($this->validRecommendation());
 
-        $discovery = $this->discover();
-        $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
+        $result = app(ProjectProfileAnalyzer::class)->configure($this->discover());
         $profile = $result['profile'];
 
         $this->assertSame('A fictitious Brazilian retail catalog.', $profile['context']);
-        $this->assertTrue($profile['models'][DemoCategory::class]['enabled']);
-        $this->assertSame(3, $profile['models'][DemoCategory::class]['count']);
-        $this->assertTrue($profile['models'][DemoProduct::class]['enabled']);
-        $this->assertSame(8, $profile['models'][DemoProduct::class]['count']);
-        $this->assertSame('generated', $profile['models'][DemoProduct::class]['relationships']['category']['strategy']);
-        $this->assertSame('generated', $profile['models'][DemoProduct::class]['relationships']['stocks']['strategy']);
-        $this->assertSame('generated', $profile['models'][DemoProduct::class]['relationships']['tags']['strategy']);
-        $this->assertTrue($profile['models'][DemoStock::class]['enabled']);
-        $this->assertSame(8, $profile['models'][DemoStock::class]['count']);
-        $this->assertArrayNotHasKey('fields', $profile['models'][DemoProduct::class]);
-        $this->assertSame(3, $result['relationship_count']);
+        $this->assertTrue($profile['models'][ProjectCategory::class]['enabled']);
+        $this->assertSame(3, $profile['models'][ProjectCategory::class]['count']);
+        $this->assertTrue($profile['models'][ProjectProduct::class]['enabled']);
+        $this->assertSame(8, $profile['models'][ProjectProduct::class]['count']);
+        $this->assertSame('generated', $profile['models'][ProjectProduct::class]['relationships']['category']['strategy']);
+        $this->assertArrayNotHasKey('fields', $profile['models'][ProjectProduct::class]);
+        $this->assertSame(1, $result['relationship_count']);
         $this->assertSame([], $result['warnings']);
 
         $order = app(ProfileManager::class)->validate($profile);
-        $this->assertContains(DemoCategory::class, $order);
-        $this->assertContains(DemoProduct::class, $order);
-        $this->assertSame(0, DB::connection('sqlite')->table('demo_products')->count());
-        $this->assertSame(0, DB::connection('sqlite')->table('demo_categories')->count());
+        $this->assertSame(
+            [ProjectCategory::class, ProjectProduct::class],
+            $order,
+        );
+        $this->assertSame(0, DB::connection('sqlite')->table('ai_project_products')->count());
+        $this->assertSame(0, DB::connection('sqlite')->table('ai_project_categories')->count());
 
         Http::assertSent(function (Request $request): bool {
             $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
 
             return str_contains($prompt, 'sale_price')
-                && str_contains($prompt, DemoProduct::class)
+                && str_contains($prompt, ProjectProduct::class)
                 && ! str_contains($prompt, '"email"')
                 && ! str_contains($prompt, '"password"');
         });
@@ -133,7 +104,7 @@ class ProjectProfileAnalyzerTest extends TestCase
         $recommendation = $this->validRecommendation();
 
         foreach ($recommendation['models'] as &$model) {
-            if ($model['class'] === DemoCategory::class) {
+            if ($model['class'] === ProjectCategory::class) {
                 $model['enabled'] = false;
                 $model['count'] = 0;
             }
@@ -167,8 +138,8 @@ class ProjectProfileAnalyzerTest extends TestCase
     private function discover(): array
     {
         return app(ModelDiscovery::class)->discover(
-            dirname(__DIR__).'/Fixtures',
-            'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures',
+            dirname(__DIR__).'/Fixtures/AIProject',
+            'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\AIProject',
         );
     }
 
@@ -181,36 +152,20 @@ class ProjectProfileAnalyzerTest extends TestCase
             'project_context' => 'A fictitious Brazilian retail catalog.',
             'models' => [
                 [
-                    'class' => DemoCategory::class,
+                    'class' => ProjectCategory::class,
                     'enabled' => true,
                     'count' => 3,
                     'context' => 'Fictitious product categories.',
                     'relationships' => [],
                 ],
                 [
-                    'class' => DemoProduct::class,
+                    'class' => ProjectProduct::class,
                     'enabled' => true,
                     'count' => 8,
                     'context' => 'Fictitious retail products with plausible prices.',
                     'relationships' => [
-                        DemoProduct::class.'::category',
-                        DemoProduct::class.'::stocks',
-                        DemoProduct::class.'::tags',
+                        ProjectProduct::class.'::category',
                     ],
-                ],
-                [
-                    'class' => DemoStock::class,
-                    'enabled' => true,
-                    'count' => 8,
-                    'context' => 'Fictitious inventory quantities for generated products.',
-                    'relationships' => [],
-                ],
-                [
-                    'class' => DemoTag::class,
-                    'enabled' => true,
-                    'count' => 4,
-                    'context' => 'Fictitious product labels.',
-                    'relationships' => [],
                 ],
             ],
         ];
