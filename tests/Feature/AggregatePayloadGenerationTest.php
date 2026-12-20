@@ -641,6 +641,66 @@ class AggregatePayloadGenerationTest extends TestCase
         );
     }
 
+    public function test_it_retries_inventory_inconsistent_aggregate_generation_with_validation_feedback(): void
+    {
+        $aggregateAttempts = 0;
+
+        Http::fake(function (Request $request) use (&$aggregateAttempts) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+
+            if (isset($properties['sale_price'])) {
+                $records = [['name' => 'Cordless Drill', 'sale_price' => 89.50]];
+            } else {
+                $aggregateAttempts++;
+
+                $records = $aggregateAttempts === 1
+                    ? [
+                        ['reference' => 'ORDER-SALE-1', 'type' => 'SALE', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']]],
+                        ['reference' => 'ORDER-SALE-2', 'type' => 'SALE', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']]],
+                    ]
+                    : [
+                        ['reference' => 'ORDER-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 2, 'unit_price' => 29.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']]],
+                        ['reference' => 'ORDER-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']]],
+                    ];
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $profile = $this->profile();
+        $profile['models'][AggregateOrder::class]['count'] = 2;
+        $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
+
+        $orders = app(DataGenerationService::class)->generate(
+            $profile,
+            AggregateOrder::class,
+            ['aggregate_references' => ['lines' => ['product' => ['records' => $products]]]],
+        );
+
+        $this->assertCount(2, $orders);
+        $this->assertSame(2, $aggregateAttempts);
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'complete inventory ledger');
+        });
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'previous complete attempt was rejected by PHP inventory-balance validation')
+                && str_contains($prompt, 'Do not assume opening stock');
+        });
+    }
+
     public function test_it_rejects_sales_that_exceed_the_quantity_purchased_in_the_same_scenario(): void
     {
         Http::fake(function (Request $request) {
