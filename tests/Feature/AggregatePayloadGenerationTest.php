@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
+use Aguiar\LaravelAiDemoData\Exceptions\UnsafeCleanupException;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
-use Aguiar\LaravelAiDemoData\Exceptions\UnsafeCleanupException;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRunItem;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrder;
@@ -379,6 +379,7 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame(0, AggregateOrderLine::query()->count());
         $this->assertSame(0, AggregateStock::query()->count());
     }
+
     public function test_it_preserves_derived_rows_created_before_a_run_when_legacy_tracking_is_missing(): void
     {
         $now = now();
@@ -418,6 +419,11 @@ class AggregatePayloadGenerationTest extends TestCase
             'run_id' => $run->getKey(),
             'model_class' => AggregateProduct::class,
             'model_id' => (string) $product->getKey(),
+        ]);
+        DemoDataRunItem::query()->create([
+            'run_id' => $run->getKey(),
+            'model_class' => AggregateOrderLine::class,
+            'model_id' => '999999',
         ]);
 
         try {
