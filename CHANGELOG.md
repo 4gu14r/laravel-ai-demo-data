@@ -6,6 +6,8 @@ All notable changes to this project will be documented here.
 
 - Discover finite allowed values from PostgreSQL/SQLite CHECK constraints, PostgreSQL native enum types, MySQL/MariaDB CHECK constraints and native ENUM columns, and SQL Server CHECK constraints.
 - Statically discover conventional Factory enum selections through `fake()->randomElement(Enum::cases())` and `Enum::selectableValues()` without invoking application enum methods.
+- Discover backed enums named after a model and field in conventional sibling `Enums` namespaces, including fields whose Factory contains only a literal default and whose model has no Eloquent enum cast.
+- Infer bounded character-column maximum lengths and reject generated or fixed values that exceed them before persistence.
 - Intersect database restrictions, Factory-selected values, Eloquent backed-enum casts, and optional Factory field constraints before sending strict enums to Gemini and validating generated or fixed values before persistence. Composite and logical CHECK expressions are ignored rather than guessed.
 
 - Added read-only static discovery of conventional Eloquent observer registrations, lifecycle events, and direct model write effects so profiles can distinguish primary records from observer-derived records.
