@@ -23,7 +23,51 @@ The package also listens for Eloquent `created` events while a generation run is
 
 A model does not need AI-generated fields to use this path. If every factory attribute is excluded, non-scalar, or otherwise ineligible, the package calls the factory with an empty override array. The factory's defaults and callbacks still run; Gemini is not called for that model.
 
-## 2. When a Factory is not enough
+## 2. Automatically generated Eloquent aggregates
+
+The package can also create a conventional aggregate without an application-owned workflow when the existing Laravel structure provides enough deterministic evidence.
+
+This path is deliberately conservative. It requires:
+
+- A factory-backed parent model with a discovered `hasMany` relationship.
+- A child model with its own usable Factory that is identified as an aggregate child by the relationship or class naming convention (for example, `items()`, `lines()`, `details()`, or a child class ending in `Item` or `Line`).
+- Any non-parent `belongsTo` reference on the child must point to an enabled, factory-backed model with a stable string field such as `sku`, `code`, `reference`, `slug`, `name`, or `title`.
+
+The package adds the child Factory's eligible attributes as nested structured data in the parent's Gemini schema. It supplies the already generated catalog choices as an allowlist, then resolves the selected natural key to the real Eloquent foreign key during persistence. The child is created through its own Laravel Factory and the actual parent relationship, so normal callbacks, events, and observers still execute.
+
+For example, an `Order` model with `lines(): HasMany` and an `OrderLine` model with `product(): BelongsTo` can be generated as one parent payload with nested lines. The package does not generate the lines as separate top-level rows and does not ask Gemini to invent numeric database IDs.
+
+### Derived subtotals
+
+When there is exactly one discovered aggregate line collection and its Factory exposes numeric `quantity` and `unit_price` attributes, a conventional parent field named `subtotal` or `sub_total` is calculated by the package:
+
+`subtotal = sum(quantity × unit_price)`
+
+The value is calculated in integer cents after validating the nested items; it is not requested from Gemini and does not come from an unrelated Factory random value. Other totals, taxes, discounts, shipping, commissions, fees, and application-specific pricing formulas are not guessed. Use an application-owned workflow when those rules are involved.
+
+### Purchase, sale, and stock direction
+
+When the parent Factory exposes an unambiguous movement type/direction backed enum or allowed values, the package recognizes conventional purchase/inbound and sale/outbound meanings. It validates that line quantities are positive, checks that a generated unit price is not wildly disconnected from the related catalog price, and simulates the generated movement sequence before persistence. Incoming quantities are considered before outgoing quantities so generated sales cannot consume more than the quantity available in that generated scenario.
+
+When the child Factory exposes a conventional backed enum for `direction` with values such as `IN` and `OUT`, that line direction can also describe adjustments whose parent type alone does not say whether stock is added or removed. Observer-derived stock models remain excluded from direct generation; the application observer updates them through the normal Eloquent lifecycle when the aggregate is persisted.
+
+The balance simulation starts from zero for the generated scenario. It does not infer arbitrary pre-existing inventory balances or business-specific adjustment semantics. When a project has starting inventory, reservations, transfers, returns with special rules, bundles, weighted units, or other domain behavior that cannot be established from the inspected structure, use an application-owned workflow rather than relying on a guessed rule.
+
+The default nested line range is one to five items. These limits and the price sanity threshold can be adjusted in the consuming application's `config/demo-data.php`:
+
+~~~php
+'generation' => [
+    'aggregate_min_items' => 1,
+    'aggregate_max_items' => 5,
+    'aggregate_price_sanity_ratio' => 10,
+],
+~~~
+
+Equivalent environment variables are `DEMO_DATA_AGGREGATE_MIN_ITEMS`, `DEMO_DATA_AGGREGATE_MAX_ITEMS`, and `DEMO_DATA_AGGREGATE_PRICE_SANITY_RATIO`.
+
+The aggregate validator runs before the persistence transaction. A failed reference, invalid subtotal input, incoherent price, or impossible generated stock sequence stops the run before domain records are written. The same validation is used by the dry-run generation path.
+
+## 3. When a Factory is not enough
 
 Some data is not a single model row. Consider an order:
 
@@ -38,7 +82,7 @@ Those rules may live in services and builders rather than in a factory. Creating
 
 For this case, the factory implements `ProvidesDemoDataPayload`. It declares the additional structured values Gemini must provide and identifies an application-owned `DemoDataWorkflow`.
 
-## 3. Declare structured inputs on the factory
+## 4. Declare structured inputs on the factory
 
 Example factory:
 
@@ -193,7 +237,7 @@ The package converts the factory-owned schema to Gemini's structured response sc
 
 The schema describes fictitious demo inputs. Never request real credentials, payment data, personal details, or other sensitive values.
 
-## 4. Implement the application workflow
+## 5. Implement the application workflow
 
 The workflow belongs to the Laravel application, not to this package. Its job is to call the same services, builders, actions, and domain APIs the application uses during normal operation.
 
@@ -246,7 +290,7 @@ The method signature is deliberately small:
 
 Laravel's container resolves the workflow, so constructor dependencies can use normal dependency injection.
 
-## 5. Use the run context for tracking and restoration
+## 6. Use the run context for tracking and restoration
 
 All Eloquent models created during `persist()` are automatically tracked while the run is active, including records created indirectly by callbacks, observers, and services. The models must use the same database connection as the run.
 
@@ -299,7 +343,7 @@ $context->trackRelation($order, 'tags', $tag);
 
 The owner must be a model created and tracked by the current run. The related model may be an existing row. Cleanup detaches only that recorded link.
 
-## 6. How cleanup works
+## 7. How cleanup works
 
 When you run:
 
@@ -317,7 +361,7 @@ The package:
 
 Workflow cleanup runs inside the same database transaction as the tracked-row deletion. If a workflow cannot restore its previous state or a foreign-key safety check fails, the transaction is rolled back.
 
-## 7. Configure discovery and generation
+## 8. Configure discovery and generation
 
 Run:
 
@@ -335,7 +379,7 @@ Models without a usable factory are omitted from the active configuration and sh
 
 Review the counts before generating. Set `enabled => false` or `count => 0` to skip a model without deleting its configuration. Run `php artisan demo-data:validate-profile` before generation.
 
-## 8. Boundaries and safety
+## 9. Boundaries and safety
 
 The profile configurator now performs a limited static scan of conventional Laravel observer registrations and direct Eloquent model write calls. This helps identify records that are created or updated as side effects, and reports models reached through aggregate hasOne/hasMany relationships, even when the child also has its own Factory. It never invokes those observers or executes the application's services during discovery. This scan is evidence for safer profile selection, not a complete reconstruction of every business workflow.
 
