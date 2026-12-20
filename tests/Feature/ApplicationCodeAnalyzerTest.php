@@ -48,6 +48,12 @@ class CheckoutService
     {
         $order->save();
     }
+
+    public function createFrom(array $payload): void
+    {
+        $name = trim($payload['name']);
+        Order::create(['name' => $name]);
+    }
 }
 PHP);
 
@@ -100,6 +106,10 @@ PHP);
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\CheckoutService::normalize', 'method_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Models\\Order::query', 'static_call'));
             $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::checkout', 'App\\Services\\PaymentGateway', 'construction'));
+            $method = $graph['symbols']['App\\Services\\CheckoutService']['methods']['createFrom'];
+            $this->assertSame(['name'], $method['parameters'][0]['array_keys']);
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createFrom', 'trim', 'function_call'));
+            $this->assertTrue($this->hasEdge($edges, 'App\\Services\\CheckoutService::createFrom', 'App\\Models\\Order::create', 'static_call'));
             $this->assertFileDoesNotExist($marker);
         } finally {
             File::deleteDirectory($root);
