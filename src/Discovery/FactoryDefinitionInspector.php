@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Discovery;
 
 use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
-use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataFieldConstraints;
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use BackedEnum;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -199,8 +199,8 @@ class FactoryDefinitionInspector
                 // factory-managed values, not scalar content for Gemini to invent.
                 if ($sample !== null
                     && ! is_scalar($sample)
-                    && ! $sample instanceof DateTimeInterface
-                    && ! $sample instanceof BackedEnum) {
+                    && ! ($sample instanceof DateTimeInterface)
+                    && ! ($sample instanceof BackedEnum)) {
                     $skipped[$name] = 'non-scalar factory value; left to Laravel';
                     continue;
                 }
