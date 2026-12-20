@@ -265,6 +265,7 @@ class AggregatePayloadGenerationTest extends TestCase
                     'lines' => [[
                         'quantity' => 1,
                         'unit_price' => 30.00,
+                        'direction' => 'IN',
                         'product_reference' => 'Unknown Product',
                     ]],
                 ]];
@@ -280,6 +281,7 @@ class AggregatePayloadGenerationTest extends TestCase
         });
 
         $profile = $this->profile();
+        $profile['models'][AggregateOrder::class]['count'] = 1;
         $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
 
         $this->expectException(InvalidArgumentException::class);
@@ -307,14 +309,15 @@ class AggregatePayloadGenerationTest extends TestCase
             $records = isset($properties['sale_price'])
                 ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
                 : [
-                    ['reference' => 'ORDER-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'product_reference' => 'Cordless Drill']]],
-                    ['reference' => 'ORDER-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 2, 'unit_price' => 29.50, 'product_reference' => 'Cordless Drill']]],
+                    ['reference' => 'ORDER-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']]],
+                    ['reference' => 'ORDER-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 2, 'unit_price' => 29.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']]],
                 ];
 
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR)]]]]]]);
         });
 
         $profile = $this->profile();
+        $profile['models'][AggregateOrder::class]['count'] = 2;
         $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
 
         $this->expectException(InvalidArgumentException::class);
@@ -332,14 +335,15 @@ class AggregatePayloadGenerationTest extends TestCase
             $records = isset($properties['sale_price'])
                 ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
                 : [
-                    ['reference' => 'ORDER-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'product_reference' => 'Cordless Drill']]],
-                    ['reference' => 'ORDER-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 2, 'unit_price' => 1250.00, 'product_reference' => 'Cordless Drill']]],
+                    ['reference' => 'ORDER-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']]],
+                    ['reference' => 'ORDER-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 2, 'unit_price' => 1250.00, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']]],
                 ];
 
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR)]]]]]]);
         });
 
         $profile = $this->profile();
+        $profile['models'][AggregateOrder::class]['count'] = 2;
         $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
 
         $this->expectException(InvalidArgumentException::class);
