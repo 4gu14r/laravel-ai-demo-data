@@ -391,9 +391,11 @@ class ApplicationOperationSafetyInspector
 
     private function verifiedRelationshipCall(array $call, array $methodMetadata, array $models): ?array
     {
-        if (! in_array(strtolower((string) ($call['method'] ?? '')), [
+        $callMethod = strtolower((string) ($call['method'] ?? ''));
+
+        if (! in_array($callMethod, [
             'create', 'createmany', 'firstorcreate', 'updateorcreate', 'save', 'savemany',
-            'associate', 'dissociate', 'get', 'first', 'exists', 'where', 'wherein',
+            'associate', 'dissociate', 'delete', 'get', 'first', 'exists', 'where', 'wherein',
         ], true)) {
             return null;
         }
@@ -456,10 +458,18 @@ class ApplicationOperationSafetyInspector
             $currentClass = $finalRelatedModel;
         }
 
-        $callMethod = strtolower((string) ($call['method'] ?? ''));
         if (in_array($callMethod, ['associate', 'dissociate'], true)) {
             return $finalRelationType === 'belongs_to'
                 ? ['related_model' => $finalRelatedModel, 'writes' => false]
+                : null;
+        }
+
+        // Relationship deletes are permitted only for parent-owned one-to-one
+        // and one-to-many relations. Keep direct model deletes and many-to-many
+        // deletes blocked by the global destructive-operation guard.
+        if ($callMethod === 'delete') {
+            return in_array($finalRelationType, ['has_one', 'has_many', 'morph_one', 'morph_many'], true)
+                ? ['related_model' => $finalRelatedModel, 'writes' => true]
                 : null;
         }
 
