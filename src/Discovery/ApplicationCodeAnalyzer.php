@@ -71,7 +71,7 @@ class ApplicationCodeAnalyzer
                         continue;
                     }
 
-                    $className = $this->resolvedClassLikeName($classNode);
+                    $className = $this->resolvedClassLikeName($classNode, $this->namespaceForLine($nodes, $classNode->getStartLine()));
 
                     if ($className === null) {
                         continue;
@@ -358,7 +358,7 @@ class ApplicationCodeAnalyzer
         return $receiver::class;
     }
 
-    private function resolvedClassLikeName(ClassLike $class): ?string
+    private function resolvedClassLikeName(ClassLike $class, string $namespace): ?string
     {
         $name = $class->getAttribute('namespacedName');
 
@@ -366,7 +366,28 @@ class ApplicationCodeAnalyzer
             return $name->toString();
         }
 
-        return is_string($name) && $name !== '' ? ltrim($name, '\\') : null;
+        if (is_string($name) && $name !== '') {
+            return ltrim($name, '\\');
+        }
+
+        if (! property_exists($class, 'name') || $class->name === null) {
+            return null;
+        }
+
+        return trim($namespace.'\\'.$class->name->toString(), '\\');
+    }
+
+    private function namespaceForLine(array $nodes, int $line): string
+    {
+        foreach ($nodes as $node) {
+            if ($node instanceof Node\\Stmt\\Namespace_
+                && $line >= $node->getStartLine()
+                && $line <= $node->getEndLine()) {
+                return $node->name?->toString() ?? '';
+            }
+        }
+
+        return '';
     }
 
     private function nameToString(Node $node): ?string
