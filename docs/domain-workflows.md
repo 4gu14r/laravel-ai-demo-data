@@ -105,6 +105,22 @@ class OrderFactory extends Factory implements ProvidesDemoDataPayload
 
 The normal `definition()` remains the source of truth for real model columns such as `reference` and `status`.
 
+A backed-enum Eloquent cast is discovered automatically and becomes an exact `enum` in Gemini's structured response schema. The generated value is checked against the same allowlist before persistence.
+
+Factories can also implement `ProvidesDemoDataFieldConstraints` to narrow enum values or keep calculated fields out of AI generation:
+
+~~~php
+public function demoDataFieldConstraints(): array
+{
+    return [
+        'type' => ['allowed_values' => ['PURCHASE', 'SALE']],
+        'subtotal' => ['generated' => false],
+    ];
+}
+~~~
+
+Explicit values are intersected with a PHP backed enum's cases; a factory cannot widen the enum. Fields marked `generated => false` remain Factory/application-owned and are never included in the AI response schema.
+
 The extra `items` payload is different: it is not a database column on the order header. It is structured input for the application's workflow. Supported payload types are:
 
 | Type | Meaning |
