@@ -700,18 +700,75 @@ class ApplicationOperationSafetyInspector
             return null;
         }
 
-        $declaringClass = $scopeMethod->getDeclaringClass()->getName();
         $methodName = $scopeMethod->getName();
-        $metadata = $symbols[$declaringClass]['methods'][$methodName] ?? null;
-        $sourceFile = is_array($symbols[$declaringClass] ?? null)
-            ? str_replace('\\', '/', (string) ($symbols[$declaringClass]['file'] ?? ''))
-            : '';
+        $visited = [];
+        $sourceSymbol = $this->findApplicationMethodSymbol(
+            $scopeMethod->getDeclaringClass()->getName(),
+            $methodName,
+            $symbols,
+            $visited,
+        );
 
-        if (! is_array($metadata) || ! str_starts_with($sourceFile, 'app/')) {
+        if ($sourceSymbol === null) {
+            $visited = [];
+            $sourceSymbol = $this->findApplicationMethodSymbol(
+                $modelClass,
+                $methodName,
+                $symbols,
+                $visited,
+            );
+        }
+
+        return $sourceSymbol;
+    }
+
+    /**
+     * Locate a method in application source symbols, following discovered
+     * traits and application parent classes. This covers scopes composed into
+     * models without trusting framework or vendor implementations.
+     *
+     * @param array<string, mixed> $symbols
+     * @param array<string, bool> $visited
+     */
+    private function findApplicationMethodSymbol(
+        string $class,
+        string $method,
+        array $symbols,
+        array &$visited,
+    ): ?string {
+        if (isset($visited[$class])) {
             return null;
         }
 
-        return $declaringClass.'::'.$methodName;
+        $visited[$class] = true;
+        $symbol = $symbols[$class] ?? null;
+
+        if (! is_array($symbol)) {
+            return null;
+        }
+
+        $sourceFile = str_replace('\\', '/', (string) ($symbol['file'] ?? ''));
+        if (isset($symbol['methods'][$method]) && str_starts_with($sourceFile, 'app/')) {
+            return $class.'::'.$method;
+        }
+
+        foreach (($symbol['traits'] ?? []) as $trait) {
+            if (! is_string($trait)) {
+                continue;
+            }
+
+            $found = $this->findApplicationMethodSymbol($trait, $method, $symbols, $visited);
+            if ($found !== null) {
+                return $found;
+            }
+        }
+
+        $parent = $symbol['extends'] ?? null;
+        if (is_string($parent)) {
+            return $this->findApplicationMethodSymbol($parent, $method, $symbols, $visited);
+        }
+
+        return null;
     }
 
     /**
