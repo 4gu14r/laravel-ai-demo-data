@@ -12,7 +12,7 @@ class Product extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['category_id', 'name', 'type'];
+    protected $fillable = ['category_id', 'name', 'type', 'direction'];
 
     public function category(): BelongsTo
     {
