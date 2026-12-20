@@ -129,18 +129,13 @@ class FactoryAllowedValuesInspector
         $expression = trim($expression);
 
         if (preg_match('/^(\\\\)?([A-Za-z_][A-Za-z0-9_\\\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*->\s*value$/', $expression, $match) === 1) {
-            $resolvedClass = $this->resolveClass($match[2], $namespace, $imports);
+            $className = ($match[1] ?? '') === '\\' ? '\\'.$match[2] : $match[2];
+            $resolvedClass = $this->resolveClass($className, $namespace, $imports);
             $case = constant($resolvedClass.'::'.$match[3]);
 
             return $case instanceof BackedEnum ? $case->value : null;
         }
 
-        if (preg_match('/^\\?([A-Za-z_][A-Za-z0-9_\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*->\s*value$/', $expression, $match) === 1) {
-            $resolvedClass = $this->resolveClass($match[1], $namespace, $imports);
-            $case = constant($resolvedClass.'::'.$match[2]);
-
-            return $case instanceof BackedEnum ? $case->value : null;
-        }
 
         if (preg_match("/^'((?:\\\\\\\\.|[^'])*)'$/s", $expression, $match) === 1) {
             return str_replace(["\\\\'", "\\\\\\\\"], ["'", "\\\\"], $match[1]);
