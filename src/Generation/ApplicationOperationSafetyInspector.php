@@ -207,7 +207,11 @@ class ApplicationOperationSafetyInspector
                     continue;
                 }
 
-                throw new InvalidArgumentException("The call chain for {$symbol} contains an unresolved dynamic call; automatic execution was blocked.");
+                $receiver = is_string($call['receiver'] ?? null) ? $call['receiver'] : 'unknown receiver';
+                $methodName = is_string($call['method'] ?? null) ? $call['method'] : 'unknown method';
+                $line = isset($call['line']) ? ' at line '.(int) $call['line'] : '';
+
+                throw new InvalidArgumentException("The call chain for {$symbol} contains an unresolved dynamic call {$receiver}->{$methodName}(){$line}; automatic execution was blocked.");
             }
 
             if (($kind ?? null) === 'construction') {
