@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
+use Aguiar\LaravelAiDemoData\Support\DemoDataWorkflowInspector;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoOrder;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoOrderItem;
@@ -95,6 +96,12 @@ class DemoDataWorkflowTest extends TestCase
     {
         $this->assertTrue(DemoDataWorkflowInspector::supports(ConventionDemoWorkflow::class));
         $this->assertFalse(DemoDataWorkflowInspector::supports(\\Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\ConventionDemoInvalidWorkflow::class));
+    }
+
+    public function test_interface_free_workflow_convention_validates_runtime_parameter_types(): void
+    {
+        $this->assertTrue(DemoDataWorkflowInspector::supports(ConventionDemoWorkflow::class));
+        $this->assertFalse(DemoDataWorkflowInspector::supports(ConventionDemoInvalidWorkflow::class));
     }
 
     public function test_factory_declared_nested_payload_runs_the_application_workflow_and_is_fully_tracked_for_cleanup(): void
