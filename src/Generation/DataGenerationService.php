@@ -122,7 +122,10 @@ class DataGenerationService
         foreach ($fields as $name => $definition) {
             $properties[$name] = $this->buildStructuredProperty([
                 'type' => $definition['type'],
-                'description' => $definition['description'] ?? '',
+                'description' => trim(
+                    (string) ($definition['description'] ?? '')
+                    .(isset($definition['max_length']) ? " Maximum length: {$definition['max_length']} characters." : ''),
+                ),
                 ...(! empty($definition['allowed_values']) ? ['allowed_values' => $definition['allowed_values']] : []),
             ], (string) $name);
             $required[] = $name;
