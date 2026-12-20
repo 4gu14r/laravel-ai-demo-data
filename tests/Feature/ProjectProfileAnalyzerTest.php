@@ -1,0 +1,236 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Tests\Feature;
+
+use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
+use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject\ProjectCategory;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject\ProjectProduct;
+use Aguiar\LaravelAiDemoData\Tests\TestCase;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
+
+class ProjectProfileAnalyzerTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        class_exists(ProjectProduct::class);
+
+        config()->set('database.default', 'sqlite');
+        config()->set('database.connections.sqlite', [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+            'foreign_key_constraints' => true,
+        ]);
+        DB::purge('sqlite');
+
+        $schema = Schema::connection('sqlite');
+
+        $schema->create('ai_project_categories', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->foreignId('parent_id')->nullable()->constrained('ai_project_categories');
+        });
+
+        $schema->create('ai_project_products', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->string('email')->nullable();
+            $table->string('password')->nullable();
+            $table->foreignId('category_id')->nullable()->constrained('ai_project_categories');
+            $table->decimal('sale_price', 10, 2)->default(0);
+        });
+    }
+
+    public function test_it_uses_gemini_to_create_a_valid_profile_from_existing_project_metadata(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($this->discover());
+        $profile = $result['profile'];
+
+        $this->assertSame('A fictitious Brazilian retail catalog.', $profile['context']);
+        $this->assertTrue($profile['models'][ProjectCategory::class]['enabled']);
+        $this->assertSame(3, $profile['models'][ProjectCategory::class]['count']);
+        $this->assertTrue($profile['models'][ProjectProduct::class]['enabled']);
+        $this->assertSame(8, $profile['models'][ProjectProduct::class]['count']);
+        $this->assertSame('generated', $profile['models'][ProjectProduct::class]['relationships']['category']['strategy']);
+        $this->assertArrayNotHasKey('fields', $profile['models'][ProjectProduct::class]);
+        $this->assertSame(1, $result['relationship_count']);
+        $this->assertSame([], $result['warnings']);
+
+        $order = app(ProfileManager::class)->validate($profile);
+        $this->assertSame(
+            [ProjectCategory::class, ProjectProduct::class],
+            $order,
+        );
+        $this->assertSame(0, DB::connection('sqlite')->table('ai_project_products')->count());
+        $this->assertSame(0, DB::connection('sqlite')->table('ai_project_categories')->count());
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'sale_price')
+                && str_contains($prompt, ProjectProduct::class)
+                && ! str_contains($prompt, '"email"')
+                && ! str_contains($prompt, '"password"');
+        });
+    }
+
+    public function test_configure_command_writes_the_validated_profile_file(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+
+        $output = sys_get_temp_dir().'/demo-data-profile-'.bin2hex(random_bytes(8)).'.php';
+
+        try {
+            $this->artisan('demo-data:configure', [
+                '--path' => dirname(__DIR__).'/Fixtures/AIProject',
+                '--namespace' => 'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\AIProject',
+                '--output' => $output,
+            ])->assertExitCode(0);
+
+            $this->assertFileExists($output);
+
+            $profile = require $output;
+            $this->assertSame('A fictitious Brazilian retail catalog.', $profile['context']);
+            $this->assertSame(8, $profile['models'][ProjectProduct::class]['count']);
+        } finally {
+            if (is_file($output)) {
+                unlink($output);
+            }
+        }
+    }
+
+    public function test_it_rejects_self_referential_relationships_from_gemini(): void
+    {
+        $recommendation = $this->validRecommendation();
+        $recommendation['models'][0]['relationships'] = [ProjectCategory::class.'::parent'];
+
+        $this->fakeGemini($recommendation);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('unknown or duplicate relationship');
+
+        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+    }
+
+    public function test_it_rejects_models_outside_the_discovered_allowlist(): void
+    {
+        $recommendation = $this->validRecommendation();
+        $recommendation['models'][0]['class'] = 'App\\Models\\NotDiscovered';
+
+        $this->fakeGemini($recommendation);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('outside the discovered factory allowlist');
+
+        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+    }
+
+    public function test_it_rejects_a_relationship_when_its_target_model_is_disabled(): void
+    {
+        $recommendation = $this->validRecommendation();
+
+        foreach ($recommendation['models'] as &$model) {
+            if ($model['class'] === ProjectCategory::class) {
+                $model['enabled'] = false;
+                $model['count'] = 0;
+            }
+        }
+        unset($model);
+
+        $this->fakeGemini($recommendation);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('target model is disabled');
+
+        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+    }
+
+    public function test_it_rejects_incomplete_recommendations_before_a_profile_can_be_written(): void
+    {
+        $recommendation = $this->validRecommendation();
+        array_pop($recommendation['models']);
+
+        $this->fakeGemini($recommendation);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('exactly one recommendation for every discovered factory-backed model');
+
+        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function discover(): array
+    {
+        return app(ModelDiscovery::class)->discover(
+            dirname(__DIR__).'/Fixtures/AIProject',
+            'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\AIProject',
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validRecommendation(): array
+    {
+        return [
+            'project_context' => 'A fictitious Brazilian retail catalog.',
+            'models' => [
+                [
+                    'class' => ProjectCategory::class,
+                    'enabled' => true,
+                    'count' => 3,
+                    'context' => 'Fictitious product categories.',
+                    'relationships' => [],
+                ],
+                [
+                    'class' => ProjectProduct::class,
+                    'enabled' => true,
+                    'count' => 8,
+                    'context' => 'Fictitious retail products with plausible prices.',
+                    'relationships' => [
+                        ProjectProduct::class.'::category',
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $recommendation
+     */
+    private function fakeGemini(array $recommendation): void
+    {
+        config()->set('demo-data.gemini.api_key', 'test-gemini-key');
+        config()->set('demo-data.gemini.model', 'gemini-3.8-flash');
+        config()->set('demo-data.generation.max_retries', 0);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'modelVersion' => 'gemini-3.8-flash',
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => [
+                        'parts' => [[
+                            'text' => json_encode($recommendation, JSON_THROW_ON_ERROR),
+                        ]],
+                    ],
+                ]],
+            ]),
+        ]);
+    }
+}

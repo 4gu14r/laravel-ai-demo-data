@@ -83,8 +83,8 @@ class ProfileManager
                 ." |--------------------------------------------------------------------------\n"
                 ." | Discovered models without a usable Laravel factory\n"
                 ." |--------------------------------------------------------------------------\n"
-                ." | These entries are comments, not active configuration. Add a Laravel\n"
-                ." | factory before enabling them. Discovery never writes or expands data.\n"
+                ." | These entries are comments, not active configuration. A usable Laravel\n"
+                ." | factory is required before the package can generate these models.\n"
                 ." */\n\n";
 
             foreach ($withoutFactory as $class => $reason) {
@@ -99,10 +99,9 @@ class ProfileManager
         }
 
         return "<?php\n\ndeclare(strict_types=1);\n\n"
-            ."// Every discovered model with a usable Laravel factory is enabled.\n"
-            ."// Review the count before generating records; the default is one record per model.\n"
-            ."// Set enabled to false to keep a model in this file without generating it.\n"
-            ."// Gemini reads eligible attributes from the factory definition; no fields list is needed.\n\n"
+            ."// Review model selection, counts, and relationships before generating records.\n"
+            ."// Eligible attributes are inferred from existing Laravel Factory definitions.\n"
+            ."// No hand-maintained field list is required.\n\n"
             .$comments
             ."return ".var_export($profile, true).";\n";
     }

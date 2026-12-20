@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
+use Illuminate\Support\Facades\Artisan;
 
 class ServiceProviderTest extends TestCase
 {
@@ -14,6 +15,11 @@ class ServiceProviderTest extends TestCase
         $this->assertSame('gemini-3.8-flash', config('demo-data.gemini.model'));
         $this->assertSame(['local', 'testing'], config('demo-data.safety.allowed_environments'));
         $this->assertFalse(config('demo-data.seeding.enabled'));
+    }
+
+    public function test_ai_assisted_configuration_command_is_registered(): void
+    {
+        $this->assertArrayHasKey('demo-data:configure', Artisan::all());
     }
 
     public function test_package_configuration_can_be_published(): void
