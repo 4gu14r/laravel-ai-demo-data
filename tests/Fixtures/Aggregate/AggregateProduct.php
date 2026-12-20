@@ -25,6 +25,12 @@ class AggregateProduct extends Model
     }
 }
 
+enum AggregateOrderType: string
+{
+    case PURCHASE = 'PURCHASE';
+    case SALE = 'SALE';
+}
+
 class AggregateOrder extends Model
 {
     use HasFactory;
@@ -33,6 +39,7 @@ class AggregateOrder extends Model
     protected $table = 'aggregate_orders';
     public $timestamps = false;
     protected $guarded = [];
+    protected $casts = ['type' => AggregateOrderType::class];
 
     protected static function newFactory(): Factory
     {
@@ -91,6 +98,7 @@ class AggregateOrderFactory extends Factory
     {
         return [
             'reference' => fake()->unique()->bothify('ORDER-####'),
+            'type' => fake()->randomElement(AggregateOrderType::cases()),
             'subtotal' => fake()->randomFloat(2, 1, 1000),
         ];
     }
