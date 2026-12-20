@@ -5,11 +5,31 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCustomMethodProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoStock;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use InvalidArgumentException;
 
 class ApplicationOperationSafetyInspectorTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Model discovery loads consumer models before safety inspection. Mirror
+        // that here so reflection can verify inherited Laravel implementations.
+        class_exists(DemoProduct::class);
+
+        if (! class_exists('App\\Models\\Product', false)) {
+            class_alias(DemoProduct::class, 'App\\Models\\Product');
+        }
+
+        if (! class_exists('App\\Models\\Stock', false)) {
+            class_alias(DemoStock::class, 'App\\Models\\Stock');
+        }
+    }
+
     public function test_it_allows_a_source_verified_factory_replacement_through_eloquent(): void
     {
         $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
@@ -38,6 +58,89 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         );
 
         $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_resolves_framework_owned_inherited_eloquent_methods_without_a_per_method_allowlist(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [
+                            [
+                                'to' => DemoProduct::class.'::all',
+                                'method' => 'all',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                            ],
+                            [
+                                'to' => DemoProduct::class.'::where',
+                                'method' => 'where',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                            ],
+                            [
+                                'to' => DemoProduct::class.'::first',
+                                'method' => 'first',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                            ],
+                            [
+                                'to' => DemoProduct::class.'::firstOrCreate',
+                                'method' => 'firstOrCreate',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoProduct::class => []],
+        );
+
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_does_not_trust_an_application_defined_method_just_because_it_uses_an_eloquent_name(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => DemoCustomMethodProduct::class.'::firstOrCreate',
+                            'method' => 'firstOrCreate',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('unverified dependency');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoCustomMethodProduct::class => []],
+        );
     }
 
     public function test_it_allows_the_verified_laravel_redirect_helper_chain(): void
@@ -415,6 +518,53 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
                 'file' => 'app/Models/Product.php',
                 'methods' => [
                     'create' => [
+                        'visibility' => 'public',
+                        'static' => true,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Support\\Facades\\Mail::send',
+                            'method' => 'send',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('blocked side effect');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+    }
+
+    public function test_it_inspects_an_application_override_of_a_framework_model_method(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Product::all',
+                            'method' => 'all',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            'App\\Models\\Product' => [
+                'file' => 'app/Models/Product.php',
+                'methods' => [
+                    'all' => [
                         'visibility' => 'public',
                         'static' => true,
                         'calls' => [[

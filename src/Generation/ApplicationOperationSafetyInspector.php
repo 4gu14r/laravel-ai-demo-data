@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use InvalidArgumentException;
+use ReflectionClass;
+use ReflectionMethod;
 
 /**
  * Verifies source-grounded operations and their statically visible dependency
@@ -13,7 +18,10 @@ use InvalidArgumentException;
 class ApplicationOperationSafetyInspector
 {
     private const FORBIDDEN_METHODS = [
-        'delete', 'deletequietly', 'forcedelete', 'truncate', 'drop', 'dropifexists',
+        'delete', 'deletequietly', 'forcedelete', 'forcedeletequietly',
+        'destroy', 'forcedestroy', 'truncate', 'drop', 'dropifexists',
+        'restore', 'restorequietly', 'push', 'pushquietly',
+        'savequietly', 'updatequietly', 'incrementquietly', 'decrementquietly', 'touchquietly',
         'dispatch', 'dispatchsync', 'dispatchafterresponse', 'notify',
         'charge', 'pay', 'refund', 'capture', 'authorize', 'void',
         'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen',
@@ -21,19 +29,13 @@ class ApplicationOperationSafetyInspector
         'putfile', 'putfileas', 'attach', 'sync', 'syncwithoutdetaching', 'detach',
     ];
 
-    private const SAFE_MODEL_STATIC_METHODS = [
-        'query', 'newquery', 'newquerywithoutscopes', 'with', 'withcount',
-        'where', 'orwhere', 'wherein', 'wherehas', 'orderby', 'orderbydesc',
-        'find', 'findorfail', 'first', 'firstorfail', 'firstwhere',
-        'create', 'createmany', 'firstorcreate', 'updateorcreate',
-    ];
-
-    private const SAFE_MODEL_INSTANCE_METHODS = [
-        'save', 'update', 'fill', 'refresh', 'fresh', 'load', 'loadmissing',
-        'setattribute', 'getattribute', 'getkey', 'getkeyname', 'gettable',
-        'getconnection', 'getconnectionname', 'getmorphclass', 'relationloaded',
-        'unsetrelation', 'setrelation', 'touch', 'increment', 'decrement',
-        'hasone', 'hasmany', 'belongsto', 'belongstomany', 'morphone', 'morphmany', 'morphto',
+    /**
+     * Query-builder writes are not accepted through a model's magic proxy.
+     * Use explicit model persistence APIs so observer effects can be inspected.
+     */
+    private const FORBIDDEN_QUERY_BUILDER_METHODS = [
+        'insert', 'insertgetid', 'insertorignore', 'insertusing',
+        'update', 'updateorinsert', 'upsert', 'increment', 'decrement',
     ];
 
     private const SAFE_FRAMEWORK_CLASSES = [
@@ -172,7 +174,7 @@ class ApplicationOperationSafetyInspector
         $methodMetadata = is_array($classMetadata) ? ($classMetadata['methods'][$method] ?? null) : null;
 
         if (! is_array($methodMetadata)) {
-            if ($this->isModelClass($class, $models) && $this->isSafeModelCall($method)) {
+            if ($this->isModelClass($class, $models) && $this->isSafeModelCall($class, $method)) {
                 $this->inspectModelObservers($class, $method, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
                 return;
@@ -272,7 +274,7 @@ class ApplicationOperationSafetyInspector
 
                 if (! $hasApplicationOverride
                     && $this->isModelClass($targetClass, $models)
-                    && $this->isSafeModelCall($targetMethod)) {
+                    && $this->isSafeModelCall($targetClass, $targetMethod)) {
                     $this->inspectModelObservers($targetClass, $targetMethod, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
                     continue;
@@ -286,7 +288,7 @@ class ApplicationOperationSafetyInspector
                 continue;
             }
 
-            if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetMethod)) {
+            if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetClass, $targetMethod)) {
                 $this->inspectModelObservers($targetClass, $targetMethod, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
                 continue;
@@ -634,11 +636,112 @@ class ApplicationOperationSafetyInspector
         return isset($models[$class]);
     }
 
-    private function isSafeModelCall(string $method): bool
+    /**
+     * Resolve Eloquent APIs from the installed framework instead of maintaining
+     * a per-method list for methods inherited by every application model.
+     *
+     * Application overrides and custom traits are not trusted here: their source
+     * file is outside Laravel's Eloquent implementation directory and must be
+     * inspected through the application source graph.
+     */
+    private function isSafeModelCall(string $modelClass, string $method): bool
     {
         $method = strtolower($method);
 
-        return in_array($method, self::SAFE_MODEL_STATIC_METHODS, true)
-            || in_array($method, self::SAFE_MODEL_INSTANCE_METHODS, true);
+        if (in_array($method, self::FORBIDDEN_METHODS, true)) {
+            return false;
+        }
+
+        if ($this->isFrameworkEloquentMethod($modelClass, $method)) {
+            return true;
+        }
+
+        // Unknown dynamic methods (including application local scopes) are
+        // not guessed. Only concrete methods whose source belongs to Laravel's
+        // Eloquent or query-builder implementation are trusted.
+        return false;
+    }
+
+    private function isFrameworkEloquentMethod(string $modelClass, string $method): bool
+    {
+        if (! class_exists($modelClass) || ! is_subclass_of($modelClass, Model::class)) {
+            return false;
+        }
+
+        // A concrete application method or custom trait must remain source-
+        // inspected even when Laravel also exposes a method with the same name.
+        if (method_exists($modelClass, $method)) {
+            return $this->isLaravelEloquentImplementation(
+                new ReflectionMethod($modelClass, $method),
+            );
+        }
+
+        // Eloquent forwards some calls from models to its own Builder. Resolve
+        // concrete Builder APIs the same way, without guessing unknown scopes.
+        if (method_exists(EloquentBuilder::class, $method)) {
+            return $this->isLaravelEloquentImplementation(
+                new ReflectionMethod(EloquentBuilder::class, $method),
+            );
+        }
+
+        // Remaining standard query methods are forwarded to the base query
+        // builder. Resolve them from the installed framework instead of keeping
+        // a growing list of names. Query-builder writes stay explicitly denied.
+        if (method_exists(QueryBuilder::class, $method)) {
+            if (in_array($method, self::FORBIDDEN_QUERY_BUILDER_METHODS, true)) {
+                return false;
+            }
+
+            return $this->isLaravelQueryBuilderImplementation(
+                new ReflectionMethod(QueryBuilder::class, $method),
+            );
+        }
+
+        return false;
+    }
+
+    private function isLaravelEloquentImplementation(ReflectionMethod $method): bool
+    {
+        $modelFile = (new ReflectionClass(Model::class))->getFileName();
+
+        if (! is_string($modelFile)) {
+            return false;
+        }
+
+        // Eloquent uses framework traits shared from Illuminate/Database/Concerns,
+        // so validate against the database component root, not only Eloquent/.
+        return $this->isFrameworkImplementation($method, dirname(dirname($modelFile)));
+    }
+
+    private function isLaravelQueryBuilderImplementation(ReflectionMethod $method): bool
+    {
+        $queryBuilderFile = (new ReflectionClass(QueryBuilder::class))->getFileName();
+
+        if (! is_string($queryBuilderFile)) {
+            return false;
+        }
+
+        return $this->isFrameworkImplementation($method, dirname($queryBuilderFile));
+    }
+
+    private function isFrameworkImplementation(ReflectionMethod $method, string $frameworkDirectory): bool
+    {
+        $methodFile = $method->getFileName();
+
+        if (! is_string($methodFile)) {
+            return false;
+        }
+
+        $frameworkDirectory = realpath($frameworkDirectory);
+        $implementationFile = realpath($methodFile);
+
+        if ($frameworkDirectory === false || $implementationFile === false) {
+            return false;
+        }
+
+        return str_starts_with(
+            $implementationFile,
+            rtrim($frameworkDirectory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR,
+        );
     }
 }
