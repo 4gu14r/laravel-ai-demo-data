@@ -236,6 +236,8 @@ class DemoDataPersister
 
         $profile['workflow_analysis'] = $analysis;
         $derivedModels = $analysis['derived_models'] ?? [];
+        $aggregateChildren = $analysis['aggregate_children'] ?? [];
+
         foreach ($derivedModels as $class => $evidence) {
             if (isset($profile['models'][$class]) && is_array($profile['models'][$class])) {
                 $profile['models'][$class]['enabled'] = false;
@@ -248,13 +250,28 @@ class DemoDataPersister
             }
         }
 
-        $derivedClasses = array_keys($derivedModels);
+        foreach ($aggregateChildren as $class => $evidence) {
+            if (isset($profile['models'][$class]) && is_array($profile['models'][$class])) {
+                $profile['models'][$class]['enabled'] = false;
+                $profile['models'][$class]['count'] = 0;
+                $profile['models'][$class]['generation_mode'] = 'aggregate_child';
+                $profile['models'][$class]['aggregate_parents'] = $evidence['parents'] ?? [];
+                $profile['models'][$class]['generation_reason'] = $evidence['reason']
+                    ?? 'This model is owned by a parent aggregate and must not be generated independently.';
+                $profile['models'][$class]['relationships'] = [];
+            }
+        }
+
+        $protectedClasses = array_values(array_unique(array_merge(
+            array_keys($derivedModels),
+            array_keys($aggregateChildren),
+        )));
         foreach ($profile['models'] as &$settings) {
             if (! is_array($settings) || ! is_array($settings['relationships'] ?? null)) {
                 continue;
             }
             foreach ($settings['relationships'] as $name => $hint) {
-                if (is_array($hint) && in_array($hint['model'] ?? null, $derivedClasses, true)) {
+                if (is_array($hint) && in_array($hint['model'] ?? null, $protectedClasses, true)) {
                     unset($settings['relationships'][$name]);
                 }
             }
