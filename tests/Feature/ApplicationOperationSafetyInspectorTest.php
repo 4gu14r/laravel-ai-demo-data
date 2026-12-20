@@ -213,6 +213,130 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         $this->assertContains('App\\Observers\\OrderItemObserver::created', $result['checked_methods']);
     }
 
+    public function test_it_allows_delete_only_on_a_verified_parent_scoped_has_many_relationship(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'parameters' => [[
+                            'name' => 'product',
+                            'type' => 'App\\Models\\Product',
+                        ]],
+                        'calls' => [[
+                            'to' => null,
+                            'method' => 'delete',
+                            'receiver' => '$product->components()',
+                            'kind' => 'method_call',
+                            'confidence' => 'unresolved',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [
+                'App\\Models\\Product' => [
+                    'relationships' => [[
+                        'name' => 'components',
+                        'type' => 'has_many',
+                        'related_model' => 'App\\Models\\ProductComponent',
+                    ]],
+                ],
+                'App\\Models\\ProductComponent' => [],
+            ],
+        );
+
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_blocks_delete_on_many_to_many_relationships(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'parameters' => [[
+                            'name' => 'product',
+                            'type' => 'App\\Models\\Product',
+                        ]],
+                        'calls' => [[
+                            'to' => null,
+                            'method' => 'delete',
+                            'receiver' => '$product->components()',
+                            'kind' => 'method_call',
+                            'confidence' => 'unresolved',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('unresolved dynamic call');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [
+                'App\\Models\\Product' => [
+                    'relationships' => [[
+                        'name' => 'components',
+                        'type' => 'belongs_to_many',
+                        'related_model' => 'App\\Models\\ProductComponent',
+                    ]],
+                ],
+                'App\\Models\\ProductComponent' => [],
+            ],
+        );
+    }
+
+    public function test_it_keeps_direct_model_deletes_blocked(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Product::delete',
+                            'method' => 'delete',
+                            'receiver' => '$product',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('blocked side effect');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+    }
+
     public function test_it_discovers_and_checks_observer_side_effects_for_model_creation(): void
     {
         $graph = $this->graph([
