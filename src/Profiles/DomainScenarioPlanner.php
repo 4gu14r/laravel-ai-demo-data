@@ -88,6 +88,7 @@ class DomainScenarioPlanner
             'modifies_models' => $operation['modifies_models'] ?? [],
             'side_effects' => $operation['side_effects'] ?? [],
             'invariants' => $operation['invariants'] ?? [],
+            'state_transitions' => $operation['state_transitions'] ?? [],
             'evidence_ids' => $operation['evidence_ids'] ?? [],
             'input_schema' => $this->inputSchemaForOperation($operation, $evidenceMap),
         ], array_values($operationMap));
@@ -531,6 +532,7 @@ class DomainScenarioPlanner
                 'modifies_models' => array_values($operation['modifies_models'] ?? []),
                 'side_effects' => array_values($operation['side_effects'] ?? []),
                 'invariants' => array_values($operation['invariants'] ?? []),
+                'state_transitions' => array_values($operation['state_transitions'] ?? []),
                 'evidence_ids' => array_values($operation['evidence_ids'] ?? []),
                 'input_schema' => $this->inputSchemaForOperation($operation, $evidenceMap),
                 'expected_outputs' => [
