@@ -7,11 +7,8 @@ namespace Aguiar\LaravelAiDemoData\Generation;
 use InvalidArgumentException;
 
 /**
- * Verifies that a source-grounded operation remains executable in the current
- * application and that its statically visible call chain has no known external
- * or irreversible effects.
- *
- * This is intentionally fail-closed. Unsupported dynamic calls are not run.
+ * Verifies source-grounded operations and their statically visible dependency
+ * chains. Unresolved calls and known external effects fail closed.
  */
 class ApplicationOperationSafetyInspector
 {
@@ -24,18 +21,18 @@ class ApplicationOperationSafetyInspector
         'putfile', 'putfileas', 'attach', 'sync', 'syncwithoutdetaching', 'detach',
     ];
 
-    private const SAFE_ELOQUENT_STATIC_METHODS = [
+    private const SAFE_MODEL_STATIC_METHODS = [
         'query', 'newquery', 'newquerywithoutscopes', 'with', 'withcount',
-        'where', 'orwhere', 'wherein', 'wherehas', 'orderBy', 'orderbydesc',
+        'where', 'orwhere', 'wherein', 'wherehas', 'orderby', 'orderbydesc',
         'find', 'findorfail', 'first', 'firstorfail', 'firstwhere',
         'create', 'createmany', 'firstorcreate', 'updateorcreate',
     ];
 
-    private const SAFE_ELOQUENT_INSTANCE_METHODS = [
+    private const SAFE_MODEL_INSTANCE_METHODS = [
         'save', 'update', 'fill', 'refresh', 'fresh', 'load', 'loadmissing',
         'setattribute', 'getattribute', 'getkey', 'getkeyname', 'gettable',
         'getconnection', 'getconnectionname', 'getmorphclass', 'relationloaded',
-        'unsetrelation', 'setrelation', 'touch',
+        'unsetrelation', 'setrelation', 'touch', 'increment', 'decrement',
     ];
 
     private const SAFE_FRAMEWORK_CLASSES = [
@@ -60,10 +57,16 @@ class ApplicationOperationSafetyInspector
      * @param array<string, mixed> $graph
      * @param array<int, array<string, mixed>> $sourceEvidence
      * @param array<string, array<string, mixed>> $models
+     * @param array<int, array<string, mixed>> $observers
      * @return array{entrypoint: string, checked_methods: array<int, string>, warnings: array<int, string>}
      */
-    public function assertExecutable(array $operation, array $graph, array $sourceEvidence, array $models): array
-    {
+    public function assertExecutable(
+        array $operation,
+        array $graph,
+        array $sourceEvidence,
+        array $models,
+        array $observers = [],
+    ): array {
         $entrypoint = $operation['entrypoint'] ?? [];
         $class = is_array($entrypoint) ? ($entrypoint['class'] ?? null) : null;
         $method = is_array($entrypoint) ? ($entrypoint['method'] ?? null) : null;
@@ -107,18 +110,10 @@ class ApplicationOperationSafetyInspector
 
         $checked = [];
         $visited = [];
-        $this->inspectMethod(
-            $class.'::'.$method,
-            $symbols,
-            $models,
-            $checked,
-            $visited,
-            0,
-        );
+        $this->inspectMethod($class.'::'.$method, $graph, $models, $observers, $checked, $visited, 0);
 
-        $constructor = $class.'::__construct';
         if (isset($symbols[$class]['methods']['__construct'])) {
-            $this->inspectMethod($constructor, $symbols, $models, $checked, $visited, 0);
+            $this->inspectMethod($class.'::__construct', $graph, $models, $observers, $checked, $visited, 0);
         }
 
         sort($checked);
@@ -131,15 +126,17 @@ class ApplicationOperationSafetyInspector
     }
 
     /**
-     * @param array<string, array<string, mixed>> $symbols
+     * @param array<string, mixed> $graph
      * @param array<string, array<string, mixed>> $models
+     * @param array<int, array<string, mixed>> $observers
      * @param array<int, string> $checked
      * @param array<string, bool> $visited
      */
     private function inspectMethod(
         string $symbol,
-        array $symbols,
+        array $graph,
         array $models,
+        array $observers,
         array &$checked,
         array &$visited,
         int $depth,
@@ -162,11 +159,14 @@ class ApplicationOperationSafetyInspector
         $visited[$symbol] = true;
         $checked[] = $symbol;
 
+        $symbols = (array) ($graph['symbols'] ?? []);
         $classMetadata = $symbols[$class] ?? null;
         $methodMetadata = is_array($classMetadata) ? ($classMetadata['methods'][$method] ?? null) : null;
 
         if (! is_array($methodMetadata)) {
             if ($this->isModelClass($class, $models) && $this->isSafeModelCall($method)) {
+                $this->inspectModelObservers($class, $method, $graph, $models, $observers, $checked, $visited, $depth + 1);
+
                 return;
             }
 
@@ -187,6 +187,10 @@ class ApplicationOperationSafetyInspector
             $confidence = $call['confidence'] ?? null;
 
             if (! is_string($target) || $target === '' || $confidence === 'unresolved') {
+                if ($this->isVerifiedRelationshipCall($call, $methodMetadata, $models)) {
+                    continue;
+                }
+
                 throw new InvalidArgumentException("The call chain for {$symbol} contains an unresolved dynamic call; automatic execution was blocked.");
             }
 
@@ -211,19 +215,23 @@ class ApplicationOperationSafetyInspector
             }
 
             if (str_starts_with($targetClass, 'App\\')) {
-                if (! isset($symbols[$targetClass])) {
-                    if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetMethod)) {
-                        continue;
-                    }
+                if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetMethod)) {
+                    $this->inspectModelObservers($targetClass, $targetMethod, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
+                    continue;
+                }
+
+                if (! isset($symbols[$targetClass])) {
                     throw new InvalidArgumentException("The call chain for {$symbol} references application class {$targetClass} without source evidence.");
                 }
 
-                $this->inspectMethod($target, $symbols, $models, $checked, $visited, $depth + 1);
+                $this->inspectMethod($target, $graph, $models, $observers, $checked, $visited, $depth + 1);
                 continue;
             }
 
             if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetMethod)) {
+                $this->inspectModelObservers($targetClass, $targetMethod, $graph, $models, $observers, $checked, $visited, $depth + 1);
+
                 continue;
             }
 
@@ -232,12 +240,170 @@ class ApplicationOperationSafetyInspector
             }
 
             if (($kind ?? null) === 'construction'
-                && in_array($targetClass, self::SAFE_FRAMEWORK_CLASSES, true)) {
+                && in_array(ltrim($targetClass, '\\'), self::SAFE_FRAMEWORK_CLASSES, true)) {
                 continue;
             }
 
             throw new InvalidArgumentException("The call chain for {$symbol} reaches unverified dependency {$target}; add a safe application adapter or use an explicit DemoDataWorkflow.");
         }
+
+        // Constructor dependencies are a distinct graph edge, not a source call.
+        if ($method === '__construct') {
+            foreach (($graph['edges'] ?? []) as $edge) {
+                if (! is_array($edge)
+                    || ($edge['from'] ?? null) !== $symbol
+                    || ($edge['kind'] ?? null) !== 'constructor_injection'
+                    || ! is_string($edge['to'] ?? null)) {
+                    continue;
+                }
+
+                $dependency = $edge['to'];
+                if (str_starts_with($dependency, 'App\\') && isset($symbols[$dependency])) {
+                    if (isset($symbols[$dependency]['methods']['__construct'])) {
+                        $this->inspectMethod($dependency.'::__construct', $graph, $models, $observers, $checked, $visited, $depth + 1);
+                    }
+
+                    continue;
+                }
+
+                if (in_array(ltrim($dependency, '\\'), self::SAFE_FRAMEWORK_CLASSES, true)) {
+                    continue;
+                }
+
+                throw new InvalidArgumentException("Constructor {$symbol} depends on unverified class {$dependency}; automatic execution was blocked.");
+            }
+        }
+    }
+
+    /**
+     * Include every conventionally discovered observer event invoked by a model
+     * persistence call. This matters for derived inventory/audit records.
+     *
+     * @param array<string, mixed> $graph
+     * @param array<string, array<string, mixed>> $models
+     * @param array<int, array<string, mixed>> $observers
+     * @param array<int, string> $checked
+     * @param array<string, bool> $visited
+     */
+    private function inspectModelObservers(
+        string $modelClass,
+        string $method,
+        array $graph,
+        array $models,
+        array $observers,
+        array &$checked,
+        array &$visited,
+        int $depth,
+    ): void {
+        $method = strtolower($method);
+        $events = match ($method) {
+            'create', 'createmany', 'firstorcreate', 'forcecreate' => ['saving', 'creating', 'created', 'saved'],
+            'save', 'update', 'increment', 'decrement' => ['saving', 'updating', 'updated', 'saved'],
+            'updateorcreate' => ['saving', 'creating', 'created', 'saved', 'updating', 'updated'],
+            default => [],
+        };
+
+        if ($events === []) {
+            return;
+        }
+
+        foreach ($observers as $observer) {
+            if (! is_array($observer)
+                || ($observer['source_model'] ?? null) !== $modelClass
+                || ! is_string($observer['observer_class'] ?? null)
+                || ! is_array($observer['events'] ?? null)) {
+                continue;
+            }
+
+            $observerClass = $observer['observer_class'];
+            foreach (array_intersect($events, $observer['events']) as $event) {
+                if (isset($graph['symbols'][$observerClass]['methods'][$event])) {
+                    $this->inspectMethod(
+                        $observerClass.'::'.$event,
+                        $graph,
+                        $models,
+                        $observers,
+                        $checked,
+                        $visited,
+                        $depth + 1,
+                    );
+                }
+            }
+        }
+    }
+
+    private function isVerifiedRelationshipCall(array $call, array $methodMetadata, array $models): bool
+    {
+        if (! in_array(strtolower((string) ($call['method'] ?? '')), [
+            'create', 'createmany', 'firstorcreate', 'updateorcreate', 'save', 'savemany',
+            'associate', 'dissociate', 'get', 'first', 'exists', 'where', 'wherein',
+        ], true)) {
+            return false;
+        }
+
+        $receiver = $call['receiver'] ?? null;
+        if (! is_string($receiver)
+            || preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)((?:->[A-Za-z_][A-Za-z0-9_]*\(\))+)$/' , $receiver, $matches) !== 1) {
+            return false;
+        }
+
+        $rootVariable = $matches[1];
+        preg_match_all('/->([A-Za-z_][A-Za-z0-9_]*)\(\)/', $matches[2], $relationMatches);
+        $relationNames = $relationMatches[1] ?? [];
+        if ($relationNames === []) {
+            return false;
+        }
+
+        $rootType = null;
+        foreach (($methodMetadata['parameters'] ?? []) as $parameter) {
+            if (is_array($parameter)
+                && ($parameter['name'] ?? null) === $rootVariable
+                && is_string($parameter['type'] ?? null)) {
+                $rootType = ltrim($parameter['type'], '?\\');
+                break;
+            }
+        }
+
+        if (! is_string($rootType) || ! isset($models[$rootType])) {
+            return false;
+        }
+
+        $currentClass = $rootType;
+        $finalRelationType = null;
+        $finalRelatedModel = null;
+
+        foreach ($relationNames as $relationName) {
+            $relation = null;
+            foreach (($models[$currentClass]['relationships'] ?? []) as $candidate) {
+                if (is_array($candidate) && ($candidate['name'] ?? null) === $relationName) {
+                    $relation = $candidate;
+                    break;
+                }
+            }
+
+            if (! is_array($relation)
+                || ! is_string($relation['related_model'] ?? null)
+                || ! isset($models[$relation['related_model']])) {
+                return false;
+            }
+
+            $finalRelationType = $relation['type'] ?? null;
+            $finalRelatedModel = $relation['related_model'];
+            $currentClass = $finalRelatedModel;
+        }
+
+        $callMethod = strtolower((string) ($call['method'] ?? ''));
+        if (in_array($callMethod, ['associate', 'dissociate'], true)) {
+            return $finalRelationType === 'belongs_to';
+        }
+
+        if (in_array($callMethod, ['create', 'createmany', 'firstorcreate', 'updateorcreate', 'save', 'savemany'], true)) {
+            return in_array($finalRelationType, ['has_one', 'has_many', 'morph_one', 'morph_many'], true)
+                && is_string($finalRelatedModel);
+        }
+
+        return in_array($finalRelationType, ['belongs_to', 'has_one', 'has_many', 'belongs_to_many', 'morph_one', 'morph_many'], true)
+            && in_array($callMethod, ['get', 'first', 'exists', 'where', 'wherein'], true);
     }
 
     private function isForbiddenTarget(string $class, string $method): bool
@@ -248,7 +414,6 @@ class ApplicationOperationSafetyInspector
         if (in_array($method, self::FORBIDDEN_METHODS, true)
             || in_array($method, ['send', 'put', 'post', 'patch', 'request'], true)
                 && (str_contains($class, 'Http') || str_contains($class, 'Mail') || str_contains($class, 'Storage') || str_contains($class, 'Client'))) {
-            // Database reads use get()/first()/find(), never a network get().
             return true;
         }
 
@@ -277,11 +442,6 @@ class ApplicationOperationSafetyInspector
 
         if ($class === 'Illuminate\\Support\\Facades\\DB'
             && in_array($method, ['table', 'statement', 'unprepared', 'insert', 'update', 'delete', 'upsert'], true)) {
-            return true;
-        }
-
-        if ($class === 'Illuminate\\Support\\Facades\\Event'
-            && in_array($method, ['dispatch', 'dispatchuntil', 'listen'], true)) {
             return true;
         }
 
@@ -340,7 +500,6 @@ class ApplicationOperationSafetyInspector
         if (str_starts_with($class, 'Illuminate\\Database\\Eloquent\\Relations\\')) {
             return in_array($method, [
                 'create', 'createmany', 'save', 'savemany',
-                'attach', 'sync', 'syncwithoutdetaching',
                 'associate', 'dissociate', 'getresults', 'getrelated',
                 'where', 'wherein', 'first', 'get', 'exists',
             ], true);
@@ -362,7 +521,7 @@ class ApplicationOperationSafetyInspector
     {
         $method = strtolower($method);
 
-        return in_array($method, self::SAFE_ELOQUENT_STATIC_METHODS, true)
-            || in_array($method, self::SAFE_ELOQUENT_INSTANCE_METHODS, true);
+        return in_array($method, self::SAFE_MODEL_STATIC_METHODS, true)
+            || in_array($method, self::SAFE_MODEL_INSTANCE_METHODS, true);
     }
 }
