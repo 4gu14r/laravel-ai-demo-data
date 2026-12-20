@@ -101,8 +101,7 @@ class ProfileManager
         return "<?php\n\ndeclare(strict_types=1);\n\n"
             ."// Review model selection, counts, and relationships before generating records.\n"
             ."// Eligible attributes are inferred from existing Laravel Factory definitions.\n"
-            ."// No hand-maintained field list is required.\n"
-            ."// Gemini reads eligible attributes from the factory definition; no fields list is needed.\n\n"
+            ."// No hand-maintained field list is required.\n\n"
             .$comments
             ."return ".var_export($profile, true).";\n";
     }
