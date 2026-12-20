@@ -70,6 +70,9 @@ class PackageConsumerIntegrationTest extends TestCase
             $qualifiedValues = app(DatabaseConstraintInspector::class)->allowedValues($qualifiedProduct);
 
             $this->assertSame(['GOODS', 'SERVICES', 'ARCHIVED'], $qualifiedValues['type'] ?? []);
+
+            $qualifiedFactory = app(FactoryDefinitionInspector::class)->inspect($qualifiedProduct);
+            $this->assertSame(['GOODS', 'SERVICES'], $qualifiedFactory['attributes']['type']['allowed_values'] ?? []);
         }
 
         $factory = app(FactoryDefinitionInspector::class)->inspect(Product::class);
