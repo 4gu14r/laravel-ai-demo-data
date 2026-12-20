@@ -238,8 +238,7 @@ class ApplicationWorkflowDiscovery
 
                 if (! is_string($childClass)
                     || ! isset($models[$childClass])
-                    || ! in_array($type, ['has_many', 'has_one'], true)
-                    || (bool) ($models[$childClass]['factory']['available'] ?? false)) {
+                    || ! in_array($type, ['has_many', 'has_one'], true)) {
                     continue;
                 }
 
@@ -260,7 +259,7 @@ class ApplicationWorkflowDiscovery
 
             $normalized[$childClass] = [
                 'parents' => $parents,
-                'reason' => 'This model is the target of an aggregate relationship but has no usable Laravel factory.',
+                'reason' => 'This model is owned by a parent aggregate and must be created through the parent workflow, even when it has its own Laravel factory.',
             ];
         }
 
