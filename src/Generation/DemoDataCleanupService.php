@@ -23,6 +23,7 @@ class DemoDataCleanupService
     public function cleanup(DemoDataRun|int $run, array $options = []): DemoDataRun
     {
         $run = $run instanceof DemoDataRun ? $run : DemoDataRun::query()->findOrFail($run);
+        $run->refresh();
         $connectionName = $run->getConnectionName() ?: DB::getDefaultConnection();
         $this->assertEnvironmentAllowed($options);
         $this->assertTrackingTablesExist($connectionName);
