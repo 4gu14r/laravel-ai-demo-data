@@ -23,25 +23,45 @@ class DatabaseConstraintInspector
     public function allowedValues(Model $model): array
     {
         $connection = $model->getConnection();
-        $table = $connection->getTablePrefix().$model->getTable();
+        [$schema, $table] = $this->tableParts($connection, $model->getTable());
 
         try {
             return match ($connection->getDriverName()) {
-                'pgsql' => $this->postgres($connection, $table),
-                'sqlite' => $this->sqlite($connection, $table),
-                'mysql', 'mariadb' => $this->mysql($connection, $table),
-                'sqlsrv' => $this->sqlServer($connection, $table),
+                'pgsql' => $this->postgres($connection, $table, $schema),
+                'sqlite' => $this->sqlite($connection, $table, $schema),
+                'mysql', 'mariadb' => $this->mysql($connection, $table, $schema),
+                'sqlsrv' => $this->sqlServer($connection, $table, $schema),
                 default => [],
             };
         } catch (InvalidArgumentException $exception) {
-            // An empty intersection means the schema declares contradictory
-            // finite constraints. Do not silently fall back to free-form AI.
+            // Contradictory finite constraints must not fall back to free-form AI.
             throw $exception;
         } catch (Throwable) {
-            // Explicit Factory constraints and PHP enum casts remain available
-            // as deterministic fallbacks when schema introspection is unavailable.
+            // Keep deterministic enum and Factory constraints as fallbacks when
+            // schema introspection is unavailable.
             return [];
         }
+    }
+
+    /**
+     * Split an optional schema from the table name and apply the connection
+     * prefix only to the table component.
+     *
+     * @return array{0: ?string, 1: string}
+     */
+    private function tableParts(Connection $connection, string $table): array
+    {
+        $segments = preg_split('/\s*\.\s*/', trim($table)) ?: [];
+        $tableName = (string) array_pop($segments);
+        $schema = $segments !== [] ? (string) end($segments) : null;
+
+        $tableName = trim($tableName, "\"[]");
+        $schema = $schema !== null ? trim($schema, "\"[]") : null;
+
+        return [
+            $schema !== '' ? $schema : null,
+            $connection->getTablePrefix().$tableName,
+        ];
     }
 
     /**
