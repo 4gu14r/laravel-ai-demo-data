@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
+use Aguiar\LaravelAiDemoData\Discovery\AggregatePayloadInspector;
+use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Exceptions\UnsafeCleanupException;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
@@ -83,6 +85,36 @@ class AggregatePayloadGenerationTest extends TestCase
         config()->set('demo-data.generation.cache', false);
         config()->set('demo-data.generation.batch_size', 10);
         config()->set('demo-data.generation.max_retries', 0);
+    }
+
+    public function test_it_rejects_required_self_referential_aggregate_child_relationships(): void
+    {
+        $schema = Schema::connection('sqlite');
+        $schema->drop('aggregate_order_lines');
+        $schema->create('aggregate_order_lines', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('order_id')->constrained('aggregate_orders');
+            $table->foreignId('product_id')->constrained('aggregate_products');
+            $table->foreignId('parent_line_id')->constrained('aggregate_order_lines');
+            $table->unsignedInteger('quantity');
+            $table->decimal('unit_price', 10, 2);
+            $table->string('direction');
+        });
+
+        $profile = $this->profile();
+        $parentFactory = app(FactoryDefinitionInspector::class)->inspect(
+            AggregateOrder::class,
+            $profile['models'][AggregateOrder::class],
+        );
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('required self-referential relationship');
+
+        app(AggregatePayloadInspector::class)->inspect(
+            $profile,
+            AggregateOrder::class,
+            $parentFactory,
+        );
     }
 
     public function test_it_generates_aggregate_items_with_real_catalog_references_and_derives_the_parent_total(): void
