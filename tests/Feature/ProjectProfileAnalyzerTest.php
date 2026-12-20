@@ -215,9 +215,77 @@ PHP);
                     && ! str_contains($prompt, $this->currentTestRoot());
             });
 
-            $invalidRecommendation = $recommendation;
-            $invalidRecommendation['domain_understanding']['operations'][0]['entrypoint_evidence_id'] = 'ev_not_discovered';
-            $this->fakeGemini($invalidRecommendation);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
+    public function test_it_rejects_domain_operations_with_an_invented_entrypoint_evidence_id(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-invalid-domain-evidence-'.bin2hex(random_bytes(8));
+        $file = $root.'/app/Services/ProductService.php';
+        File::ensureDirectoryExists(dirname($file));
+        File::put($file, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+class ProductService
+{
+    public function createProduct(): void
+    {
+        $product = new \Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject\ProjectProduct();
+        $product->save();
+    }
+}
+PHP);
+
+        try {
+            $codeGraph = [
+                'source_root' => $root,
+                'symbols' => [
+                    'App\\Services\\ProductService' => [
+                        'file' => 'app/Services/ProductService.php',
+                        'dependencies' => [],
+                        'methods' => [
+                            'createProduct' => [
+                                'visibility' => 'public',
+                                'line' => 7,
+                                'end_line' => 11,
+                                'parameters' => [],
+                                'return_type' => 'void',
+                                'calls' => [],
+                            ],
+                        ],
+                    ],
+                ],
+            ];
+            $evidence = app(ApplicationCodeEvidenceCollector::class)->collect($codeGraph);
+            $recommendation = $this->validRecommendation();
+            $recommendation['domain_understanding'] = [
+                'operations' => [[
+                    'name' => 'Create product',
+                    'purpose' => 'Creates a product.',
+                    'entrypoint_evidence_id' => 'ev_not_discovered',
+                    'evidence_ids' => [$evidence['evidence'][0]['id']],
+                    'depends_on' => [],
+                    'preconditions' => [],
+                    'produces_models' => [ProjectProduct::class],
+                    'modifies_models' => [],
+                    'side_effects' => [],
+                    'invariants' => [],
+                ]],
+            ];
+
+            $this->fakeGemini($recommendation);
+            $discovery = $this->discover();
+            $discovery['workflow'] = [
+                'observers' => [],
+                'derived_models' => [],
+                'aggregate_children' => [],
+                'code_graph' => $codeGraph,
+            ];
+
             $this->expectException(InvalidArgumentException::class);
             $this->expectExceptionMessage('valid discovered entry point and evidence references');
 
