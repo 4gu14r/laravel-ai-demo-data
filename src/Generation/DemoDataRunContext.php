@@ -95,7 +95,6 @@ class DemoDataRunContext
         return $model;
     }
 
-
     /**
      * Capture original scalar values before an application workflow updates a
      * pre-existing Eloquent row. Newly created rows are already tracked and
@@ -166,7 +165,6 @@ class DemoDataRunContext
         $metadata['workflow_model_snapshots'] = $snapshots;
         $this->run->forceFill(['metadata' => $metadata])->save();
     }
-
 
     /**
      * Snapshot all existing rows of models declared as modified by the selected
