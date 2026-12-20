@@ -135,10 +135,13 @@ class DatabaseConstraintInspector
     /**
      * @return array<string, array<int, string|int|float|bool>>
      */
-    private function sqlite(Connection $connection, string $table): array
+    private function sqlite(Connection $connection, string $table, ?string $schema): array
     {
+        $catalog = $schema === null
+            ? 'sqlite_master'
+            : $connection->getQueryGrammar()->wrap($schema).'.sqlite_master';
         $row = $connection->selectOne(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            "SELECT sql FROM {$catalog} WHERE type = 'table' AND name = ?",
             [$table],
         );
 
