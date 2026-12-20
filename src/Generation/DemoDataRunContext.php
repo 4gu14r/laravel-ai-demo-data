@@ -225,7 +225,9 @@ class DemoDataRunContext
 
                 $normalized = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $attribute));
                 if (preg_match('/(^|_)(password|token|secret|credential|api_key|private_key|email|phone|cpf|cnpj|address|birth|ssn)(_|$)/', $normalized) === 1) {
-                    continue;
+                    throw new UnsafeCleanupException(
+                        "Model {$modelClass} contains sensitive column {$attribute}; automatic workflow snapshotting was stopped to prevent incomplete rollback.",
+                    );
                 }
 
                 $original = $currentValue;
