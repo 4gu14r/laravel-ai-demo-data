@@ -67,24 +67,33 @@ class DatabaseConstraintInspector
     /**
      * @return array<string, array<int, string|int|float|bool>>
      */
-    private function postgres(Connection $connection, string $table): array
+    private function postgres(Connection $connection, string $table, ?string $schema): array
     {
         $allowed = [];
+        $schemaFilter = $schema === null
+            ? 'AND pg_table_is_visible(relation.oid)'
+            : 'AND table_schema.nspname = ?';
+        $parameters = [$table];
+
+        if ($schema !== null) {
+            $parameters[] = $schema;
+        }
 
         $enumRows = $connection->select(
-            <<<'SQL'
+            <<<SQL
                 SELECT attribute.attname AS column_name, enum.enumlabel AS allowed_value
                 FROM pg_attribute AS attribute
                 INNER JOIN pg_class AS relation ON relation.oid = attribute.attrelid
+                INNER JOIN pg_namespace AS table_schema ON table_schema.oid = relation.relnamespace
                 INNER JOIN pg_type AS data_type ON data_type.oid = attribute.atttypid
                 INNER JOIN pg_enum AS enum ON enum.enumtypid = data_type.oid
                 WHERE relation.relname = ?
-                  AND pg_table_is_visible(relation.oid)
+                  {$schemaFilter}
                   AND attribute.attnum > 0
                   AND NOT attribute.attisdropped
                 ORDER BY attribute.attnum, enum.enumsortorder
             SQL,
-            [$table],
+            $parameters,
         );
 
         foreach ($enumRows as $row) {
@@ -93,21 +102,22 @@ class DatabaseConstraintInspector
         }
 
         $checkRows = $connection->select(
-            <<<'SQL'
+            <<<SQL
                 SELECT attribute.attname AS column_name,
                        pg_get_constraintdef(constraint_row.oid) AS definition
                 FROM pg_constraint AS constraint_row
                 INNER JOIN pg_class AS relation ON relation.oid = constraint_row.conrelid
+                INNER JOIN pg_namespace AS table_schema ON table_schema.oid = relation.relnamespace
                 INNER JOIN unnest(constraint_row.conkey) AS constrained_column(attnum) ON TRUE
                 INNER JOIN pg_attribute AS attribute
                     ON attribute.attrelid = relation.oid
                    AND attribute.attnum = constrained_column.attnum
                 WHERE constraint_row.contype = 'c'
                   AND relation.relname = ?
-                  AND pg_table_is_visible(relation.oid)
+                  {$schemaFilter}
                   AND cardinality(constraint_row.conkey) = 1
             SQL,
-            [$table],
+            $parameters,
         );
 
         foreach ($checkRows as $row) {
