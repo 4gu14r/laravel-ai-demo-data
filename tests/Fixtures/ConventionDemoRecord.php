@@ -151,3 +151,15 @@ class ConventionDemoWorkflow
         // Eloquent-created rows are tracked and removed by package cleanup.
     }
 }
+
+
+/**
+ * Used to verify that convention discovery rejects incompatible workflow
+ * signatures before a Gemini request can be made.
+ */
+class ConventionDemoInvalidWorkflow
+{
+    public function persist(array $payload, string $context): void {}
+
+    public function cleanup(string $context): void {}
+}
