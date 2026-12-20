@@ -187,7 +187,13 @@ class DemoDataRunContext
         }
 
         $maximumRows = max(1, min(20000, (int) config('demo-data.safety.max_snapshot_rows', 5000)));
-        $rows = $model->newQueryWithoutScopes()->limit($maximumRows + 1)->get();
+        // Use the query builder directly: reading models through Eloquent would
+        // dispatch retrieved events and could execute application code during
+        // the supposedly read-only snapshot phase.
+        $connection = $model->getConnection();
+        $table = $model->getTable();
+        $keyName = $model->getKeyName();
+        $rows = $connection->table($table)->limit($maximumRows + 1)->get();
 
         if ($rows->count() > $maximumRows) {
             throw new UnsafeCleanupException(
@@ -196,10 +202,15 @@ class DemoDataRunContext
         }
 
         foreach ($rows as $row) {
+            $modelId = (string) ($row->{$keyName} ?? '');
+            if ($modelId === '') {
+                throw new UnsafeCleanupException("Could not identify a stable primary key for {$modelClass}; automatic snapshotting was stopped.");
+            }
+
             $alreadyCreatedByRun = DemoDataRunItem::on($this->connectionName)
                 ->where('run_id', $this->run->getKey())
                 ->where('model_class', $modelClass)
-                ->where('model_id', (string) $row->getKey())
+                ->where('model_id', $modelId)
                 ->exists();
 
             if ($alreadyCreatedByRun) {
@@ -207,8 +218,8 @@ class DemoDataRunContext
             }
 
             $attributes = [];
-            foreach ($row->getAttributes() as $attribute => $currentValue) {
-                if ($attribute === $row->getKeyName()) {
+            foreach ((array) $row as $attribute => $currentValue) {
+                if ($attribute === $keyName) {
                     continue;
                 }
 
@@ -217,7 +228,7 @@ class DemoDataRunContext
                     continue;
                 }
 
-                $original = $row->getRawOriginal($attribute);
+                $original = $currentValue;
                 if ($original !== null && ! is_scalar($original)) {
                     continue;
                 }
@@ -231,10 +242,10 @@ class DemoDataRunContext
 
             $metadata = $this->run->metadata ?? [];
             $snapshots = $metadata['workflow_model_snapshots'] ?? [];
-            $snapshotKey = $modelClass.'|'.(string) $row->getKey();
+            $snapshotKey = $modelClass.'|'.$modelId;
             $existing = $snapshots[$snapshotKey] ?? [
                 'model_class' => $modelClass,
-                'model_id' => (string) $row->getKey(),
+                'model_id' => $modelId,
                 'attributes' => [],
             ];
 
