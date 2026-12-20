@@ -132,14 +132,14 @@ class DemoDataRunContext
             $normalized = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $attribute));
             if (preg_match('/(^|_)(password|token|secret|credential|api_key|private_key|email|phone|cpf|cnpj|address|birth|ssn)(_|$)/', $normalized) === 1) {
                 throw new UnsafeCleanupException(
-                    "Automatic workflow execution cannot safely snapshot sensitive field {$model::class}.{$attribute}; use an explicit workflow that handles its cleanup.",
+                    "Automatic workflow execution cannot safely snapshot sensitive field ".get_class($model).".{$attribute}; use an explicit workflow that handles its cleanup.",
                 );
             }
 
             $value = $model->getRawOriginal($attribute);
             if ($value !== null && ! is_scalar($value)) {
                 throw new UnsafeCleanupException(
-                    "Automatic workflow execution cannot safely snapshot non-scalar field {$model::class}.{$attribute}; use an explicit workflow that handles its cleanup.",
+                    "Automatic workflow execution cannot safely snapshot non-scalar field ".get_class($model).".{$attribute}; use an explicit workflow that handles its cleanup.",
                 );
             }
 
@@ -165,6 +165,89 @@ class DemoDataRunContext
         $snapshots[$snapshotKey] = $existing;
         $metadata['workflow_model_snapshots'] = $snapshots;
         $this->run->forceFill(['metadata' => $metadata])->save();
+    }
+
+
+    /**
+     * Snapshot all existing rows of models declared as modified by the selected
+     * business scenario. This also covers query-builder increments/updates that
+     * bypass Eloquent's updating event.
+     *
+     * @param class-string<Model> $modelClass
+     */
+    public function snapshotExistingModelRows(string $modelClass): void
+    {
+        if (! class_exists($modelClass) || ! is_subclass_of($modelClass, Model::class)) {
+            throw new UnsafeCleanupException("Cannot snapshot unknown domain model {$modelClass}.");
+        }
+
+        $model = (new $modelClass())->setConnection($this->connectionName);
+        if ($model->getConnection()->getName() !== $this->connectionName) {
+            throw new UnsafeCleanupException("Domain model {$modelClass} uses a different database connection.");
+        }
+
+        $maximumRows = max(1, min(20000, (int) config('demo-data.safety.max_snapshot_rows', 5000)));
+        $rows = $model->newQueryWithoutScopes()->limit($maximumRows + 1)->get();
+
+        if ($rows->count() > $maximumRows) {
+            throw new UnsafeCleanupException(
+                "Domain model {$modelClass} has more than {$maximumRows} existing rows; automatic snapshotting was stopped. Use an explicit workflow with a targeted reversible update.",
+            );
+        }
+
+        foreach ($rows as $row) {
+            $alreadyCreatedByRun = DemoDataRunItem::on($this->connectionName)
+                ->where('run_id', $this->run->getKey())
+                ->where('model_class', $modelClass)
+                ->where('model_id', (string) $row->getKey())
+                ->exists();
+
+            if ($alreadyCreatedByRun) {
+                continue;
+            }
+
+            $attributes = [];
+            foreach ($row->getAttributes() as $attribute => $currentValue) {
+                if ($attribute === $row->getKeyName()) {
+                    continue;
+                }
+
+                $normalized = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $attribute));
+                if (preg_match('/(^|_)(password|token|secret|credential|api_key|private_key|email|phone|cpf|cnpj|address|birth|ssn)(_|$)/', $normalized) === 1) {
+                    continue;
+                }
+
+                $original = $row->getRawOriginal($attribute);
+                if ($original !== null && ! is_scalar($original)) {
+                    continue;
+                }
+
+                $attributes[$attribute] = $original;
+            }
+
+            if ($attributes === []) {
+                continue;
+            }
+
+            $metadata = $this->run->metadata ?? [];
+            $snapshots = $metadata['workflow_model_snapshots'] ?? [];
+            $snapshotKey = $modelClass.'|'.(string) $row->getKey();
+            $existing = $snapshots[$snapshotKey] ?? [
+                'model_class' => $modelClass,
+                'model_id' => (string) $row->getKey(),
+                'attributes' => [],
+            ];
+
+            foreach ($attributes as $attribute => $value) {
+                if (! array_key_exists($attribute, $existing['attributes'])) {
+                    $existing['attributes'][$attribute] = $value;
+                }
+            }
+
+            $snapshots[$snapshotKey] = $existing;
+            $metadata['workflow_model_snapshots'] = $snapshots;
+            $this->run->forceFill(['metadata' => $metadata])->save();
+        }
     }
 
     /**
