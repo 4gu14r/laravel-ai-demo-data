@@ -394,8 +394,32 @@ class DataGenerationService
             fn (array $record): ?string => $movementField === null ? null : $this->operationKind($record[$movementField] ?? null),
             $records,
         );
-        $hasInbound = in_array('inbound', $enumOperations, true) || in_array('inbound', $recordOperations, true);
-        $hasOutbound = in_array('outbound', $enumOperations, true) || in_array('outbound', $recordOperations, true);
+        $childDirectionValues = [];
+        foreach ($aggregate['relationships'] as $relationship) {
+            $direction = $relationship['field_definitions']['direction']['allowed_values'] ?? [];
+            if (is_array($direction)) {
+                $childDirectionValues = array_merge($childDirectionValues, $direction);
+            }
+        }
+        $childDirectionOperations = array_map(fn (mixed $value): ?string => $this->operationKind($value), $childDirectionValues);
+        $recordChildOperations = [];
+        foreach ($records as $record) {
+            foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
+                foreach (($record[$relationshipName] ?? []) as $item) {
+                    if (is_array($item)) {
+                        $recordChildOperations[] = $this->operationKind($item['direction'] ?? null);
+                    }
+                }
+            }
+        }
+        $hasInbound = in_array('inbound', $enumOperations, true)
+            || in_array('inbound', $recordOperations, true)
+            || in_array('inbound', $childDirectionOperations, true)
+            || in_array('inbound', $recordChildOperations, true);
+        $hasOutbound = in_array('outbound', $enumOperations, true)
+            || in_array('outbound', $recordOperations, true)
+            || in_array('outbound', $childDirectionOperations, true)
+            || in_array('outbound', $recordChildOperations, true);
 
         $referenceDefinitions = [];
         foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
@@ -459,11 +483,23 @@ class DataGenerationService
         // Apply incoming movements before outgoing movements so the simulated
         // balance is reproducible when the records are persisted.
         $indexedRecords = array_values($records);
-        usort($indexedRecords, function (array $left, array $right) use ($movementField): int {
-            $rank = fn (array $record): int => match ($this->operationKind($record[$movementField] ?? null)) {
-                'inbound' => 0,
-                'outbound' => 2,
-                default => 1,
+        usort($indexedRecords, function (array $left, array $right) use ($movementField, $aggregate): int {
+            $rank = function (array $record) use ($movementField, $aggregate): int {
+                $operation = $movementField === null ? null : $this->operationKind($record[$movementField] ?? null);
+                if ($operation === null) {
+                    foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
+                        foreach (($record[$relationshipName] ?? []) as $item) {
+                            if (is_array($item)) {
+                                $operation = $this->operationKind($item['direction'] ?? null);
+                                if ($operation !== null) {
+                                    break 2;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                return match ($operation) { 'inbound' => 0, 'outbound' => 2, default => 1 };
             };
 
             return $rank($left) <=> $rank($right);
@@ -471,10 +507,7 @@ class DataGenerationService
 
         $balances = [];
         foreach ($indexedRecords as $recordIndex => $record) {
-            $operation = $this->operationKind($record[$movementField] ?? null);
-            if ($operation === null) {
-                continue;
-            }
+            $operation = $movementField === null ? null : $this->operationKind($record[$movementField] ?? null);
 
             foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
                 foreach (($record[$relationshipName] ?? []) as $itemIndex => $item) {
@@ -500,17 +533,22 @@ class DataGenerationService
                         throw new InvalidArgumentException("Aggregate item {$relationshipName}[{$itemIndex}] has no catalog reference for inventory balance validation.");
                     }
 
+                    $lineOperation = $operation ?? $this->operationKind($item['direction'] ?? null);
+                    if ($lineOperation === null) {
+                        continue;
+                    }
+
                     $quantity = (float) $item['quantity'];
                     $balances[$product] ??= 0.0;
 
-                    if ($operation === 'inbound') {
+                    if ($lineOperation === 'inbound') {
                         $balances[$product] += $quantity;
                         continue;
                     }
 
                     if ($balances[$product] < $quantity) {
                         throw new InvalidArgumentException(
-                            "Generated sale/consumption for '{$product}' requests {$quantity} units, but only {$balances[$product]} units were purchased in this demo-data scenario. No records were persisted.",
+                            "Generated sale/consumption for '{$product}' requests {$quantity} units, but only {$balances[$product]} units were purchased or added in this demo-data scenario. No records were persisted.",
                         );
                     }
 
@@ -530,11 +568,13 @@ class DataGenerationService
 
         $value = strtolower(Str::ascii(trim($value)));
 
-        if (preg_match('/purchase|buy|inbound|incoming|entry|compra|entrada/', $value) === 1) {
+        if (in_array($value, ['in', 'inbound'], true)
+            || preg_match('/purchase|buy|inbound|incoming|entry|compra|entrada/', $value) === 1) {
             return 'inbound';
         }
 
-        if (preg_match('/sale|sell|outbound|outgoing|exit|consumption|consume|venda|saida/', $value) === 1) {
+        if (in_array($value, ['out', 'outbound'], true)
+            || preg_match('/sale|sell|outbound|outgoing|exit|consumption|consume|venda|saida/', $value) === 1) {
             return 'outbound';
         }
 
