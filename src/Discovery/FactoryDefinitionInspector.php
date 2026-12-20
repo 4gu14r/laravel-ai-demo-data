@@ -109,6 +109,59 @@ class FactoryDefinitionInspector
                 }
             }
 
+            $casts = $model->getCasts();
+            $fieldRules = [];
+
+            foreach ($columns as $name => $column) {
+                $sample = $definition[$name] ?? null;
+                $type = $this->generationType((string) ($column['type_name'] ?? $column['type'] ?? ''))
+                    ?? $this->typeFromSample($sample);
+                $constraint = $fieldConstraints[$name] ?? [];
+                $allowedSources = array_values(array_filter([
+                    $this->backedEnumValues($casts[$name] ?? null),
+                    $databaseAllowedValues[$name] ?? null,
+                    $constraint['allowed_values'] ?? null,
+                ], static fn (mixed $values): bool => is_array($values)));
+
+                $allowedValues = null;
+
+                foreach ($allowedSources as $sourceValues) {
+                    $allowedValues = $allowedValues === null
+                        ? array_values(array_unique($sourceValues, SORT_REGULAR))
+                        : array_values(array_filter(
+                            $allowedValues,
+                            static fn (string|int|float|bool $value): bool => in_array($value, $sourceValues, true),
+                        ));
+
+                    if ($allowedValues === []) {
+                        throw new InvalidArgumentException(
+                            "The database, model enum, and Factory constraints for {$modelClass}.{$name} do not share an allowed value.",
+                        );
+                    }
+                }
+
+                if ($allowedValues !== null && $type !== null) {
+                    foreach ($allowedValues as $allowedValue) {
+                        $matchesType = match ($type) {
+                            'string', 'date', 'date-time' => is_string($allowedValue),
+                            'integer' => is_int($allowedValue),
+                            'number' => is_int($allowedValue) || is_float($allowedValue),
+                            'boolean' => is_bool($allowedValue),
+                            default => false,
+                        };
+
+                        if (! $matchesType) {
+                            throw new InvalidArgumentException("An allowed value for {$modelClass}.{$name} does not match the discovered {$type} field type.");
+                        }
+                    }
+                }
+
+                $fieldRules[$name] = [
+                    'type' => $type,
+                    ...($allowedValues !== null ? ['allowed_values' => $allowedValues] : []),
+                ];
+            }
+
             $attributes = [];
             $skipped = [];
 
@@ -147,51 +200,14 @@ class FactoryDefinitionInspector
                 }
 
                 $column = $columns[$name];
-                $type = $this->generationType((string) ($column['type_name'] ?? $column['type'] ?? ''))
-                    ?? $this->typeFromSample($sample);
+                $type = $fieldRules[$name]['type'] ?? null;
 
                 if ($type === null) {
                     $skipped[$name] = 'unsupported database or factory value type';
                     continue;
                 }
 
-                $casts = $model->getCasts();
-                $allowedSources = array_values(array_filter([
-                    $this->backedEnumValues($casts[$name] ?? null),
-                    $databaseAllowedValues[$name] ?? null,
-                    $constraint['allowed_values'] ?? null,
-                ], static fn (mixed $values): bool => is_array($values)));
-
-                $allowedValues = null;
-
-                foreach ($allowedSources as $sourceValues) {
-                    $allowedValues = $allowedValues === null
-                        ? array_values(array_unique($sourceValues, SORT_REGULAR))
-                        : array_values(array_filter(
-                            $allowedValues,
-                            static fn (string|int|float|bool $value): bool => in_array($value, $sourceValues, true),
-                        ));
-
-                    if ($allowedValues === []) {
-                        throw new InvalidArgumentException(
-                            "The database, model enum, and Factory constraints for {$modelClass}.{$name} do not share an allowed value.",
-                        );
-                    }
-                }
-                if ($allowedValues !== null) {
-                    foreach ($allowedValues as $allowedValue) {
-                        $matchesType = match ($type) {
-                            'string', 'date', 'date-time' => is_string($allowedValue),
-                            'integer' => is_int($allowedValue),
-                            'number' => is_int($allowedValue) || is_float($allowedValue),
-                            'boolean' => is_bool($allowedValue),
-                            default => false,
-                        };
-                        if (! $matchesType) {
-                            throw new InvalidArgumentException("An allowed value for {$modelClass}.{$name} does not match the discovered {$type} field type.");
-                        }
-                    }
-                }
+                $allowedValues = $fieldRules[$name]['allowed_values'] ?? null;
                 $attributes[$name] = [
                     'type' => $type,
                     'database_type' => (string) ($column['type_name'] ?? $column['type'] ?? 'unknown'),
@@ -232,6 +248,7 @@ class FactoryDefinitionInspector
                 'available' => true,
                 'factory_class' => $factory::class,
                 'attributes' => $attributes,
+                'field_constraints' => $fieldRules,
                 'payload_schema' => $payloadSchema,
                 'workflow_class' => $workflowClass,
                 'skipped_attributes' => $skipped,
@@ -358,6 +375,7 @@ class FactoryDefinitionInspector
             'available' => false,
             'factory_class' => null,
             'attributes' => [],
+            'field_constraints' => [],
             'payload_schema' => [],
             'workflow_class' => null,
             'skipped_attributes' => [],
