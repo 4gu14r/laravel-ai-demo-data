@@ -67,7 +67,7 @@ The command:
 2. Inspects Laravel Factory definitions without creating records or expanding nested factories.
 3. Reads safe column metadata and existing Eloquent relationships, including allowed values from backed-enum casts and Factory field constraints.
 4. Statically scans application source for conventional Eloquent observer registrations and direct model write operations, without executing application code.
-5. Detects non-factory models that are children of factory-backed models through hasOne or hasMany relationships.
+5. Detects models that are children of factory-backed models through hasOne or hasMany relationships, even when the child also has its own Factory.
 6. Sends structural and workflow metadata to Gemini so it can infer the application domain and choose useful direct-generation models.
 7. The package forcibly excludes observer-derived models from direct generation, regardless of the AI recommendation. It repeats the static observer scan before each generation run, so older saved profiles receive the same protection.
 8. Validates every model and relationship against the discovered allowlists.
@@ -89,7 +89,7 @@ The package recognizes three different roles:
 
 - **Direct model:** the package creates it through its existing Laravel Factory.
 - **Observer-derived model:** an application observer creates or changes it when another model is persisted. It is marked with generation_mode = derived, enabled = false, and count = 0. The validator rejects attempts to generate it directly. The normal observer still runs when the source model is actually generated.
-- **Aggregate child without a Factory:** a model discovered as the target of a parent's hasOne or hasMany relationship is reported as a child, not as an independent record type. It remains outside the active generation profile until the application provides a suitable Factory or an explicit DemoDataWorkflow.
+- **Aggregate child:** a model discovered as the target of a factory-backed parent's hasOne or hasMany relationship is not an independent generation target, even if it has its own Factory. Its parent workflow is responsible for creating it. This prevents incomplete or duplicate child rows.
 
 For example, when a movement-item observer calls Stock::firstOrCreate() and updates its quantity, Stock is derived from the movement item and should not be seeded separately. A model such as ProductComponent, reached through Product::components(), is an aggregate child; its own creation rules still belong to the application's combo workflow.
 
@@ -97,7 +97,7 @@ The scanner sends only class names, observer event names, relationship metadata,
 
 ### What if a model has no Factory?
 
-Models without a usable Laravel Factory are not enabled. The command reports them instead of creating or guessing executable Factory code. No tutorial-only Factory or Model is required.
+Models without a usable Laravel Factory are not enabled. Aggregate children remain disabled even when a Factory exists; the parent workflow owns their creation. The command reports models without a Factory instead of creating or guessing executable Factory code. No tutorial-only Factory or Model is required.
 
 ## 5. Validate and preview
 
