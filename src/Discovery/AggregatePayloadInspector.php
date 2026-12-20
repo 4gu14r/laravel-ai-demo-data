@@ -175,14 +175,21 @@ class AggregatePayloadInspector
                     );
                 }
 
+                $referenceField = $reference['field'];
+                $payloadField = $childRelationName.'_reference';
+                $references[$childRelationName] = [
+                    'related_model' => $relatedClass,
+                    'reference_field' => $referenceField,
+                    'payload_field' => $payloadField,
+                    'foreign_key' => $childRelationship['foreign_key'] ?? null,
+                    'owner_key' => $childRelationship['local_key'] ?? null,
+                ];
+
                 $referenceContext = $relatedRecords[$name][$childRelationName] ?? null;
                 if (! is_array($referenceContext) || ! is_array($referenceContext['records'] ?? null) || $referenceContext['records'] === []) {
-                    throw new InvalidArgumentException(
-                        "Cannot generate {$parentClass}::{$name}: related records for {$relatedClass} must be generated before the aggregate.",
-                    );
+                    continue;
                 }
 
-                $referenceField = $reference['field'];
                 $allowedReferences = array_values(array_unique(array_map(
                     static fn (array $record): string => (string) ($record[$referenceField] ?? ''),
                     $referenceContext['records'],
@@ -195,7 +202,6 @@ class AggregatePayloadInspector
                     );
                 }
 
-                $payloadField = $childRelationName.'_reference';
                 if (array_key_exists($payloadField, $properties)) {
                     throw new InvalidArgumentException("The aggregate payload field '{$payloadField}' conflicts with a child factory attribute.");
                 }
@@ -205,7 +211,7 @@ class AggregatePayloadInspector
                         return array_filter(
                             $record,
                             static fn (mixed $value, string|int $key): bool => is_scalar($value)
-                                && (in_array((string) $key, [$referenceField, 'name', 'sale_price', 'price'], true)),
+                                && in_array((string) $key, [$referenceField, 'name', 'sale_price', 'price'], true),
                             ARRAY_FILTER_USE_BOTH,
                         );
                     },
@@ -218,13 +224,6 @@ class AggregatePayloadInspector
                     'allowed_values' => $allowedReferences,
                 ];
                 $required[] = $payloadField;
-                $references[$childRelationName] = [
-                    'related_model' => $relatedClass,
-                    'reference_field' => $referenceField,
-                    'payload_field' => $payloadField,
-                    'foreign_key' => $childRelationship['foreign_key'] ?? null,
-                    'owner_key' => $childRelationship['local_key'] ?? null,
-                ];
             }
 
             $schema[$name] = [
