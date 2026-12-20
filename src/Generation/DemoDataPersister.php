@@ -295,7 +295,8 @@ class DemoDataPersister
             $relation = $parent->{$relationshipName}();
             if (! $relation instanceof HasOneOrMany
                 || $relation->getRelated()::class !== ($definition['child_model'] ?? null)) {
-                throw new InvalidArgumentException("Discovered aggregate relationship {$parent::class}::{$relationshipName} no longer matches its Eloquent model relationship.");
+                $parentClass = $parent::class;
+                throw new InvalidArgumentException("Discovered aggregate relationship {$parentClass}::{$relationshipName} no longer matches its Eloquent model relationship.");
             }
 
             $childClass = $definition['child_model'];
@@ -350,6 +351,7 @@ class DemoDataPersister
             }
         }
     }
+
     /**
      * Refresh observer-derived model evidence before generation. This keeps older
      * profiles safe and does not execute application observers or workflows.
