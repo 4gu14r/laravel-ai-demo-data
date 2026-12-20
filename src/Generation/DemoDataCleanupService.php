@@ -50,6 +50,8 @@ class DemoDataCleanupService
                 app($workflowClass)->cleanup($context);
             }
 
+            $this->restoreExistingModelSnapshots($run, $connectionName);
+
             $relations = $run->relations()->orderByDesc('id')->get();
 
             foreach ($relations as $tracked) {
@@ -107,6 +109,73 @@ class DemoDataCleanupService
         }, 3);
 
         return $run->fresh(['items', 'relations']);
+    }
+
+
+    /**
+     * Restore changed columns on pre-existing rows before removing run-created
+     * records. Values are written through the query builder to avoid triggering
+     * application observers a second time during cleanup.
+     */
+    private function restoreExistingModelSnapshots(DemoDataRun $run, string $connectionName): void
+    {
+        $metadata = $run->metadata ?? [];
+        $snapshots = $metadata['workflow_model_snapshots'] ?? [];
+
+        if (! is_array($snapshots) || $snapshots === []) {
+            return;
+        }
+
+        foreach (array_reverse($snapshots, true) as $snapshot) {
+            if (! is_array($snapshot)
+                || ! is_string($snapshot['model_class'] ?? null)
+                || ! is_string($snapshot['model_id'] ?? null)
+                || ! is_array($snapshot['attributes'] ?? null)
+                || $snapshot['attributes'] === []) {
+                throw new UnsafeCleanupException('The automatic workflow state snapshot is invalid. Cleanup stopped before deleting run records.');
+            }
+
+            $modelClass = $snapshot['model_class'];
+            $this->assertModelClass($modelClass);
+
+            $model = (new $modelClass())->setConnection($connectionName);
+            if ($model->getConnection()->getName() !== $connectionName) {
+                throw new UnsafeCleanupException("Snapshot model {$modelClass} uses a different database connection.");
+            }
+
+            $table = $model->getTable();
+            $schema = $model->getConnection()->getSchemaBuilder();
+            if (! $schema->hasTable($table)) {
+                throw new UnsafeCleanupException("Snapshot table '{$table}' for {$modelClass} no longer exists.");
+            }
+
+            $attributes = [];
+            foreach ($snapshot['attributes'] as $attribute => $value) {
+                if (! is_string($attribute)
+                    || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $attribute) !== 1
+                    || ! $schema->hasColumn($table, $attribute)
+                    || ($value !== null && ! is_scalar($value))) {
+                    throw new UnsafeCleanupException("Snapshot for {$modelClass} contains an unsupported column or value.");
+                }
+
+                $attributes[$attribute] = $value;
+            }
+
+            $query = $model->newQueryWithoutScopes()
+                ->where($model->getKeyName(), $snapshot['model_id']);
+
+            if (! $query->exists()) {
+                continue;
+            }
+
+            $model->getConnection()
+                ->table($table)
+                ->where($model->getKeyName(), $snapshot['model_id'])
+                ->update($attributes);
+        }
+
+        unset($metadata['workflow_model_snapshots']);
+        $run->forceFill(['metadata' => $metadata])->save();
     }
 
     /**
