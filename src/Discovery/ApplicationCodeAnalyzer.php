@@ -192,7 +192,8 @@ class ApplicationCodeAnalyzer
             }
 
             $calls = [];
-            $callTypes = $parameterTypes + $this->assignedVariableTypes($statement);
+            $localVariables = $this->assignedVariableTypes($statement);
+            $callTypes = $parameterTypes + $localVariables;
             if ($statement->stmts !== null) {
                 foreach ([StaticCall::class, MethodCall::class, New_::class, FuncCall::class] as $callType) {
                     foreach ($finder->findInstanceOf($statement->stmts, $callType) as $callNode) {
@@ -210,6 +211,7 @@ class ApplicationCodeAnalyzer
                 'source_hash' => $sourceHash,
                 'visibility' => $statement->isPublic() ? 'public' : ($statement->isProtected() ? 'protected' : 'private'),
                 'static' => $statement->isStatic(),
+                'local_variables' => $localVariables,
                 'parameters' => array_map(static function (array $parameter) use ($parameterArrayKeys): array {
                     $parameter['array_keys'] = $parameterArrayKeys[$parameter['name']] ?? [];
 
