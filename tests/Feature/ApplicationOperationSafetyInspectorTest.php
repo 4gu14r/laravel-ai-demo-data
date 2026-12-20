@@ -40,6 +40,89 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
     }
 
+    public function test_it_checks_observers_for_children_created_through_a_local_eloquent_relationship(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\OrderService' => [
+                'file' => 'app/Services/OrderService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'local_variables' => [
+                            'order' => ['App\\Models\\Order'],
+                        ],
+                        'calls' => [[
+                            'to' => null,
+                            'method' => 'create',
+                            'receiver' => '$order->items()',
+                            'kind' => 'method_call',
+                            'confidence' => 'unresolved',
+                        ]],
+                    ],
+                ],
+            ],
+            'App\\Models\\Order' => [
+                'file' => 'app/Models/Order.php',
+                'methods' => [
+                    'items' => [
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Order::hasMany',
+                            'method' => 'hasMany',
+                            'kind' => 'method_call',
+                            'receiver' => '$this',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            'App\\Observers\\OrderItemObserver' => [
+                'file' => 'app/Observers/OrderItemObserver.php',
+                'methods' => [
+                    'created' => [
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Stock::firstOrCreate',
+                            'method' => 'firstOrCreate',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [
+                'App\\Models\\Product' => [],
+                'App\\Models\\Order' => [
+                    'relationships' => [[
+                        'name' => 'items',
+                        'type' => 'has_many',
+                        'related_model' => 'App\\Models\\OrderItem',
+                    ]],
+                ],
+                'App\\Models\\OrderItem' => [],
+                'App\\Models\\Stock' => [],
+            ],
+            [[
+                'source_model' => 'App\\Models\\OrderItem',
+                'observer_class' => 'App\\Observers\\OrderItemObserver',
+                'events' => ['created'],
+                'effects' => [['model' => 'App\\Models\\Stock', 'operations' => ['firstOrCreate']]],
+            ]],
+        );
+
+        $this->assertContains('App\\Observers\\OrderItemObserver::created', $result['checked_methods']);
+    }
+
     public function test_it_discovers_and_checks_observer_side_effects_for_model_creation(): void
     {
         $graph = $this->graph([
