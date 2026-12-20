@@ -91,6 +91,15 @@ The generated profile differentiates between:
 The profile also stores a workflow_analysis summary containing observer registrations, derived model evidence, and aggregate child relationships. This is structural metadata for review; it does not execute or recreate application business logic.
 
 ## How model attributes are generated
+## Database constraints and strict allowed values
+
+Before asking Gemini to generate field values, the package inspects finite allowed-value restrictions exposed by the active database schema. It supports recognizable CHECK constraints on PostgreSQL, SQLite, MySQL/MariaDB, and SQL Server, plus native enum columns on PostgreSQL and MySQL/MariaDB.
+
+When a field has a finite allowed-value list, those values are sent to Gemini as a strict structured-output enum and are validated again in PHP before any records can be persisted. The package intersects database restrictions with PHP backed-enum casts and optional Factory `ProvidesDemoDataFieldConstraints` values. If these sources contradict one another, generation stops with a clear validation error rather than guessing.
+
+Non-finite CHECK expressions (for example, ranges or complex multi-column rules) are not converted into enums. Keep domain rules that cannot be represented as a finite database constraint in the Factory's `ProvidesDemoDataFieldConstraints` contract or an application-owned workflow. Database constraints remain the final source of truth.
+
+
 
 The package reads scalar attribute names and types from each real Factory's definition() and matches them to database columns. Factory sample values are inspected only for PHP types and are never sent to Gemini or copied into the output.
 
