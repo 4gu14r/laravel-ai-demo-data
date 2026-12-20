@@ -36,27 +36,14 @@ class DomainScenarioPlanner
         }
 
         $operationMap = $this->indexOperations($operations);
-        $evidenceMap = $this->indexSourceEvidence((array) ($workflowAnalysis['source_evidence'] ?? []));
+        $evidenceMap = $this->indexSourceEvidence($sourceEvidence);
         $this->assertOperationsEvidence($operationMap, $evidenceMap);
         $this->assertDependencyGraphIsAcyclic($operationMap);
-
-        $operationNames = array_keys($operationMap);
-        $evidenceIds = [];
-
-        foreach ($operationMap as $operation) {
-            foreach (($operation['evidence_ids'] ?? []) as $evidenceId) {
-                if (is_string($evidenceId)) {
-                    $evidenceIds[] = $evidenceId;
-                }
-            }
-        }
 
         $operationEnum = array_values(array_map(
             static fn (array $operation): string => $operation['name'],
             $operationMap,
         ));
-        $evidenceMap = $this->indexSourceEvidence($sourceEvidence);
-        $this->assertOperationsEvidence($operationMap, $evidenceMap);
 
         $schema = [
             'type' => 'OBJECT',
@@ -129,6 +116,8 @@ class DomainScenarioPlanner
         }
 
         $operationMap = $this->indexOperations($operations);
+        $evidenceMap = $this->indexSourceEvidence((array) ($workflowAnalysis['source_evidence'] ?? []));
+        $this->assertOperationsEvidence($operationMap, $evidenceMap);
         $this->assertDependencyGraphIsAcyclic($operationMap);
 
         $steps = $plan['steps'] ?? null;
