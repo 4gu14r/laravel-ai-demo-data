@@ -107,19 +107,25 @@ class ProjectProfileAnalyzer
 
         foreach ($recommendations['models'] as $class => $recommendation) {
             $isDerived = isset($workflow['derived_models'][$class]);
+            $isAggregateChild = isset($workflow['aggregate_children'][$class]);
+            $isManagedByApplication = $isDerived || $isAggregateChild;
 
-            $profile['models'][$class]['enabled'] = $recommendation['enabled'];
-            $profile['models'][$class]['count'] = $recommendation['count'];
+            $profile['models'][$class]['enabled'] = $isManagedByApplication ? false : $recommendation['enabled'];
+            $profile['models'][$class]['count'] = $isManagedByApplication ? 0 : $recommendation['count'];
             $profile['models'][$class]['context'] = $recommendation['context'];
             $profile['models'][$class]['generation_mode'] = $isDerived
                 ? 'derived'
-                : 'direct';
+                : ($isAggregateChild ? 'aggregate_child' : 'direct');
             $profile['models'][$class]['relationships'] = [];
 
             if ($isDerived) {
                 $profile['models'][$class]['derived_from'] = $workflow['derived_models'][$class]['sources'] ?? [];
                 $profile['models'][$class]['generation_reason'] = $workflow['derived_models'][$class]['reason']
                     ?? 'This model is written by an application observer and must not be generated independently.';
+            } elseif ($isAggregateChild) {
+                $profile['models'][$class]['aggregate_parents'] = $workflow['aggregate_children'][$class]['parents'] ?? [];
+                $profile['models'][$class]['generation_reason'] = $workflow['aggregate_children'][$class]['reason']
+                    ?? 'This model is owned by a parent aggregate and must not be generated independently.';
             }
         }
 
@@ -321,6 +327,9 @@ class ProjectProfileAnalyzer
         $derivedModels = is_array($workflow['derived_models'] ?? null)
             ? $workflow['derived_models']
             : [];
+        $aggregateChildren = is_array($workflow['aggregate_children'] ?? null)
+            ? $workflow['aggregate_children']
+            : [];
         $warnings = [];
         $validatedModels = [];
 
@@ -370,12 +379,8 @@ class ProjectProfileAnalyzer
                 $validatedRelationships[] = $key;
             }
 
-            if (! $enabled && $validatedRelationships !== []) {
-                throw new InvalidArgumentException("Gemini selected relationships for disabled model {$class}. No profile was written.");
-            }
-
-            // Observer-derived models are excluded deterministically. Gemini sees
-            // the evidence, but cannot override the application's real lifecycle.
+            // Observer-derived and aggregate-owned models are controlled by the
+            // application's discovered lifecycle, not Gemini's recommendation.
             if (isset($derivedModels[$class])) {
                 if ($enabled || $count > 0) {
                     $warnings[] = 'Disabled direct generation for '.class_basename($class)
@@ -385,6 +390,19 @@ class ProjectProfileAnalyzer
                 $enabled = false;
                 $count = 0;
                 $validatedRelationships = [];
+            } elseif (isset($aggregateChildren[$class])) {
+                if ($enabled || $count > 0) {
+                    $warnings[] = 'Disabled direct generation for '.class_basename($class)
+                        .' because it is owned by a parent aggregate.';
+                }
+
+                $enabled = false;
+                $count = 0;
+                $validatedRelationships = [];
+            }
+
+            if (! $enabled && $validatedRelationships !== []) {
+                throw new InvalidArgumentException("Gemini selected relationships for disabled model {$class}. No profile was written.");
             }
 
             $validatedModels[$class] = [
@@ -411,6 +429,11 @@ class ProjectProfileAnalyzer
                 if (! ($validatedModels[$target]['enabled'] ?? false)) {
                     if (isset($derivedModels[$target])) {
                         $warnings[] = "Skipped {$key} because its target is observer-derived and is not generated independently.";
+                        continue;
+                    }
+
+                    if (isset($aggregateChildren[$target])) {
+                        $warnings[] = "Skipped {$key} because its target belongs to a parent aggregate and is not generated independently.";
                         continue;
                     }
 
