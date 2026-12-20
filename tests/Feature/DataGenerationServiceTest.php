@@ -97,10 +97,12 @@ class DataGenerationServiceTest extends TestCase
             )
         SQL);
 
-        Schema::connection('sqlite')->create('demo_limited_labels', function (Blueprint $table): void {
-            $table->id();
-            $table->string('label', 3);
-        });
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_limited_labels (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label VARCHAR(3) NOT NULL
+            )
+        SQL);
 
         config()->set('demo-data.gemini.api_key', 'test-key');
         config()->set('demo-data.generation.cache', false);
