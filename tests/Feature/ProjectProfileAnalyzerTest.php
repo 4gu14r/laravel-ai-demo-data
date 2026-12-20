@@ -164,6 +164,40 @@ class ProjectProfileAnalyzerTest extends TestCase
         $this->assertArrayHasKey('workflow_analysis', $profile);
     }
 
+    public function test_it_forces_aggregate_children_to_remain_disabled_even_when_gemini_selects_them(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+
+        $discovery = $this->discover();
+        $discovery['workflow'] = [
+            'observers' => [],
+            'derived_models' => [],
+            'aggregate_children' => [
+                ProjectProduct::class => [
+                    'parents' => [[
+                        'model' => ProjectCategory::class,
+                        'relationship' => 'products',
+                        'type' => 'has_many',
+                        'foreign_key' => 'category_id',
+                    ]],
+                    'reason' => 'This model is owned by a parent aggregate.',
+                ],
+            ],
+        ];
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
+        $profile = $result['profile'];
+
+        $this->assertFalse($profile['models'][ProjectProduct::class]['enabled']);
+        $this->assertSame(0, $profile['models'][ProjectProduct::class]['count']);
+        $this->assertSame('aggregate_child', $profile['models'][ProjectProduct::class]['generation_mode']);
+        $this->assertSame([], $profile['models'][ProjectProduct::class]['relationships']);
+        $this->assertSame([ProjectCategory::class], array_column($profile['models'][ProjectProduct::class]['aggregate_parents'], 'model'));
+        $this->assertNotEmpty($result['warnings']);
+        $this->assertSame(0, $result['relationship_count']);
+
+        app(ProfileManager::class)->validate($profile);
+    }
     public function test_profile_validation_rejects_direct_generation_of_a_model_marked_derived_by_workflow_analysis(): void
     {
         $profile = app(ProfileManager::class)->fromDiscovery($this->discover());
