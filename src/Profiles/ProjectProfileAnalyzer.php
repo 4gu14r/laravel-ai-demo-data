@@ -418,7 +418,7 @@ class ProjectProfileAnalyzer
 
             $recommendation['relationships'] = array_values(array_filter(
                 $recommendation['relationships'],
-                static fn (string $key): bool => (bool) ($validatedModels[$catalog[$key]['target']]['enabled'] ?? false),
+                fn (string $key): bool => (bool) ($validatedModels[$catalog[$key]['target']]['enabled'] ?? false),
             ));
         }
         unset($recommendation);
