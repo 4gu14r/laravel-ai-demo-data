@@ -341,7 +341,7 @@ class FactoryDefinitionInspector
             $type = $column[$key] ?? null;
 
             if (is_string($type)
-                && preg_match('/(?:var)?char(?:acter varying)?\\s*\\(\\s*(\\d+)\\s*\\)/i', $type, $match) === 1) {
+                && preg_match('/(?:n?varchar|n?char|character varying|character)\\s*\\(\\s*(\\d+)\\s*\\)/i', $type, $match) === 1) {
                 return max(1, (int) $match[1]);
             }
         }
