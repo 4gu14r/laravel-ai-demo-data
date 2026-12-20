@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
-use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
-use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
 use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
 use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
+use Aguiar\LaravelAiDemoData\Support\DemoDataWorkflowInspector;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
@@ -54,7 +53,7 @@ class DemoDataPersister
 
             if ($workflowClass === null) {
                 $factory = $this->makeFactory($modelClass, $settings['factory_states'] ?? []);
-                if ($factory instanceof ProvidesDemoDataPayload) {
+                if (is_callable([$factory, 'demoDataWorkflow'])) {
                     $workflowClass = $factory->demoDataWorkflow();
                 }
             }
@@ -144,9 +143,9 @@ class DemoDataPersister
                             if (is_string($workflowClass) && $workflowClass !== '') {
                                 $workflow = app($workflowClass);
 
-                                if (! $workflow instanceof DemoDataWorkflow) {
+                                if (! DemoDataWorkflowInspector::supports($workflow::class)) {
                                     throw new InvalidArgumentException(
-                                        "Workflow {$workflowClass} must implement ".DemoDataWorkflow::class.".",
+                                        "Workflow {$workflowClass} must expose public persist(array, context) and cleanup(context) methods or implement the package workflow contract.",
                                     );
                                 }
 
