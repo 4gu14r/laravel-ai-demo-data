@@ -100,6 +100,48 @@ PHP);
         }
     }
 
+    public function test_it_identifies_factory_backed_has_many_targets_as_aggregate_children(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-aggregate-factory-'.bin2hex(random_bytes(8));
+
+        try {
+            $models = [
+                'App\\Models\\Transition' => [
+                    'factory' => ['available' => true, 'class' => 'Database\\Factories\\TransitionFactory'],
+                    'relationships' => [[
+                        'name' => 'items',
+                        'type' => 'has_many',
+                        'related_model' => 'App\\Models\\TransitionItem',
+                        'foreign_key' => 'transition_id',
+                    ]],
+                ],
+                'App\\Models\\TransitionItem' => [
+                    'factory' => ['available' => true, 'class' => 'Database\\Factories\\TransitionItemFactory'],
+                    'relationships' => [],
+                ],
+            ];
+
+            $result = app(ApplicationWorkflowDiscovery::class)->discover($models, $root);
+
+            $this->assertArrayHasKey('App\\Models\\TransitionItem', $result['aggregate_children']);
+
+            $profile = app(ProfileManager::class)->fromDiscovery([
+                'models' => $models,
+                'workflow' => $result,
+            ]);
+
+            $itemSettings = $profile['models']['App\\Models\\TransitionItem'];
+
+            $this->assertFalse($itemSettings['enabled']);
+            $this->assertSame(0, $itemSettings['count']);
+            $this->assertSame('aggregate_child', $itemSettings['generation_mode']);
+            $this->assertNotEmpty($itemSettings['aggregate_parents']);
+            $this->assertStringContainsString('parent aggregate', $itemSettings['generation_reason']);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_it_identifies_a_non_factory_has_many_target_as_an_aggregate_child(): void
     {
         $root = sys_get_temp_dir().'/demo-data-aggregate-'.bin2hex(random_bytes(8));
