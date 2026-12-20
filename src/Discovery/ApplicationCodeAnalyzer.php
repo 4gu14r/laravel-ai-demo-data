@@ -7,10 +7,14 @@ namespace Aguiar\LaravelAiDemoData\Discovery;
 use Illuminate\Support\Facades\File;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
+use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
@@ -77,7 +81,7 @@ class ApplicationCodeAnalyzer
                         continue;
                     }
 
-                    $classMetadata = $this->inspectClass($classNode, $className, $root, $file, $finder);
+                    $classMetadata = $this->inspectClass($classNode, $className, $root, $file, $finder, hash('sha256', $source));
                     $symbols[$className] = $classMetadata;
 
                     foreach ($classMetadata['dependencies'] as $dependency) {
@@ -130,6 +134,7 @@ class ApplicationCodeAnalyzer
         string $root,
         string $file,
         NodeFinder $finder,
+        string $sourceHash,
     ): array {
         $propertyTypes = [];
         $dependencies = [];
@@ -187,10 +192,11 @@ class ApplicationCodeAnalyzer
             }
 
             $calls = [];
+            $callTypes = $parameterTypes + $this->assignedVariableTypes($statement);
             if ($statement->stmts !== null) {
-                foreach ([StaticCall::class, MethodCall::class, New_::class] as $callType) {
+                foreach ([StaticCall::class, MethodCall::class, New_::class, FuncCall::class] as $callType) {
                     foreach ($finder->findInstanceOf($statement->stmts, $callType) as $callNode) {
-                        $call = $this->describeCall($callNode, $className, $parameterTypes, $propertyTypes);
+                        $call = $this->describeCall($callNode, $className, $callTypes, $propertyTypes);
                         if ($call !== null) {
                             $calls[] = $call;
                         }
@@ -198,10 +204,17 @@ class ApplicationCodeAnalyzer
                 }
             }
 
+            $parameterArrayKeys = $this->parameterArrayKeys($statement, $parameters);
+
             $methods[$methodName] = [
+                'source_hash' => $sourceHash,
                 'visibility' => $statement->isPublic() ? 'public' : ($statement->isProtected() ? 'protected' : 'private'),
                 'static' => $statement->isStatic(),
-                'parameters' => $parameters,
+                'parameters' => array_map(static function (array $parameter) use ($parameterArrayKeys): array {
+                    $parameter['array_keys'] = $parameterArrayKeys[$parameter['name']] ?? [];
+
+                    return $parameter;
+                }, $parameters),
                 'return_type' => $this->typeToString($statement->returnType),
                 'line' => $statement->getStartLine(),
                 'end_line' => $statement->getEndLine(),
@@ -262,12 +275,119 @@ class ApplicationCodeAnalyzer
         ];
     }
 
+    /**
+     * Infer simple local variables assigned directly from \`new Class\` or
+     * \`Class::factory/query/create/firstOrCreate\` expressions.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private function assignedVariableTypes(ClassMethod $method): array
+    {
+        if ($method->stmts === null) {
+            return [];
+        }
+
+        $types = [];
+        $finder = new NodeFinder();
+
+        foreach ($finder->findInstanceOf($method->stmts, Assign::class) as $assignment) {
+            if (! $assignment->var instanceof Node\Expr\Variable
+                || ! is_string($assignment->var->name)) {
+                continue;
+            }
+
+            $class = null;
+            if ($assignment->expr instanceof New_) {
+                $class = $this->nameToString($assignment->expr->class);
+            } elseif ($assignment->expr instanceof StaticCall) {
+                $class = $this->nameToString($assignment->expr->class);
+            } elseif ($assignment->expr instanceof Node\Expr\MethodCall) {
+                $class = $this->staticCallRootClass($assignment->expr);
+            }
+
+            if (is_string($class) && $class !== '' && ! in_array(strtolower($class), ['self', 'static', 'parent'], true)) {
+                $types[$assignment->var->name] = [$class];
+            }
+        }
+
+        return $types;
+    }
+
+    /**
+     * Discover string-keyed array input reads for each method parameter.
+     * Keys are structural evidence only; values and literals are never returned.
+     *
+     * @param array<int, array<string, mixed>> $parameters
+     * @return array<string, array<int, string>>
+     */
+    private function parameterArrayKeys(ClassMethod $method, array $parameters): array
+    {
+        if ($method->stmts === null) {
+            return [];
+        }
+
+        $arrayParameters = [];
+        foreach ($parameters as $parameter) {
+            if (($parameter['type'] ?? null) === 'array' && is_string($parameter['name'] ?? null)) {
+                $arrayParameters[$parameter['name']] = [];
+            }
+        }
+
+        if ($arrayParameters === []) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        foreach ($finder->findInstanceOf($method->stmts, ArrayDimFetch::class) as $access) {
+            if (! $access->var instanceof Node\Expr\Variable
+                || ! is_string($access->var->name)
+                || ! array_key_exists($access->var->name, $arrayParameters)
+                || ! $access->dim instanceof String_) {
+                continue;
+            }
+
+            $key = $access->dim->value;
+            if ($key !== ''
+                && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/', $key) === 1
+                && ! preg_match('/(password|secret|token|credential|api[_-]?key|private[_-]?key|authorization)/i', $key)) {
+                $arrayParameters[$access->var->name][$key] = true;
+            }
+        }
+
+        foreach ($arrayParameters as $name => $keys) {
+            $arrayParameters[$name] = array_keys($keys);
+            sort($arrayParameters[$name]);
+        }
+
+        return $arrayParameters;
+    }
+
     private function describeCall(
         Node $node,
         string $className,
         array $parameterTypes,
         array $propertyTypes,
     ): ?array {
+        if ($node instanceof FuncCall) {
+            $function = $this->nameToString($node->name);
+            if ($function === null) {
+                return [
+                    'to' => null,
+                    'kind' => 'function_call',
+                    'line' => $node->getStartLine(),
+                    'confidence' => 'unresolved',
+                ];
+            }
+
+            return [
+                'to' => $function,
+                'method' => $function,
+                'kind' => 'function_call',
+                'line' => $node->getStartLine(),
+                'confidence' => 'high',
+            ];
+        }
+
         if ($node instanceof New_) {
             $target = $this->nameToString($node->class);
             if ($target === null) {
@@ -298,6 +418,8 @@ class ApplicationCodeAnalyzer
 
             return [
                 'to' => $targetClass.'::'.$method,
+                'method' => $method,
+                'receiver' => $targetClass,
                 'kind' => 'static_call',
                 'line' => $node->getStartLine(),
                 'confidence' => 'high',
@@ -345,7 +467,26 @@ class ApplicationCodeAnalyzer
             return $name !== null ? [$name] : [];
         }
 
+        if ($receiver instanceof MethodCall) {
+            $rootClass = $this->staticCallRootClass($receiver);
+
+            return $rootClass !== null ? [$rootClass] : [];
+        }
+
         return [];
+    }
+
+    private function staticCallRootClass(Node $expression): ?string
+    {
+        if ($expression instanceof StaticCall) {
+            return $this->nameToString($expression->class);
+        }
+
+        if ($expression instanceof MethodCall) {
+            return $this->staticCallRootClass($expression->var);
+        }
+
+        return null;
     }
 
     private function receiverDescription(Node $receiver): string
@@ -354,8 +495,19 @@ class ApplicationCodeAnalyzer
             return is_string($receiver->name) ? '$'.$receiver->name : 'dynamic variable';
         }
 
-        if ($receiver instanceof PropertyFetch && $receiver->var instanceof Node\Expr\Variable && $receiver->var->name === 'this' && $receiver->name instanceof Node\Identifier) {
+        if ($receiver instanceof PropertyFetch
+            && $receiver->var instanceof Node\Expr\Variable
+            && $receiver->var->name === 'this'
+            && $receiver->name instanceof Node\Identifier) {
             return '$this->'.$receiver->name->toString();
+        }
+
+        if ($receiver instanceof MethodCall && $receiver->name instanceof Node\Identifier) {
+            return $this->receiverDescription($receiver->var).'->'.$receiver->name->toString().'()';
+        }
+
+        if ($receiver instanceof StaticCall && $receiver->name instanceof Node\Identifier) {
+            return (string) $this->nameToString($receiver->class).'::'.$receiver->name->toString().'()';
         }
 
         return $receiver::class;

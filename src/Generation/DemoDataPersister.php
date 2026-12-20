@@ -31,6 +31,7 @@ class DemoDataPersister
         private readonly ModelDiscovery $models,
         private readonly ApplicationWorkflowDiscovery $workflows,
         private readonly AggregatePayloadInspector $aggregates,
+        private readonly ApplicationOperationExecutor $operationExecutor,
     ) {}
 
     /**
@@ -140,6 +141,15 @@ class DemoDataPersister
             $order = $generationPlan['order'];
             $aggregateDefinitions = $generationPlan['aggregate_definitions'];
             $payloads = $generationPlan['payloads'];
+            $preparedOperations = $this->operationExecutor->prepare($profile, $payloads);
+            $managedOutputModels = [];
+            foreach (($profile['workflow_analysis']['scenario_plan']['steps'] ?? []) as $scenarioStep) {
+                foreach (($scenarioStep['produces_models'] ?? []) as $modelClass) {
+                    if (is_string($modelClass)) {
+                        $managedOutputModels[$modelClass] = true;
+                    }
+                }
+            }
 
             // Derived models are not generated directly, but records newly created
             // by application observers belong to this run and must be tracked for cleanup.
@@ -149,7 +159,7 @@ class DemoDataPersister
             app()->instance(DemoDataRunContext::class, $context);
 
             try {
-                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context, $workflowClasses, $aggregateDefinitions): void {
+                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context, $workflowClasses, $aggregateDefinitions, $preparedOperations, $managedOutputModels): void {
                     $run->forceFill(['status' => 'persisting'])->save();
 
                     /** @var array<string, array<int, Model>> $created */
@@ -158,6 +168,16 @@ class DemoDataPersister
                     foreach ($order as $modelClass) {
                         $created[$modelClass] = [];
                         $settings = $profile['models'][$modelClass];
+
+                        if (isset($managedOutputModels[$modelClass])) {
+                            if (isset($workflowClasses[$modelClass])) {
+                                throw new InvalidArgumentException("Model {$modelClass} cannot use both an automatic domain operation and an explicit Factory workflow. Choose one execution path.");
+                            }
+
+                            // The real application operation owns this model. Its Factory
+                            // payload was used only as a schema-aware source of input values.
+                            continue;
+                        }
 
                         foreach ($payloads[$modelClass] as $payload) {
                             $context->scope($modelClass);
@@ -223,6 +243,10 @@ class DemoDataPersister
                         }
                     }
 
+                    // All independent catalog/foundation rows now exist. Execute the
+                    // validated scenario through the real application entry points;
+                    // observer-created and aggregate-owned rows are tracked by Eloquent.
+                    $created = $this->operationExecutor->execute($preparedOperations, $profile, $context, $created);
                     $created = $this->mergeTrackedModels($created, $context);
                     $this->attachManyToManyRelationships($profile['models'] ?? [], $created, $connectionName, $context);
 
@@ -354,7 +378,9 @@ class DemoDataPersister
             }
         }
 
-        $profile['workflow_analysis'] = $analysis;
+        // Refresh safety metadata without discarding the source-grounded domain
+        // model, scenario plan, and evidence references saved by configuration.
+        $profile['workflow_analysis'] = array_merge($existingAnalysis, $analysis);
         $derivedModels = $analysis['derived_models'] ?? [];
         $aggregateChildren = $analysis['aggregate_children'] ?? [];
 

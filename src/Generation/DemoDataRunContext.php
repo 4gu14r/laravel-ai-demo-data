@@ -96,6 +96,172 @@ class DemoDataRunContext
     }
 
     /**
+     * Capture original scalar values before an application workflow updates a
+     * pre-existing Eloquent row. Newly created rows are already tracked and
+     * will be deleted, so they do not need a state snapshot.
+     *
+     * Sensitive fields and non-scalar values fail closed because their values
+     * must not be copied into the run's cleanup metadata.
+     */
+    public function rememberExistingModelChanges(Model $model): void
+    {
+        if (! $model->exists || $model->getKey() === null
+            || $model->getConnection()->getName() !== $this->connectionName
+            || str_starts_with($model::class, 'Aguiar\\LaravelAiDemoData\\Models\\')) {
+            return;
+        }
+
+        $alreadyCreatedByRun = DemoDataRunItem::on($this->connectionName)
+            ->where('run_id', $this->run->getKey())
+            ->where('model_class', $model::class)
+            ->where('model_id', (string) $model->getKey())
+            ->exists();
+
+        if ($alreadyCreatedByRun) {
+            return;
+        }
+
+        $dirty = $model->getDirty();
+        if ($dirty === []) {
+            return;
+        }
+
+        $original = [];
+        foreach (array_keys($dirty) as $attribute) {
+            $normalized = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $attribute));
+            if (preg_match('/(^|_)(password|token|secret|credential|api_key|private_key|email|phone|cpf|cnpj|address|birth|ssn)(_|$)/', $normalized) === 1) {
+                throw new UnsafeCleanupException(
+                    "Automatic workflow execution cannot safely snapshot sensitive field ".get_class($model).".{$attribute}; use an explicit workflow that handles its cleanup.",
+                );
+            }
+
+            $value = $model->getRawOriginal($attribute);
+            if ($value !== null && ! is_scalar($value)) {
+                throw new UnsafeCleanupException(
+                    "Automatic workflow execution cannot safely snapshot non-scalar field ".get_class($model).".{$attribute}; use an explicit workflow that handles its cleanup.",
+                );
+            }
+
+            $original[$attribute] = $value;
+        }
+
+        $metadata = $this->run->metadata ?? [];
+        $snapshots = $metadata['workflow_model_snapshots'] ?? [];
+        $snapshotKey = $model::class.'|'.(string) $model->getKey();
+        $existing = $snapshots[$snapshotKey] ?? [
+            'model_class' => $model::class,
+            'model_id' => (string) $model->getKey(),
+            'attributes' => [],
+        ];
+
+        foreach ($original as $attribute => $value) {
+            // Preserve the value from before the first workflow update.
+            if (! array_key_exists($attribute, $existing['attributes'])) {
+                $existing['attributes'][$attribute] = $value;
+            }
+        }
+
+        $snapshots[$snapshotKey] = $existing;
+        $metadata['workflow_model_snapshots'] = $snapshots;
+        $this->run->forceFill(['metadata' => $metadata])->save();
+    }
+
+    /**
+     * Snapshot all existing rows of models declared as modified by the selected
+     * business scenario. This also covers query-builder increments/updates that
+     * bypass Eloquent's updating event.
+     *
+     * @param class-string<Model> $modelClass
+     */
+    public function snapshotExistingModelRows(string $modelClass): void
+    {
+        if (! class_exists($modelClass) || ! is_subclass_of($modelClass, Model::class)) {
+            throw new UnsafeCleanupException("Cannot snapshot unknown domain model {$modelClass}.");
+        }
+
+        $model = (new $modelClass())->setConnection($this->connectionName);
+        if ($model->getConnection()->getName() !== $this->connectionName) {
+            throw new UnsafeCleanupException("Domain model {$modelClass} uses a different database connection.");
+        }
+
+        $maximumRows = max(1, min(20000, (int) config('demo-data.safety.max_snapshot_rows', 5000)));
+        // Use the query builder directly: reading models through Eloquent would
+        // dispatch retrieved events and could execute application code during
+        // the supposedly read-only snapshot phase.
+        $connection = $model->getConnection();
+        $table = $model->getTable();
+        $keyName = $model->getKeyName();
+        $rows = $connection->table($table)->limit($maximumRows + 1)->get();
+
+        if ($rows->count() > $maximumRows) {
+            throw new UnsafeCleanupException(
+                "Domain model {$modelClass} has more than {$maximumRows} existing rows; automatic snapshotting was stopped. Use an explicit workflow with a targeted reversible update.",
+            );
+        }
+
+        foreach ($rows as $row) {
+            $modelId = (string) ($row->{$keyName} ?? '');
+            if ($modelId === '') {
+                throw new UnsafeCleanupException("Could not identify a stable primary key for {$modelClass}; automatic snapshotting was stopped.");
+            }
+
+            $alreadyCreatedByRun = DemoDataRunItem::on($this->connectionName)
+                ->where('run_id', $this->run->getKey())
+                ->where('model_class', $modelClass)
+                ->where('model_id', $modelId)
+                ->exists();
+
+            if ($alreadyCreatedByRun) {
+                continue;
+            }
+
+            $attributes = [];
+            foreach ((array) $row as $attribute => $currentValue) {
+                if ($attribute === $keyName) {
+                    continue;
+                }
+
+                $normalized = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $attribute));
+                if (preg_match('/(^|_)(password|token|secret|credential|api_key|private_key|email|phone|cpf|cnpj|address|birth|ssn)(_|$)/', $normalized) === 1) {
+                    throw new UnsafeCleanupException(
+                        "Model {$modelClass} contains sensitive column {$attribute}; automatic workflow snapshotting was stopped to prevent incomplete rollback.",
+                    );
+                }
+
+                $original = $currentValue;
+                if ($original !== null && ! is_scalar($original)) {
+                    continue;
+                }
+
+                $attributes[$attribute] = $original;
+            }
+
+            if ($attributes === []) {
+                continue;
+            }
+
+            $metadata = $this->run->metadata ?? [];
+            $snapshots = $metadata['workflow_model_snapshots'] ?? [];
+            $snapshotKey = $modelClass.'|'.$modelId;
+            $existing = $snapshots[$snapshotKey] ?? [
+                'model_class' => $modelClass,
+                'model_id' => $modelId,
+                'attributes' => [],
+            ];
+
+            foreach ($attributes as $attribute => $value) {
+                if (! array_key_exists($attribute, $existing['attributes'])) {
+                    $existing['attributes'][$attribute] = $value;
+                }
+            }
+
+            $snapshots[$snapshotKey] = $existing;
+            $metadata['workflow_model_snapshots'] = $snapshots;
+            $this->run->forceFill(['metadata' => $metadata])->save();
+        }
+    }
+
+    /**
      * Track a many-to-many link that was attached by an application workflow.
      *
      * The owner must have been created in this run. The related row may be an

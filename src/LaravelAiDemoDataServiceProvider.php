@@ -20,6 +20,8 @@ use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryAllowedValuesInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelFieldEnumInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationExecutor;
+use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
@@ -58,6 +60,8 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(DomainScenarioPlanner::class);
         $this->app->singleton(ProjectProfileAnalyzer::class);
         $this->app->singleton(DataGenerationService::class);
+        $this->app->singleton(ApplicationOperationSafetyInspector::class);
+        $this->app->singleton(ApplicationOperationExecutor::class);
         $this->app->singleton(DemoDataPersister::class);
         $this->app->singleton(DemoDataCleanupService::class);
     }
@@ -78,6 +82,16 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
 
             if ($model instanceof Model && app()->bound(DemoDataRunContext::class)) {
                 app(DemoDataRunContext::class)->track($model);
+            }
+        });
+
+        // Snapshot dirty values before updates to records that predate the run.
+        // This allows demo-data:clear to restore application-owned business state.
+        Event::listen('eloquent.updating: *', function (string $eventName, array $payload): void {
+            $model = $payload[0] ?? null;
+
+            if ($model instanceof Model && app()->bound(DemoDataRunContext::class)) {
+                app(DemoDataRunContext::class)->rememberExistingModelChanges($model);
             }
         });
 

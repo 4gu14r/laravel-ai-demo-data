@@ -7,10 +7,12 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Exceptions\UnsafeCleanupException;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
+use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoStock;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoTag;
+use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
@@ -214,6 +216,52 @@ class DemoDataPersistenceTest extends TestCase
 
         $this->assertSame('completed', $run->fresh()->status);
         $this->assertDatabaseHas('demo_products', ['id' => $generatedProductId], 'sqlite');
+    }
+
+    public function test_cleanup_restores_preexisting_rows_modified_without_eloquent_events(): void
+    {
+        $product = DemoProduct::factory()->create(['name' => 'Existing inventory product']);
+        $stock = DemoStock::factory()->create([
+            'product_id' => $product->getKey(),
+            'quantity' => 8,
+        ]);
+
+        $run = DemoDataRun::query()->create([
+            'profile_name' => 'snapshot-test',
+            'provider' => 'test',
+            'environment' => 'testing',
+            'status' => 'completed',
+            'started_at' => now(),
+            'completed_at' => now(),
+        ]);
+
+        $retrievedEvents = 0;
+        Event::listen('eloquent.retrieved: '.DemoStock::class, function () use (&$retrievedEvents): void {
+            $retrievedEvents++;
+        });
+
+        $context = new DemoDataRunContext($run, 'sqlite');
+        $context->snapshotExistingModelRows(DemoStock::class);
+        $this->assertSame(0, $retrievedEvents, 'Snapshotting must not dispatch Eloquent retrieved events.');
+
+        // Query-builder increments bypass model updating/saved events.
+        DB::connection('sqlite')->table('demo_stocks')
+            ->where('id', $stock->getKey())
+            ->increment('quantity', 17);
+
+        $this->assertDatabaseHas('demo_stocks', [
+            'id' => $stock->getKey(),
+            'quantity' => 25,
+        ], 'sqlite');
+
+        app(DemoDataCleanupService::class)->cleanup($run);
+
+        $this->assertDatabaseHas('demo_stocks', [
+            'id' => $stock->getKey(),
+            'quantity' => 8,
+        ], 'sqlite');
+        $this->assertSame('cleaned', $run->fresh()->status);
+        $this->assertArrayNotHasKey('workflow_model_snapshots', $run->fresh()->metadata ?? []);
     }
 
     public function test_sensitive_factory_attributes_cannot_be_enabled_with_field_instructions(): void

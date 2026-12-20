@@ -32,6 +32,7 @@ return [
     'safety' => [
         'allowed_environments' => ['local', 'testing'],
         'allow_production' => (bool) env('DEMO_DATA_ALLOW_PRODUCTION', false),
+        'max_snapshot_rows' => (int) env('DEMO_DATA_MAX_SNAPSHOT_ROWS', 5000),
     ],
 
     'discovery' => [
