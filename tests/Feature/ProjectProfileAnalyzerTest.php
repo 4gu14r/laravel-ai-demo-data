@@ -434,6 +434,7 @@ PHP);
         config()->set('demo-data.gemini.api_key', 'test-gemini-key');
         config()->set('demo-data.gemini.model', 'gemini-3.8-flash');
         config()->set('demo-data.generation.max_retries', 0);
+        config()->set('demo-data.generation.cache', false);
 
         Http::fake([
             'generativelanguage.googleapis.com/*' => Http::response([
