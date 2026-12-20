@@ -22,7 +22,7 @@ class DomainScenarioPlanner
      * @param array<string, mixed> $workflowAnalysis
      * @return array<string, mixed>
      */
-    public function plan(array $operations, array $workflowAnalysis = []): array
+    public function plan(array $operations, array $workflowAnalysis = [], array $sourceEvidence = [], array $modelSettings = []): array
     {
         if ($operations === []) {
             return [
@@ -53,6 +53,7 @@ class DomainScenarioPlanner
             static fn (array $operation): string => $operation['name'],
             $operationMap,
         ));
+        $evidenceMap = $this->indexSourceEvidence($sourceEvidence);
 
         $schema = [
             'type' => 'OBJECT',
@@ -85,6 +86,7 @@ class DomainScenarioPlanner
             'side_effects' => $operation['side_effects'] ?? [],
             'invariants' => $operation['invariants'] ?? [],
             'evidence_ids' => $operation['evidence_ids'] ?? [],
+            'input_schema' => $this->inputSchemaForOperation($operation, $evidenceMap),
         ], array_values($operationMap));
 
         $prompt = "You are planning one realistic fictitious data scenario for an existing Laravel application.\n"
@@ -105,7 +107,7 @@ class DomainScenarioPlanner
             ],
         )->data;
 
-        return $this->validatePlannerResponse($response, $operationMap, $workflowAnalysis);
+        return $this->validatePlannerResponse($response, $operationMap, $workflowAnalysis, $evidenceMap, $modelSettings);
     }
 
     /**
@@ -116,7 +118,7 @@ class DomainScenarioPlanner
      * @param array<string, mixed> $plan
      * @return array<string, mixed>
      */
-    public function validateStoredPlan(array $operations, array $workflowAnalysis, array $plan): array
+    public function validateStoredPlan(array $operations, array $workflowAnalysis, array $plan, array $modelSettings = []): array
     {
         if ($operations === [] || ($plan['status'] ?? null) === 'not_available') {
             return $plan;
@@ -154,6 +156,8 @@ class DomainScenarioPlanner
             $orderedSteps,
             $operationMap,
             $workflowAnalysis,
+            $this->indexSourceEvidence((array) ($workflowAnalysis['source_evidence'] ?? [])),
+            $modelSettings,
         );
 
         if (($plan['status'] ?? null) !== 'validated') {
@@ -168,7 +172,7 @@ class DomainScenarioPlanner
      * @param array<string, array<string, mixed>> $operationMap
      * @param array<string, mixed> $workflowAnalysis
      */
-    private function validatePlannerResponse(array $response, array $operationMap, array $workflowAnalysis): array
+    private function validatePlannerResponse(array $response, array $operationMap, array $workflowAnalysis, array $evidenceMap, array $modelSettings): array
     {
         $name = $response['scenario_name'] ?? null;
         $goal = $response['goal'] ?? null;
@@ -216,6 +220,8 @@ class DomainScenarioPlanner
             $orderedSteps,
             $operationMap,
             $workflowAnalysis,
+            $evidenceMap,
+            $modelSettings,
         );
     }
 
@@ -358,9 +364,89 @@ class DomainScenarioPlanner
     }
 
     /**
+     * @param array<int, array<string, mixed>> $sourceEvidence
+     * @return array<string, array<string, mixed>>
+     */
+    private function indexSourceEvidence(array $sourceEvidence): array
+    {
+        $indexed = [];
+
+        foreach ($sourceEvidence as $item) {
+            if (! is_array($item) || ! is_string($item['id'] ?? null)) {
+                continue;
+            }
+
+            $indexed[$item['id']] = $item;
+        }
+
+        return $indexed;
+    }
+
+    /**
+     * @param array<string, mixed> $operation
+     * @param array<string, array<string, mixed>> $evidenceMap
+     * @return array<int, array<string, mixed>>
+     */
+    private function inputSchemaForOperation(array $operation, array $evidenceMap): array
+    {
+        $entrypointEvidenceId = $operation['entrypoint']['evidence_id'] ?? null;
+        $evidence = is_string($entrypointEvidenceId) ? ($evidenceMap[$entrypointEvidenceId] ?? []) : [];
+        $schema = [];
+
+        foreach (($evidence['parameters'] ?? []) as $parameter) {
+            if (! is_array($parameter) || ! is_string($parameter['name'] ?? null)) {
+                continue;
+            }
+
+            $schema[] = [
+                'name' => $parameter['name'],
+                'type' => is_string($parameter['type'] ?? null) ? $parameter['type'] : 'mixed',
+                'required' => ! (bool) ($parameter['has_default'] ?? false)
+                    && ! (bool) ($parameter['variadic'] ?? false),
+                'variadic' => (bool) ($parameter['variadic'] ?? false),
+                'by_reference' => (bool) ($parameter['by_reference'] ?? false),
+            ];
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     * @return array<int, array<string, mixed>>
+     */
+    private function configuredRelationships(array $settings): array
+    {
+        $discovered = [];
+
+        foreach (($settings['discovered_relationships'] ?? []) as $relationship) {
+            if (! is_array($relationship) || ! is_string($relationship['name'] ?? null)) {
+                continue;
+            }
+
+            $name = $relationship['name'];
+            $hint = $settings['relationships'][$name] ?? [];
+
+            $discovered[] = [
+                'name' => $name,
+                'type' => $relationship['type'] ?? 'unknown',
+                'related_model' => $relationship['related_model'] ?? null,
+                'configured' => is_array($hint) && $hint !== [],
+                'strategy' => is_array($hint) ? ($hint['strategy'] ?? null) : null,
+                'required' => is_array($hint) ? ($hint['required'] ?? null) : null,
+                'count' => is_array($hint) ? ($hint['count'] ?? null) : null,
+            ];
+        }
+
+        return $discovered;
+    }
+
+    /**
      * @param array<int, array{operation: string, rationale: string}> $orderedSteps
      * @param array<string, array<string, mixed>> $operations
      * @param array<string, mixed> $workflowAnalysis
+     * @param array<string, array<string, mixed>> $evidenceMap
+     * @param array<string, array<string, mixed>> $modelSettings
      */
     private function buildPlan(
         string $name,
@@ -368,6 +454,8 @@ class DomainScenarioPlanner
         array $orderedSteps,
         array $operations,
         array $workflowAnalysis,
+        array $evidenceMap,
+        array $modelSettings,
     ): array {
         if ($name === '' || mb_strlen($name) > 120 || $goal === '' || mb_strlen($goal) > 500) {
             throw new InvalidArgumentException('The domain scenario name or goal is invalid.');
@@ -394,6 +482,12 @@ class DomainScenarioPlanner
                 'side_effects' => array_values($operation['side_effects'] ?? []),
                 'invariants' => array_values($operation['invariants'] ?? []),
                 'evidence_ids' => array_values($operation['evidence_ids'] ?? []),
+                'input_schema' => $this->inputSchemaForOperation($operation, $evidenceMap),
+                'expected_outputs' => [
+                    'creates' => array_values($operation['produces_models'] ?? []),
+                    'modifies' => array_values($operation['modifies_models'] ?? []),
+                    'side_effects' => array_values($operation['side_effects'] ?? []),
+                ],
             ];
 
             foreach ([
@@ -411,6 +505,8 @@ class DomainScenarioPlanner
                             : (isset($aggregateChildren[$modelClass]) ? 'aggregate_child' : 'business_model'),
                         'produced_by' => [],
                         'modified_by' => [],
+                        'configured_count' => (int) ($modelSettings[$modelClass]['count'] ?? 0),
+                        'relationships' => $this->configuredRelationships($modelSettings[$modelClass] ?? []),
                     ];
                     $modelRoles[$modelClass][$role][] = $operation['name'];
                 }
