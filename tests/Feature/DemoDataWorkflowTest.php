@@ -90,6 +90,13 @@ class DemoDataWorkflowTest extends TestCase
         config()->set('demo-data.generation.max_retries', 0);
     }
 
+
+    public function test_interface_free_workflow_convention_validates_runtime_parameter_types(): void
+    {
+        $this->assertTrue(DemoDataWorkflowInspector::supports(ConventionDemoWorkflow::class));
+        $this->assertFalse(DemoDataWorkflowInspector::supports(\\Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\ConventionDemoInvalidWorkflow::class));
+    }
+
     public function test_factory_declared_nested_payload_runs_the_application_workflow_and_is_fully_tracked_for_cleanup(): void
     {
         $category = DemoWorkflowCategory::query()->create(['name' => 'Original category']);
