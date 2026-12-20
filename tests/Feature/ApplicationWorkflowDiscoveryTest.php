@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
+use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Support\Facades\File;
 
@@ -134,6 +135,36 @@ PHP);
                 'components',
                 $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['relationship'],
             );
+
+            $profile = app(ProfileManager::class)->fromDiscovery([
+                'models' => [
+                    'App\\Models\\Product' => [
+                        'factory' => [
+                            'available' => true,
+                            'class' => 'Database\\Factories\\ProductFactory',
+                            'attributes' => [],
+                        ],
+                        'relationships' => [[
+                            'name' => 'components',
+                            'type' => 'has_many',
+                            'related_model' => 'App\\Models\\ProductComponent',
+                            'foreign_key' => 'product_id',
+                        ]],
+                    ],
+                    'App\\Models\\ProductComponent' => [
+                        'factory' => [
+                            'available' => false,
+                            'error' => 'ProductComponent has no factory.',
+                        ],
+                        'relationships' => [],
+                    ],
+                ],
+                'workflow' => $result,
+            ]);
+
+            $profilePhp = app(ProfileManager::class)->toPhp($profile);
+            $this->assertStringContainsString('Product::components', $profilePhp);
+            $this->assertStringContainsString('not an independent generation target', $profilePhp);
         } finally {
             File::deleteDirectory($root);
         }
