@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Discovery;
 
-use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
-use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataPayload;
-use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataFieldConstraints;
+use Aguiar\LaravelAiDemoData\Support\DemoDataWorkflowInspector;
 use BackedEnum;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -82,7 +80,7 @@ class FactoryDefinitionInspector
             $instructions = is_array($settings['field_instructions'] ?? null)
                 ? $settings['field_instructions']
                 : [];
-            $fieldConstraints = $factory instanceof ProvidesDemoDataFieldConstraints ? $factory->demoDataFieldConstraints() : [];
+            $fieldConstraints = is_callable([$factory, 'demoDataFieldConstraints']) ? $factory->demoDataFieldConstraints() : [];
             if (! is_array($fieldConstraints)) {
                 throw new InvalidArgumentException("The demo-data field constraints for {$modelClass} must be an array.");
             }
@@ -193,7 +191,16 @@ class FactoryDefinitionInspector
             $payloadSchema = [];
             $workflowClass = null;
 
-            if ($factory instanceof ProvidesDemoDataPayload) {
+            $hasPayloadSchema = is_callable([$factory, 'demoDataPayloadSchema']);
+            $hasWorkflowDeclaration = is_callable([$factory, 'demoDataWorkflow']);
+
+            if ($hasPayloadSchema || $hasWorkflowDeclaration) {
+                if (! $hasPayloadSchema || ! $hasWorkflowDeclaration) {
+                    throw new InvalidArgumentException(
+                        "The factory {$factory::class} must expose both demoDataPayloadSchema() and demoDataWorkflow().",
+                    );
+                }
+
                 $payloadSchema = $factory->demoDataPayloadSchema();
                 $workflowClass = $factory->demoDataWorkflow();
 
@@ -201,12 +208,10 @@ class FactoryDefinitionInspector
                     throw new InvalidArgumentException("The demo-data payload schema for {$modelClass} must be an array.");
                 }
 
-                if (! is_string($workflowClass)
-                    || ! class_exists($workflowClass)
-                    || ! is_subclass_of($workflowClass, DemoDataWorkflow::class)) {
+                if (! DemoDataWorkflowInspector::supports($workflowClass)) {
                     $factoryClass = $factory::class;
                     throw new InvalidArgumentException(
-                        "The demo-data workflow declared by {$factoryClass} must implement ".DemoDataWorkflow::class.".",
+                        "The demo-data workflow declared by {$factoryClass} must expose public persist(array, context) and cleanup(context) methods or implement ".\Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow::class.".",
                     );
                 }
             }
