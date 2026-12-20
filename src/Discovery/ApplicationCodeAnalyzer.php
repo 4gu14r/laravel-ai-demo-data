@@ -492,7 +492,26 @@ class ApplicationCodeAnalyzer
     private function receiverDescription(Node $receiver): string
     {
         if ($receiver instanceof Node\Expr\Variable) {
-            return is_string($receiver->name) ? '
+            return is_string($receiver->name) ? '$'.$receiver->name : 'dynamic variable';
+        }
+
+        if ($receiver instanceof PropertyFetch
+            && $receiver->var instanceof Node\Expr\Variable
+            && $receiver->var->name === 'this'
+            && $receiver->name instanceof Node\Identifier) {
+            return '$this->'.$receiver->name->toString();
+        }
+
+        if ($receiver instanceof MethodCall && $receiver->name instanceof Node\Identifier) {
+            return $this->receiverDescription($receiver->var).'->'.$receiver->name->toString().'()';
+        }
+
+        if ($receiver instanceof StaticCall && $receiver->name instanceof Node\Identifier) {
+            return (string) $this->nameToString($receiver->class).'::'.$receiver->name->toString().'()';
+        }
+
+        return $receiver::class;
+    }
 
     private function resolvedClassLikeName(ClassLike $class, string $namespace): ?string
     {
