@@ -66,22 +66,24 @@ The command:
 1. Discovers existing Eloquent models and their database tables.
 2. Inspects Laravel Factory definitions without creating records or expanding nested factories.
 3. Reads safe column metadata and existing Eloquent relationships, including allowed values from backed-enum casts and Factory field constraints.
-4. Statically scans application source for conventional Eloquent observer registrations and direct model write operations, without executing application code.
-5. Detects models that are children of factory-backed models through hasOne or hasMany relationships, even when the child also has its own Factory.
-6. Sends structural and workflow metadata to Gemini so it can infer the application domain and choose useful direct-generation models.
-7. The package forcibly excludes observer-derived models from direct generation, regardless of the AI recommendation. It repeats the static observer scan before each generation run, so older saved profiles receive the same protection.
-8. Validates every model and relationship against the discovered allowlists.
-9. Writes the profile to config/demo-data-profile.php.
+4. Parses PHP source from `app/`, `routes/`, and `bootstrap/` into a static symbol and call graph; discovery never instantiates application classes or executes their methods.
+5. Collects a bounded set of method excerpts from `app/`, with comments and free-form string literals removed, and attaches stable evidence IDs, signatures, and call references.
+6. Sends structural metadata plus this sanitized evidence to Gemini so it can infer the project context and propose business operations tied to discovered methods and model classes.
+7. Validates every evidence ID, entry point, model reference, and relationship. Unsupported references are rejected before the profile is written.
+8. The package forcibly excludes observer-derived and aggregate-owned models from direct generation, regardless of the AI recommendation. It repeats the static observer scan before each generation run, so older saved profiles receive the same protection.
+9. Writes the profile to config/demo-data-profile.php, including evidence references and validated domain-operation summaries.
 
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
 ### What is sent to Gemini
 
-The analysis request contains structural metadata such as model class names, table names, safe column names and types, Factory class names, safe Factory attribute names and types, and discovered relationship names and targets.
+The analysis request contains structural metadata (model/table names, safe column and Factory metadata, and relationships) plus a bounded selection of method excerpts from the application's `app/` directory. Excerpts are selected from the locally discovered AST graph and include method signatures, call references, source file/line references, and stable evidence IDs.
 
-The package does **not** send database records, Factory sample values, credentials, contact/personal fields excluded by its safety rules, API keys, or the application's \`.env\` contents. The command does not create, update, or delete application records.
+Before sending excerpts, the package removes PHP comments and free-form string literals. Only enum-like uppercase string tokens are retained so values such as `PURCHASE` and `SALE` can remain understandable. The local source root is never included in the request. Database records, Factory sample values, `.env` contents, credentials stored in configuration, and fields excluded by the existing personal/contact safety rules are not intentionally included.
 
-The generated PHP profile is configuration, not executable AI-generated application code. The package does not generate arbitrary services or modify your business logic.
+This sanitizer is defense in depth, not a formal guarantee that arbitrary source code contains no sensitive value. Avoid hard-coded secrets in application source, review the selected evidence and your provider's data policies, and do not run analysis against code that you are not permitted to share. The command remains read-only: it does not create, update, or delete application records.
+
+Gemini's domain interpretation is saved under `workflow_analysis.domain_understanding`. Each accepted operation must identify an entry-point evidence ID and may reference only discovered evidence and models. In this stage, these operations are analyzed and stored; automatic execution through the discovered business services is a separate stage of the workflow engine and is not yet enabled.
 
 ### How workflow-aware selection works
 
@@ -93,7 +95,7 @@ The package recognizes three different roles:
 
 For example, when a movement-item observer calls Stock::firstOrCreate() and updates its quantity, Stock is derived from the movement item and should not be seeded separately. A model such as ProductComponent, reached through Product::components(), is an aggregate child; its own creation rules still belong to the application's combo workflow.
 
-The scanner sends only class names, observer event names, relationship metadata, and recognized write-operation names to Gemini. It does not send PHP source text, string literals, credentials, configuration values, or database records.
+The observer scan sends structural references only. A separate, bounded evidence collector now sends sanitized method excerpts for domain interpretation; see [What is sent to Gemini](#what-is-sent-to-gemini) for the exact limits.
 
 ### What if a model has no Factory?
 
