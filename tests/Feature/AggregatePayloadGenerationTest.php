@@ -203,6 +203,94 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_order_lines')->count());
     }
 
+    public function test_it_retries_catalog_generation_when_reference_values_are_empty_or_duplicated_across_batches(): void
+    {
+        config()->set('demo-data.generation.batch_size', 1);
+        config()->set('demo-data.generation.aggregate_reference_retries', 2);
+
+        $productNames = [
+            'Cordless Drill',
+            'Cordless Drill',
+            '',
+            'Impact Driver',
+            'Cordless Drill',
+            'Impact Driver',
+        ];
+        $productAttempts = 0;
+
+        Http::fake(function (Request $request) use (&$productAttempts, $productNames) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+
+            if (isset($properties['sale_price'])) {
+                $name = $productNames[$productAttempts] ?? 'Unexpected Product';
+                $productAttempts++;
+                $records = [['name' => $name, 'sale_price' => 89.50]];
+            } else {
+                $records = [[
+                    'reference' => 'ORDER-PURCHASE',
+                    'type' => 'PURCHASE',
+                    'lines' => [[
+                        'quantity' => 1,
+                        'unit_price' => 29.50,
+                        'direction' => 'IN',
+                        'product_reference' => 'Cordless Drill',
+                    ]],
+                ]];
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $profile = $this->profile();
+        $profile['models'][AggregateProduct::class]['count'] = 2;
+        $profile['models'][AggregateOrder::class]['count'] = 1;
+
+        $plan = app(DataGenerationService::class)->generateProfile($profile);
+
+        $this->assertSame(6, $productAttempts);
+        $this->assertSame(
+            ['Cordless Drill', 'Impact Driver'],
+            array_column($plan['payloads'][AggregateProduct::class], 'name'),
+        );
+        $this->assertCount(1, $plan['payloads'][AggregateOrder::class]);
+
+        Http::assertSentCount(7);
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'Unique catalog reference requirements:')
+                && str_contains($prompt, 'every value must be a non-empty string and unique');
+        });
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'Do not reuse values already assigned in earlier batches:')
+                && str_contains($prompt, 'Cordless Drill');
+        });
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'previous complete catalog generation was rejected by local reference validation:')
+                && str_contains($prompt, 'duplicate values at record(s) 2');
+        });
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'empty values at record(s) 1');
+        });
+    }
+
     public function test_nested_aggregate_array_cardinality_is_still_validated_locally(): void
     {
         Http::fake(function (Request $request) {
