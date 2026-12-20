@@ -390,7 +390,7 @@ class ApplicationCodeAnalyzer
         return '';
     }
 
-    private function nameToString(Node $node): ?string
+    private function nameToString(?Node $node): ?string
     {
         if ($node instanceof Name) {
             $resolved = $node->getAttribute('resolvedName');
