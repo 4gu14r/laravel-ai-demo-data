@@ -71,7 +71,7 @@ class ApplicationWorkflowDiscovery
         foreach ($files as $path) {
             try {
                 $source = $this->withoutCommentsAndStrings(File::get($path));
-            } catch (\\Throwable) {
+            } catch (\Throwable) {
                 continue;
             }
 
