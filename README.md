@@ -67,7 +67,7 @@ For the complete first-use instructions, see the **[First-time setup guide](docs
 - **Laravel persists the data.** Generated attributes override Factory defaults through Laravel's normal Factory lifecycle, so callbacks, Eloquent events, observers, casts, and mutators run normally.
 - **Runs are tracked.** Generated records and pivot relationships can be reviewed and cleaned up by run ID.
 
-Profile analysis sends structural metadata and a bounded selection of sanitized method excerpts from the application's `app/` directory. Comments and free-form string literals are removed; enum-like uppercase tokens are retained. The local source root is never sent. Database records, Factory sample values, `.env` contents, and excluded personal/contact fields are not sent. Source scanning and analysis do not create, update, or delete application records. The sanitizer is a defense-in-depth filter, not a guarantee that an application has no hard-coded sensitive data; review source and provider data policies before enabling analysis.
+Profile analysis sends structural metadata and a bounded selection of sanitized method excerpts from the application's `app/` directory. Comments and free-form string literals are removed; only strings matching already-discovered safe enum/Factory/database allowlists are retained. The local source root is never sent. Database records, Factory sample values, `.env` contents, and excluded personal/contact fields are not sent. Source scanning and analysis do not create, update, or delete application records. The sanitizer is a defense-in-depth filter, not a guarantee that an application has no hard-coded sensitive data; review source and provider data policies before enabling analysis.
 
 ## Requirements
 
