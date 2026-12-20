@@ -122,7 +122,10 @@ class DataGenerationService
         foreach ($fields as $name => $definition) {
             $properties[$name] = $this->buildStructuredProperty([
                 'type' => $definition['type'],
-                'description' => $definition['description'] ?? '',
+                'description' => trim(
+                    (string) ($definition['description'] ?? '')
+                    .(isset($definition['max_length']) ? " Maximum length: {$definition['max_length']} characters." : ''),
+                ),
                 ...(! empty($definition['allowed_values']) ? ['allowed_values' => $definition['allowed_values']] : []),
             ], (string) $name);
             $required[] = $name;
@@ -298,6 +301,10 @@ class DataGenerationService
 
             if (! empty($definition['allowed_values'])) {
                 $details[] = 'allowed values (strict enum): '.json_encode($definition['allowed_values'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
+
+            if (isset($definition['max_length']) && is_int($definition['max_length'])) {
+                $details[] = "maximum string length: {$definition['max_length']} characters";
             }
 
             if (is_string($definition['model_cast'] ?? null) && $definition['model_cast'] !== '') {
@@ -531,6 +538,13 @@ class DataGenerationService
         if ($allowedValues !== null && (! is_array($allowedValues) || ! in_array($value, $allowedValues, true))) {
             throw new InvalidArgumentException(
                 "Generated record {$recordIndex} contains a value outside the allowed values for '{$name}'.",
+            );
+        }
+
+        $maximumLength = $definition['max_length'] ?? null;
+        if (is_string($value) && is_int($maximumLength) && mb_strlen($value) > $maximumLength) {
+            throw new InvalidArgumentException(
+                "Generated record {$recordIndex} exceeds the database maximum length of {$maximumLength} characters for '{$name}'.",
             );
         }
     }

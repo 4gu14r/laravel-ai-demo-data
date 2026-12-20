@@ -265,10 +265,16 @@ class ProfileManager
                     } elseif ($this->isManagedField($name)) {
                         $errors[] = "{$class}: managed field '{$name}' must be handled by Eloquent or a relationship hint.";
                     } else {
-                        $allowedValues = $factory['field_constraints'][$name]['allowed_values'] ?? null;
+                        $fieldConstraints = $factory['field_constraints'][$name] ?? [];
+                        $allowedValues = $fieldConstraints['allowed_values'] ?? null;
 
                         if (is_array($allowedValues) && ! in_array($value, $allowedValues, true)) {
                             $errors[] = "{$class}: fixed value for '{$name}' is outside the allowed database, model enum, or Factory values.";
+                        }
+
+                        $maximumLength = $fieldConstraints['max_length'] ?? null;
+                        if (is_string($value) && is_int($maximumLength) && mb_strlen($value) > $maximumLength) {
+                            $errors[] = "{$class}: fixed value for '{$name}' exceeds the database maximum length of {$maximumLength} characters.";
                         }
                     }
                 }

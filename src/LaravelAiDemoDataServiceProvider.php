@@ -16,6 +16,7 @@ use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\DatabaseConstraintInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryAllowedValuesInspector;
+use Aguiar\LaravelAiDemoData\Discovery\ModelFieldEnumInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
@@ -44,6 +45,7 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(AiProviderResolver::class);
         $this->app->singleton(DatabaseConstraintInspector::class);
         $this->app->singleton(FactoryAllowedValuesInspector::class);
+        $this->app->singleton(ModelFieldEnumInspector::class);
         $this->app->singleton(FactoryDefinitionInspector::class);
         $this->app->singleton(ModelDiscovery::class);
         $this->app->singleton(ApplicationWorkflowDiscovery::class);

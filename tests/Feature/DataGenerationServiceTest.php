@@ -13,6 +13,9 @@ use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovementType;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoSelectableMovement;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoTransitionItem;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoTransitionItemDirectionEnum;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoLimitedLabel;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
@@ -32,6 +35,8 @@ class DataGenerationServiceTest extends TestCase
         class_exists(DemoProduct::class);
         class_exists(DemoMovement::class);
         class_exists(DemoCaseMovement::class);
+        class_exists(DemoTransitionItem::class);
+        class_exists(DemoLimitedLabel::class);
 
         config()->set('database.default', 'sqlite');
         config()->set('database.connections.sqlite', [
@@ -81,6 +86,21 @@ class DataGenerationServiceTest extends TestCase
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 reference VARCHAR NOT NULL,
                 type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE', 'RETURN', 'TRANSFER', 'ADJUSTMENT'))
+            )
+        SQL);
+
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_transition_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                direction VARCHAR(3) NOT NULL
+            )
+        SQL);
+
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_limited_labels (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label VARCHAR(3) NOT NULL
             )
         SQL);
 
@@ -531,6 +551,90 @@ class DataGenerationServiceTest extends TestCase
         });
     }
 
+    public function test_conventional_model_field_enum_is_discovered_without_an_eloquent_cast_or_factory_contract(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-DIRECTION-1001","direction":"OUT"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $records = app(DataGenerationService::class)->generate(
+            $this->transitionItemProfile(),
+            DemoTransitionItem::class,
+        );
+
+        $this->assertSame('OUT', $records[0]['direction']);
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+            $prompt = $request['contents'][0]['parts'][0]['text'];
+
+            return ($properties['direction']['enum'] ?? null) === [
+                DemoTransitionItemDirectionEnum::IN->value,
+                DemoTransitionItemDirectionEnum::OUT->value,
+            ]
+                && str_contains($prompt, 'allowed values (strict enum)');
+        });
+    }
+
+    public function test_generated_values_outside_a_conventional_model_field_enum_are_rejected_before_persistence(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-DIRECTION-1002","direction":"saida"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("outside the allowed values for 'direction'");
+
+        try {
+            app(DataGenerationService::class)->generate(
+                $this->transitionItemProfile(),
+                DemoTransitionItem::class,
+            );
+        } finally {
+            $this->assertSame(0, DB::connection('sqlite')->table('demo_transition_items')->count());
+        }
+    }
+
+    public function test_database_string_maximum_length_is_passed_to_gemini_and_validated_before_persistence(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"label":"TOOLONG"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("maximum length of 3 characters for 'label'");
+
+        try {
+            app(DataGenerationService::class)->generate(
+                $this->limitedLabelProfile(),
+                DemoLimitedLabel::class,
+            );
+        } finally {
+            $this->assertSame(0, DB::connection('sqlite')->table('demo_limited_labels')->count());
+        }
+    }
+
     private function constrainedMovementProfile(): array
     {
         return [
@@ -540,6 +644,44 @@ class DataGenerationServiceTest extends TestCase
                 DemoConstrainedMovement::class => [
                     'count' => 1,
                     'context' => 'Inventory movements.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
+    }
+
+    private function transitionItemProfile(): array
+    {
+        return [
+            'name' => 'conventional-model-field-enum-tests',
+            'context' => 'Inventory movements.',
+            'models' => [
+                DemoTransitionItem::class => [
+                    'count' => 1,
+                    'context' => 'Inventory movement items.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
+    }
+
+    private function limitedLabelProfile(): array
+    {
+        return [
+            'name' => 'database-string-length-tests',
+            'context' => 'A catalog application.',
+            'models' => [
+                DemoLimitedLabel::class => [
+                    'count' => 1,
+                    'context' => 'Short category labels.',
                     'fixed' => [],
                     'exclude' => [],
                     'field_instructions' => [],

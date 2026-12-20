@@ -33,6 +33,7 @@ class ProductFactory extends Factory
             'category_id' => Category::factory(),
             'name' => fake()->words(3, true),
             'type' => fake()->randomElement(ConsumerProductType::selectableValues()),
+            'direction' => 'IN',
         ];
     }
 }

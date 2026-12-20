@@ -20,6 +20,7 @@ class FactoryDefinitionInspector
     public function __construct(
         private readonly DatabaseConstraintInspector $databaseConstraints,
         private readonly FactoryAllowedValuesInspector $factoryAllowedValues,
+        private readonly ModelFieldEnumInspector $modelFieldEnums,
     ) {}
 
     private const CREDENTIAL_FIELDS = [
@@ -84,6 +85,7 @@ class FactoryDefinitionInspector
             $columns = $this->columns($model);
             $databaseAllowedValues = $this->databaseConstraints->allowedValues($model);
             $factoryMethodAllowedValues = $this->factoryAllowedValues->allowedValues($factory);
+            $modelFieldEnumValues = $this->modelFieldEnums->allowedValues($model, array_keys($columns));
             $excluded = array_fill_keys(array_map('strval', (array) ($settings['exclude'] ?? [])), true);
             $fixed = array_fill_keys(array_map('strval', array_keys((array) ($settings['fixed'] ?? []))), true);
             $instructions = is_array($settings['field_instructions'] ?? null)
@@ -121,6 +123,7 @@ class FactoryDefinitionInspector
                 $constraint = $fieldConstraints[$name] ?? [];
                 $allowedSources = array_values(array_filter([
                     $this->backedEnumValues($casts[$name] ?? null),
+                    $modelFieldEnumValues[$name] ?? null,
                     $databaseAllowedValues[$name] ?? null,
                     $factoryMethodAllowedValues[$name] ?? null,
                     $constraint['allowed_values'] ?? null,
@@ -159,10 +162,54 @@ class FactoryDefinitionInspector
                     }
                 }
 
+                $maximumLength = $type === 'string' ? $this->maximumStringLength($column) : null;
+
+                if ($maximumLength !== null && $allowedValues !== null) {
+                    foreach ($allowedValues as $allowedValue) {
+                        if (is_string($allowedValue) && mb_strlen($allowedValue) > $maximumLength) {
+                            throw new InvalidArgumentException(
+                                "An allowed value for {$modelClass}.{$name} exceeds the database column length of {$maximumLength}.",
+                            );
+                        }
+                    }
+                }
+
                 $fieldRules[$name] = [
                     'type' => $type,
                     ...($allowedValues !== null ? ['allowed_values' => $allowedValues] : []),
+                    ...($maximumLength !== null ? ['max_length' => $maximumLength] : []),
                 ];
+            }
+
+            // Validate literal factory defaults against every discovered database
+            // and application restriction. Excluding a field from AI generation
+            // does not make an invalid Factory default safe to persist.
+            foreach ($definition as $name => $sample) {
+                $rules = is_string($name) ? ($fieldRules[$name] ?? null) : null;
+
+                if (! is_array($rules)) {
+                    continue;
+                }
+
+                $sampleValue = $sample instanceof BackedEnum ? $sample->value : $sample;
+
+                if (! is_scalar($sampleValue)) {
+                    continue;
+                }
+
+                $allowedValues = $rules['allowed_values'] ?? null;
+                if (is_array($allowedValues) && ! in_array($sampleValue, $allowedValues, true)) {
+                    throw new InvalidArgumentException(
+                        "Factory default for {$modelClass}.{$name} is outside the discovered database, model enum, or Factory values.",
+                    );
+                }
+
+                $maximumLength = $rules['max_length'] ?? null;
+                if (is_string($sampleValue) && is_int($maximumLength) && mb_strlen($sampleValue) > $maximumLength) {
+                    throw new InvalidArgumentException(
+                        "Factory default for {$modelClass}.{$name} exceeds the database maximum length of {$maximumLength} characters.",
+                    );
+                }
             }
 
             $attributes = [];
@@ -214,6 +261,7 @@ class FactoryDefinitionInspector
                 }
 
                 $allowedValues = $fieldRules[$name]['allowed_values'] ?? null;
+                $maximumLength = $fieldRules[$name]['max_length'] ?? null;
                 $attributes[$name] = [
                     'type' => $type,
                     'database_type' => (string) ($column['type_name'] ?? $column['type'] ?? 'unknown'),
@@ -226,6 +274,7 @@ class FactoryDefinitionInspector
                     'has_default' => array_key_exists('default', $column) && $column['default'] !== null,
                     'description' => is_string($instructions[$name] ?? null) ? trim($instructions[$name]) : '',
                     ...($allowedValues !== null ? ['allowed_values' => $allowedValues] : []),
+                    ...($maximumLength !== null ? ['max_length' => $maximumLength] : []),
                 ];
             }
 
@@ -301,6 +350,34 @@ class FactoryDefinitionInspector
         }
 
         return $columns;
+    }
+
+    /**
+     * Resolve finite maximum lengths for character columns from Laravel's
+     * schema metadata or a conventional SQL character type declaration.
+     *
+     * @param array<string, mixed> $column
+     */
+    private function maximumStringLength(array $column): ?int
+    {
+        foreach (['length', 'character_maximum_length', 'max_length'] as $key) {
+            $length = $column[$key] ?? null;
+
+            if (is_numeric($length) && (int) $length > 0) {
+                return (int) $length;
+            }
+        }
+
+        foreach (['type', 'type_name', 'data_type'] as $key) {
+            $type = $column[$key] ?? null;
+
+            if (is_string($type)
+                && preg_match('/(?:n?varchar|n?char|character varying|character)\\s*\\(\\s*(\\d+)\\s*\\)/i', $type, $match) === 1) {
+                return max(1, (int) $match[1]);
+            }
+        }
+
+        return null;
     }
 
     /**

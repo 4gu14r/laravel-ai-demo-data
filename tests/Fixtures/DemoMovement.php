@@ -162,3 +162,64 @@ class DemoCaseMovementFactory extends Factory
         ];
     }
 }
+
+enum DemoTransitionItemDirectionEnum: string
+{
+    case IN = 'IN';
+    case OUT = 'OUT';
+}
+
+class DemoTransitionItem extends Model
+{
+    use HasFactory;
+
+    protected $connection = 'sqlite';
+    protected $table = 'demo_transition_items';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoTransitionItemFactory::new();
+    }
+}
+
+class DemoTransitionItemFactory extends Factory
+{
+    protected $model = DemoTransitionItem::class;
+
+    public function definition(): array
+    {
+        return [
+            'reference' => fake()->bothify('MOV-####'),
+            'direction' => 'IN',
+        ];
+    }
+}
+
+class DemoLimitedLabel extends Model
+{
+    use HasFactory;
+
+    protected $connection = 'sqlite';
+    protected $table = 'demo_limited_labels';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoLimitedLabelFactory::new();
+    }
+}
+
+class DemoLimitedLabelFactory extends Factory
+{
+    protected $model = DemoLimitedLabel::class;
+
+    public function definition(): array
+    {
+        return [
+            'label' => 'A',
+        ];
+    }
+}
