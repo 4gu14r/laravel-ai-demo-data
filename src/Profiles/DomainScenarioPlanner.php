@@ -36,6 +36,8 @@ class DomainScenarioPlanner
         }
 
         $operationMap = $this->indexOperations($operations);
+        $evidenceMap = $this->indexSourceEvidence((array) ($workflowAnalysis['source_evidence'] ?? []));
+        $this->assertOperationsEvidence($operationMap, $evidenceMap);
         $this->assertDependencyGraphIsAcyclic($operationMap);
 
         $operationNames = array_keys($operationMap);
@@ -54,6 +56,7 @@ class DomainScenarioPlanner
             $operationMap,
         ));
         $evidenceMap = $this->indexSourceEvidence($sourceEvidence);
+        $this->assertOperationsEvidence($operationMap, $evidenceMap);
 
         $schema = [
             'type' => 'OBJECT',
@@ -156,7 +159,7 @@ class DomainScenarioPlanner
             $orderedSteps,
             $operationMap,
             $workflowAnalysis,
-            $this->indexSourceEvidence((array) ($workflowAnalysis['source_evidence'] ?? [])),
+            $evidenceMap,
             $modelSettings,
         );
 
@@ -361,6 +364,53 @@ class DomainScenarioPlanner
         }
 
         return $ordered;
+    }
+
+    /**
+     * Every planned operation must still point to the exact discovered
+     * entry-point method and evidence set saved in the profile.
+     *
+     * @param array<string, array<string, mixed>> $operations
+     * @param array<string, array<string, mixed>> $evidenceMap
+     */
+    private function assertOperationsEvidence(array $operations, array $evidenceMap): void
+    {
+        if ($evidenceMap === []) {
+            throw new InvalidArgumentException('No source evidence is available for the verified domain operations. Re-run demo-data:configure.');
+        }
+
+        foreach ($operations as $operation) {
+            $name = (string) ($operation['name'] ?? 'Unknown operation');
+            $entrypoint = $operation['entrypoint'] ?? [];
+            $entrypointId = is_array($entrypoint) ? ($entrypoint['evidence_id'] ?? null) : null;
+            $evidenceIds = $operation['evidence_ids'] ?? [];
+
+            if (! is_string($entrypointId)
+                || ! isset($evidenceMap[$entrypointId])
+                || ! is_array($evidenceIds)
+                || $evidenceIds === []
+                || ! in_array($entrypointId, $evidenceIds, true)) {
+                throw new InvalidArgumentException("Domain operation {$name} has missing or unknown source evidence. Re-run demo-data:configure.");
+            }
+
+            foreach ($evidenceIds as $evidenceId) {
+                if (! is_string($evidenceId) || ! isset($evidenceMap[$evidenceId])) {
+                    throw new InvalidArgumentException("Domain operation {$name} references source evidence that is not present in the saved profile.");
+                }
+            }
+
+            $symbol = (string) ($evidenceMap[$entrypointId]['symbol'] ?? '');
+            $separator = strrpos($symbol, '::');
+            $expectedClass = $separator === false ? '' : substr($symbol, 0, $separator);
+            $expectedMethod = $separator === false ? '' : substr($symbol, $separator + 2);
+
+            if ($expectedClass === ''
+                || $expectedMethod === ''
+                || ($entrypoint['class'] ?? null) !== $expectedClass
+                || ($entrypoint['method'] ?? null) !== $expectedMethod) {
+                throw new InvalidArgumentException("Domain operation {$name} no longer matches its discovered entry-point evidence.");
+            }
+        }
     }
 
     /**
