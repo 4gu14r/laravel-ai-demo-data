@@ -73,6 +73,11 @@ class AggregateOrderLine extends Model
         return AggregateOrderLineFactory::new();
     }
 
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_line_id');
+    }
+
     public function order(): BelongsTo
     {
         return $this->belongsTo(AggregateOrder::class, 'order_id');
