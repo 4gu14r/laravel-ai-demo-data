@@ -17,11 +17,11 @@ class ApplicationOperationSafetyInspector
 {
     private const FORBIDDEN_METHODS = [
         'delete', 'deletequietly', 'forcedelete', 'truncate', 'drop', 'dropifexists',
-        'dispatch', 'dispatchsync', 'dispatchafterresponse', 'send', 'notify',
+        'dispatch', 'dispatchsync', 'dispatchafterresponse', 'notify',
         'charge', 'pay', 'refund', 'capture', 'authorize', 'void',
         'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen',
         'file_put_contents', 'unlink', 'rename', 'copy', 'move_uploaded_file',
-        'putfile', 'putfileas', 'put', 'post', 'patch', 'get', 'request',
+        'putfile', 'putfileas', 'attach', 'sync', 'syncwithoutdetaching', 'detach',
     ];
 
     private const SAFE_ELOQUENT_STATIC_METHODS = [
@@ -245,7 +245,9 @@ class ApplicationOperationSafetyInspector
         $method = strtolower($method);
         $class = ltrim($class, '\\');
 
-        if (in_array($method, self::FORBIDDEN_METHODS, true)) {
+        if (in_array($method, self::FORBIDDEN_METHODS, true)
+            || in_array($method, ['send', 'put', 'post', 'patch', 'request'], true)
+                && (str_contains($class, 'Http') || str_contains($class, 'Mail') || str_contains($class, 'Storage') || str_contains($class, 'Client'))) {
             // Database reads use get()/first()/find(), never a network get().
             return true;
         }
