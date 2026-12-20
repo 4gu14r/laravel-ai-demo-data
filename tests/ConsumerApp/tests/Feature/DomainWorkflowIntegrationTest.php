@@ -59,7 +59,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         $operation = $this->commerceOperation($evidence);
         $this->fakeGemini($discovery, [$operation], [
             ['operation' => $operation['name'], 'rationale' => 'Create one order through the real commerce service.'],
-        ]);
+        ], [Category::class, Product::class, SalesOrder::class]);
 
         $this->configureAndDryRun();
 
@@ -102,7 +102,7 @@ class DomainWorkflowIntegrationTest extends TestCase
             ['operation' => 'Reserve venue', 'rationale' => 'Create a pending reservation at the generated venue.'],
             ['operation' => 'Confirm reservation', 'rationale' => 'Confirm the reservation returned by the previous step.'],
         ];
-        $this->fakeGemini($discovery, $operations, $steps);
+        $this->fakeGemini($discovery, $operations, $steps, [Venue::class, Reservation::class]);
 
         $this->configureAndDryRun();
 
@@ -137,7 +137,7 @@ class DomainWorkflowIntegrationTest extends TestCase
             ['operation' => 'Reserve venue', 'rationale' => 'Create the pending reservation first.'],
             ['operation' => 'Confirm reservation', 'rationale' => 'The confirmation step is intentionally configured to fail.'],
         ];
-        $this->fakeGemini($discovery, $operations, $steps);
+        $this->fakeGemini($discovery, $operations, $steps, [Venue::class, Reservation::class]);
         $this->configureAndDryRun();
 
         config()->set('app.fail_reservation_confirmation', true);
@@ -276,8 +276,9 @@ class DomainWorkflowIntegrationTest extends TestCase
      * @param array<string, mixed> $discovery
      * @param array<int, array<string, mixed>> $operations
      * @param array<int, array<string, string>> $steps
+     * @param array<int, class-string> $enabledModels
      */
-    private function fakeGemini(array $discovery, array $operations, array $steps): void
+    private function fakeGemini(array $discovery, array $operations, array $steps, array $enabledModels): void
     {
         $factoryModels = [];
         foreach ($discovery['models'] as $class => $metadata) {
@@ -286,13 +287,7 @@ class DomainWorkflowIntegrationTest extends TestCase
             }
 
             $className = class_basename($class);
-            $enabled = in_array($class, [
-                Category::class,
-                Product::class,
-                SalesOrder::class,
-                Venue::class,
-                Reservation::class,
-            ], true);
+            $enabled = in_array($class, $enabledModels, true);
 
             $factoryModels[] = [
                 'class' => $class,
