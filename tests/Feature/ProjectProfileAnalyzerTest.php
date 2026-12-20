@@ -93,8 +93,8 @@ class ProjectProfileAnalyzerTest extends TestCase
         $this->assertSame('generated', $profile['models'][DemoProduct::class]['relationships']['category']['strategy']);
         $this->assertSame('generated', $profile['models'][DemoProduct::class]['relationships']['stocks']['strategy']);
         $this->assertSame('generated', $profile['models'][DemoProduct::class]['relationships']['tags']['strategy']);
-        $this->assertFalse($profile['models'][DemoStock::class]['enabled']);
-        $this->assertSame(0, $profile['models'][DemoStock::class]['count']);
+        $this->assertTrue($profile['models'][DemoStock::class]['enabled']);
+        $this->assertSame(8, $profile['models'][DemoStock::class]['count']);
         $this->assertArrayNotHasKey('fields', $profile['models'][DemoProduct::class]);
         $this->assertArrayNotHasKey(DemoTag::class.'::owner', $profile['models']);
         $this->assertSame(3, $result['relationship_count']);
@@ -201,9 +201,9 @@ class ProjectProfileAnalyzerTest extends TestCase
                 ],
                 [
                     'class' => DemoStock::class,
-                    'enabled' => false,
-                    'count' => 0,
-                    'context' => 'Inventory quantities are created through product relationships.',
+                    'enabled' => true,
+                    'count' => 8,
+                    'context' => 'Fictitious inventory quantities for generated products.',
                     'relationships' => [],
                 ],
                 [
