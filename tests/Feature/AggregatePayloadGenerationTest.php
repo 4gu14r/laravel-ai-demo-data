@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
+use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrder;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLineDirectionEnum;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderType;
@@ -18,6 +19,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
@@ -120,21 +122,9 @@ class AggregatePayloadGenerationTest extends TestCase
         });
 
         $profile = $this->profile();
-        $products = app(DataGenerationService::class)->generate($profile, AggregateProduct::class);
-
-        $orders = app(DataGenerationService::class)->generate(
-            $profile,
-            AggregateOrder::class,
-            [
-                'aggregate_references' => [
-                    'lines' => [
-                        'product' => [
-                            'records' => $products,
-                        ],
-                    ],
-                ],
-            ],
-        );
+        $plan = app(DataGenerationService::class)->generateProfile($profile);
+        $products = $plan['payloads'][AggregateProduct::class];
+        $orders = $plan['payloads'][AggregateOrder::class];
 
         $this->assertSame('Cordless Drill', $products[0]['name']);
         $this->assertSame('PURCHASE', $orders[0]['type']);
@@ -163,6 +153,111 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_products')->count());
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_orders')->count());
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_order_lines')->count());
+    }
+
+    public function test_artisan_dry_run_uses_the_complete_aggregate_plan_without_writing_records_or_runs(): void
+    {
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $records = isset($properties['sale_price'])
+                ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
+                : [
+                    [
+                        'reference' => 'DRY-SALE',
+                        'type' => 'SALE',
+                        'lines' => [[
+                            'quantity' => 3,
+                            'unit_price' => 89.50,
+                            'direction' => 'OUT',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                    [
+                        'reference' => 'DRY-ADJUST-OUT',
+                        'type' => 'ADJUSTMENT',
+                        'lines' => [[
+                            'quantity' => 1,
+                            'unit_price' => 89.50,
+                            'direction' => 'OUT',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                    [
+                        'reference' => 'DRY-PURCHASE',
+                        'type' => 'PURCHASE',
+                        'lines' => [[
+                            'quantity' => 5,
+                            'unit_price' => 29.50,
+                            'direction' => 'IN',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                    [
+                        'reference' => 'DRY-ADJUST-IN',
+                        'type' => 'ADJUSTMENT',
+                        'lines' => [[
+                            'quantity' => 1,
+                            'unit_price' => 89.50,
+                            'direction' => 'IN',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                ];
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $path = storage_path('framework/testing/aggregate-dry-run-profile.php');
+        File::ensureDirectoryExists(dirname($path));
+        File::put($path, '<?php'.PHP_EOL.'return '.var_export($this->profile(), true).';');
+
+        try {
+            $this->artisan('demo-data:generate', [
+                '--profile' => $path,
+                '--dry-run' => true,
+                '--refresh-ai' => true,
+            ])
+                ->expectsOutputToContain('Dry run successful.')
+                ->expectsOutputToContain('AggregateOrderLine: 4 nested record(s) validated; not saved.')
+                ->assertExitCode(0);
+
+            $this->assertSame(0, DB::connection('sqlite')->table('aggregate_products')->count());
+            $this->assertSame(0, DB::connection('sqlite')->table('aggregate_orders')->count());
+            $this->assertSame(0, DB::connection('sqlite')->table('aggregate_order_lines')->count());
+            $this->assertSame(0, DemoDataRun::query()->count());
+        } finally {
+            File::delete($path);
+        }
+    }
+
+    public function test_artisan_dry_run_rejects_an_only_selection_that_omits_a_required_catalog_dependency(): void
+    {
+        $path = storage_path('framework/testing/aggregate-dry-run-only-profile.php');
+        File::ensureDirectoryExists(dirname($path));
+        File::put($path, '<?php'.PHP_EOL.'return '.var_export($this->profile(), true).';');
+
+        try {
+            $this->artisan('demo-data:generate', [
+                '--profile' => $path,
+                '--only' => AggregateOrder::class,
+                '--dry-run' => true,
+            ])
+                ->expectsOutputToContain('omitted required aggregate catalog dependency')
+                ->assertExitCode(1);
+
+            $this->assertSame(0, DB::connection('sqlite')->table('aggregate_products')->count());
+            $this->assertSame(0, DB::connection('sqlite')->table('aggregate_orders')->count());
+            $this->assertSame(0, DB::connection('sqlite')->table('aggregate_order_lines')->count());
+        } finally {
+            File::delete($path);
+        }
     }
 
     public function test_persister_creates_aggregate_items_and_tracks_observer_derived_stock_for_cleanup(): void

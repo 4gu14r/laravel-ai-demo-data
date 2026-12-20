@@ -39,17 +39,30 @@ class GenerateCommand extends Command
             $persister->assertEnvironmentAllowed($options);
 
             if ($this->option('dry-run')) {
+                $plan = $generator->generateProfile($profile, $options);
                 $total = 0;
 
-                foreach (array_keys($profile['models']) as $modelClass) {
-                    $records = $generator->generate($profile, $modelClass, $options);
+                foreach ($plan['order'] as $modelClass) {
+                    $records = $plan['payloads'][$modelClass] ?? [];
                     $count = count($records);
                     $total += $count;
                     $this->line(class_basename($modelClass).': '.$count.' record(s) validated; not saved.');
+
+                    foreach (($plan['aggregate_definitions'][$modelClass]['relationships'] ?? []) as $relationshipName => $definition) {
+                        $childCount = 0;
+                        foreach ($records as $record) {
+                            $childCount += count($record[$relationshipName] ?? []);
+                        }
+
+                        if ($childCount > 0) {
+                            $total += $childCount;
+                            $this->line('  '.class_basename($definition['child_model']).': '.$childCount.' nested record(s) validated; not saved.');
+                        }
+                    }
                 }
 
                 $this->newLine();
-                $this->components->info("Dry run successful. {$total} record(s) generated and validated; the database was not changed.");
+                $this->components->info("Dry run successful. {$total} record(s), including aggregate items, generated and validated; the database was not changed.");
 
                 return self::SUCCESS;
             }
@@ -115,7 +128,51 @@ class GenerateCommand extends Command
             throw new \InvalidArgumentException('Unknown model(s) in --only: '.implode(', ', $unknown));
         }
 
-        $profile['models'] = array_intersect_key($available, array_fill_keys($requested, true));
+        $selected = array_fill_keys($requested, true);
+        $aggregateChildren = $profile['workflow_analysis']['aggregate_children'] ?? [];
+
+        foreach ($requested as $modelClass) {
+            $settings = $available[$modelClass] ?? [];
+
+            foreach (($settings['discovered_relationships'] ?? []) as $relationship) {
+                if (! is_array($relationship)
+                    || ($relationship['type'] ?? null) !== 'has_many'
+                    || ! is_string($relationship['related_model'] ?? null)) {
+                    continue;
+                }
+
+                $childClass = $relationship['related_model'];
+                if (! isset($aggregateChildren[$childClass])) {
+                    continue;
+                }
+
+                if (! isset($available[$childClass])) {
+                    throw new \InvalidArgumentException("Aggregate child {$childClass} is missing from the discovered profile. Run demo-data:discover again.");
+                }
+
+                // Aggregate children remain in the filtered profile as structural
+                // metadata, but are never generated as independent top-level rows.
+                $selected[$childClass] = true;
+
+                foreach (($available[$childClass]['discovered_relationships'] ?? []) as $childRelationship) {
+                    if (! is_array($childRelationship)
+                        || ($childRelationship['type'] ?? null) !== 'belongs_to'
+                        || ($childRelationship['related_model'] ?? null) === $modelClass
+                        || ! is_string($childRelationship['related_model'] ?? null)) {
+                        continue;
+                    }
+
+                    $dependency = $childRelationship['related_model'];
+                    if (! isset($selected[$dependency])) {
+                        throw new \InvalidArgumentException(
+                            "The --only selection omitted required aggregate catalog dependency {$dependency}. Include both {$modelClass} and {$dependency} so dry-run can validate the same linked records as a real generation.",
+                        );
+                    }
+                }
+            }
+        }
+
+        $profile['models'] = array_intersect_key($available, $selected);
 
         return $profile;
     }

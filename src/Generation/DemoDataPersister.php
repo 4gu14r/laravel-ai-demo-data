@@ -136,34 +136,10 @@ class DemoDataPersister
                 'only',
             ]));
 
-            $payloads = [];
-            foreach ($order as $modelClass) {
-                $modelOptions = $generationOptions;
-                $aggregateReferences = [];
-
-                foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $relationship) {
-                    foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
-                        $relatedClass = $reference['related_model'];
-                        $relatedRecords = $payloads[$relatedClass] ?? [];
-
-                        if ($relatedRecords === []) {
-                            throw new InvalidArgumentException(
-                                "Aggregate {$modelClass}::{$relationshipName} requires generated {$relatedClass} records to be available before its child items.",
-                            );
-                        }
-
-                        $aggregateReferences[$relationshipName][$childRelationship] = [
-                            'records' => $relatedRecords,
-                        ];
-                    }
-                }
-
-                if ($aggregateReferences !== []) {
-                    $modelOptions['aggregate_references'] = $aggregateReferences;
-                }
-
-                $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $modelOptions);
-            }
+            $generationPlan = $this->generator->generateProfile($profile, $generationOptions);
+            $order = $generationPlan['order'];
+            $aggregateDefinitions = $generationPlan['aggregate_definitions'];
+            $payloads = $generationPlan['payloads'];
 
             // Derived models are not generated directly, but records newly created
             // by application observers belong to this run and must be tracked for cleanup.
