@@ -140,7 +140,6 @@ class ProjectProfileAnalyzer
             $sourceEvidence,
             $allClasses,
         );
-        $scenarioPlan = $this->scenarioPlanner->plan($domainUnderstanding['operations'], $workflow);
         $warnings = array_merge($recommendations['warnings'], $sourceEvidence['warnings']);
         if ($sourceEvidence['included_methods'] === 0 && ! empty($workflow['code_graph'])) {
             $warnings[] = 'No safe method-level source evidence was available for domain understanding; profile configuration used structural metadata only.';
@@ -161,6 +160,9 @@ class ProjectProfileAnalyzer
                 'file' => $item['file'],
                 'start_line' => $item['start_line'],
                 'end_line' => $item['end_line'],
+                'parameters' => $item['parameters'] ?? [],
+                'return_type' => $item['return_type'] ?? null,
+                'calls' => $item['calls'] ?? [],
             ], $sourceEvidence['evidence']),
             'code_graph' => [
                 'scanned_files' => (int) ($workflow['code_graph']['scanned_files'] ?? 0),
@@ -237,6 +239,13 @@ class ProjectProfileAnalyzer
         }
 
         $this->profiles->validate($profile);
+        $scenarioPlan = $this->scenarioPlanner->plan(
+            $domainUnderstanding['operations'],
+            $workflow,
+            $profile['workflow_analysis']['source_evidence'],
+            $profile['models'],
+        );
+        $profile['workflow_analysis']['scenario_plan'] = $scenarioPlan;
 
         return [
             'profile' => $profile,
