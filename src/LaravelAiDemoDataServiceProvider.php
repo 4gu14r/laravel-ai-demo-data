@@ -13,6 +13,8 @@ use Aguiar\LaravelAiDemoData\Console\Commands\ListRunsCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\TestConnectionCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\ValidateProfileCommand;
 use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\DatabaseConstraintInspector;
+use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
@@ -39,6 +41,8 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(GeminiProvider::class);
         $this->app->singleton(FakerProvider::class);
         $this->app->singleton(AiProviderResolver::class);
+        $this->app->singleton(DatabaseConstraintInspector::class);
+        $this->app->singleton(FactoryDefinitionInspector::class);
         $this->app->singleton(ModelDiscovery::class);
         $this->app->singleton(ApplicationWorkflowDiscovery::class);
         $this->app->singleton(ProfileManager::class);
