@@ -153,7 +153,6 @@ class ProjectProfileAnalyzer
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
             'domain_understanding' => $domainUnderstanding,
-            'scenario_plan' => $scenarioPlan,
             'source_evidence' => array_map(static fn (array $item): array => [
                 'id' => $item['id'],
                 'symbol' => $item['symbol'],
