@@ -16,6 +16,7 @@ class ProjectProfileAnalyzer
         private readonly AiProviderResolver $providers,
         private readonly ProfileManager $profiles,
         private readonly ApplicationCodeEvidenceCollector $codeEvidence,
+        private readonly DomainScenarioPlanner $scenarioPlanner,
     ) {}
 
     /**
@@ -26,7 +27,7 @@ class ProjectProfileAnalyzer
      * personal/contact fields are included in the prompt.
      *
      * @param array<string, mixed> $discovery
-     * @return array{profile: array<string, mixed>, warnings: array<int, string>, relationship_count: int, workflow_operation_count: int}
+     * @return array{profile: array<string, mixed>, warnings: array<int, string>, relationship_count: int, workflow_operation_count: int, workflow_step_count: int}
      */
     public function configure(array $discovery): array
     {
@@ -139,6 +140,7 @@ class ProjectProfileAnalyzer
             $sourceEvidence,
             $allClasses,
         );
+        $scenarioPlan = $this->scenarioPlanner->plan($domainUnderstanding['operations'], $workflow);
         $warnings = array_merge($recommendations['warnings'], $sourceEvidence['warnings']);
         if ($sourceEvidence['included_methods'] === 0 && ! empty($workflow['code_graph'])) {
             $warnings[] = 'No safe method-level source evidence was available for domain understanding; profile configuration used structural metadata only.';
@@ -152,6 +154,7 @@ class ProjectProfileAnalyzer
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
             'domain_understanding' => $domainUnderstanding,
+            'scenario_plan' => $scenarioPlan,
             'source_evidence' => array_map(static fn (array $item): array => [
                 'id' => $item['id'],
                 'symbol' => $item['symbol'],
@@ -240,6 +243,7 @@ class ProjectProfileAnalyzer
             'warnings' => array_values(array_unique($warnings)),
             'relationship_count' => $relationshipCount,
             'workflow_operation_count' => count($domainUnderstanding['operations']),
+            'workflow_step_count' => count($scenarioPlan['steps'] ?? []),
         ];
     }
 
