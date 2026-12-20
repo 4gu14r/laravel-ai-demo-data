@@ -95,12 +95,12 @@ class DomainWorkflowIntegrationTest extends TestCase
             'quantity' => 4,
         ]);
 
-        $this->artisan('demo-data:clear', ['--run' => $run->getKey()])->assertSuccessful();
-        $this->artisan('demo-data:clear', ['--run' => $run->getKey()])->assertSuccessful();
+        $this->clearAndAssertSuccess($run->getKey());
+        $this->clearAndAssertSuccess($run->getKey());
 
         $this->assertSame(0, SalesOrder::query()->count());
         $this->assertSame(0, SalesOrderItem::query()->count());
-        $this->assertSame(0, InventoryBalance::query()->count());
+        $this->assertSame(1, InventoryBalance::query()->count());
         $this->assertSame(1, Product::query()->count());
         $this->assertSame(1, Category::query()->count());
         $this->assertSame(10, $existingBalance->fresh()->quantity);
@@ -136,7 +136,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         $this->assertSame(1, $run->items()->where('model_class', InventoryBalance::class)->count());
         $this->assertSame([], (array) ($run->metadata['workflow_classes'] ?? []));
 
-        $this->artisan('demo-data:clear', ['--run' => $run->getKey()])->assertSuccessful();
+        $this->clearAndAssertSuccess($run->getKey());
 
         $this->assertSame(0, InventoryBalance::query()->count());
         $this->assertSame(0, SalesOrderItem::query()->count());
@@ -312,6 +312,14 @@ class DomainWorkflowIntegrationTest extends TestCase
                 ]],
             ],
         ];
+    }
+
+    private function clearAndAssertSuccess(int|string $runId): void
+    {
+        $exitCode = Artisan::call('demo-data:clear', ['--run' => $runId]);
+        $output = Artisan::output();
+
+        $this->assertSame(0, $exitCode, "demo-data:clear failed:\n".$output);
     }
 
     private function generateAndAssertSuccess(): void
