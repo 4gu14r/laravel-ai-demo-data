@@ -172,10 +172,46 @@ class AggregatePayloadGenerationTest extends TestCase
             $records = isset($properties['sale_price'])
                 ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
                 : [
-                    ['reference' => 'PERSIST-SALE', 'type' => 'SALE', 'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],],
-                    ['reference' => 'PERSIST-ADJUST-OUT', 'type' => 'ADJUSTMENT', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],],
-                    ['reference' => 'PERSIST-PURCHASE', 'type' => 'PURCHASE', 'lines' => [['quantity' => 5, 'unit_price' => 29.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],],
-                    ['reference' => 'PERSIST-ADJUST-IN', 'type' => 'ADJUSTMENT', 'lines' => [['quantity' => 1, 'unit_price' => 89.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],],
+                    [
+                        'reference' => 'PERSIST-SALE',
+                        'type' => 'SALE',
+                        'lines' => [[
+                            'quantity' => 3,
+                            'unit_price' => 89.50,
+                            'direction' => 'OUT',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                    [
+                        'reference' => 'PERSIST-ADJUST-OUT',
+                        'type' => 'ADJUSTMENT',
+                        'lines' => [[
+                            'quantity' => 1,
+                            'unit_price' => 89.50,
+                            'direction' => 'OUT',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                    [
+                        'reference' => 'PERSIST-PURCHASE',
+                        'type' => 'PURCHASE',
+                        'lines' => [[
+                            'quantity' => 5,
+                            'unit_price' => 29.50,
+                            'direction' => 'IN',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
+                    [
+                        'reference' => 'PERSIST-ADJUST-IN',
+                        'type' => 'ADJUSTMENT',
+                        'lines' => [[
+                            'quantity' => 1,
+                            'unit_price' => 89.50,
+                            'direction' => 'IN',
+                            'product_reference' => 'Cordless Drill',
+                        ]],
+                    ],
                 ];
 
             return Http::response(['candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR)]]]]]]);
