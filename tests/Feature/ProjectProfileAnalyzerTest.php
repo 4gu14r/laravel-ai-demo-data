@@ -86,6 +86,31 @@ class ProjectProfileAnalyzerTest extends TestCase
         });
     }
 
+    public function test_configure_command_writes_the_validated_profile_file(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+
+        $output = sys_get_temp_dir().'/demo-data-profile-'.bin2hex(random_bytes(8)).'.php';
+
+        try {
+            $this->artisan('demo-data:configure', [
+                '--path' => dirname(__DIR__).'/Fixtures/AIProject',
+                '--namespace' => 'Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\AIProject',
+                '--output' => $output,
+            ])->assertExitCode(0);
+
+            $this->assertFileExists($output);
+
+            $profile = require $output;
+            $this->assertSame('A fictitious Brazilian retail catalog.', $profile['context']);
+            $this->assertSame(8, $profile['models'][ProjectProduct::class]['count']);
+        } finally {
+            if (is_file($output)) {
+                unlink($output);
+            }
+        }
+    }
+
     public function test_it_rejects_models_outside_the_discovered_allowlist(): void
     {
         $recommendation = $this->validRecommendation();
