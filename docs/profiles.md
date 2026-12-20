@@ -10,7 +10,7 @@ Run:
 php artisan demo-data:configure
 ~~~
 
-The command inspects existing Eloquent models, database tables, Laravel Factory definitions, safe column metadata, and Eloquent relationships. Gemini uses those structural details to infer the application domain, select useful factory-backed models, choose conservative record counts, and recommend relationships.
+The command inspects existing Eloquent models, database tables, Laravel Factory definitions, safe column metadata, and Eloquent relationships. It also statically scans conventional observer registrations and direct model write operations, and identifies non-factory aggregate children. Gemini uses this workflow map and the structural details to infer the application domain, select useful direct-generation models, choose conservative record counts, and recommend relationships.
 
 The command writes config/demo-data-profile.php. It validates every model and relationship against the metadata discovered by Laravel before writing the file. If validation fails, the existing profile is left untouched.
 
@@ -32,7 +32,7 @@ For every factory-backed model, Gemini returns:
 - a concise project/model context to guide fictitious values;
 - useful relationships to other enabled factory-backed models.
 
-The package rejects unknown models, duplicate or missing model entries, invalid counts, unknown relationships, and relationships whose target model is disabled. It also omits a relationship if adding it would create a circular generation dependency.
+The package rejects unknown models, duplicate or missing model entries, invalid counts, unknown relationships, and relationships whose target model is disabled. It also omits a relationship if adding it would create a circular generation dependency. Models that the workflow scanner identifies as observer-derived are forcibly disabled with generation_mode = derived; validation rejects profiles that try to generate them directly.
 
 Sensitive and framework-managed fields remain excluded deterministically by the package. Gemini cannot override those exclusions.
 
@@ -79,6 +79,16 @@ return [
 ~~~
 
 The actual classes, counts, context, and relationships come from Gemini's analysis of the consuming application. This example illustrates the format only; do not copy it over your generated profile.
+
+## Workflow roles in a generated profile
+
+The generated profile differentiates between:
+
+- generation_mode = direct: the model is eligible for ordinary Factory-based generation. Its enabled and count settings decide whether it participates.
+- generation_mode = derived: a registered observer writes to this model while another model is created or updated. It must remain enabled = false and count = 0.
+- Aggregate child models without a Factory are listed in the commented discovered-model section with the parent relationship that revealed them. They are not generated independently.
+
+The profile also stores a workflow_analysis summary containing observer registrations, derived model evidence, and aggregate child relationships. This is structural metadata for review; it does not execute or recreate application business logic.
 
 ## How model attributes are generated
 
