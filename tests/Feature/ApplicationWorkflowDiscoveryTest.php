@@ -101,7 +101,10 @@ PHP);
 
     public function test_it_identifies_a_non_factory_has_many_target_as_an_aggregate_child(): void
     {
-        $result = app(ApplicationWorkflowDiscovery::class)->discover([
+        $root = sys_get_temp_dir().'/demo-data-aggregate-'.bin2hex(random_bytes(8));
+
+        try {
+            $result = app(ApplicationWorkflowDiscovery::class)->discover([
             'App\\Models\\Product' => [
                 'factory' => ['available' => true],
                 'relationships' => [[
@@ -120,16 +123,19 @@ PHP);
                     'foreign_key' => 'component_id',
                 ]],
             ],
-        ], sys_get_temp_dir());
+        ], $root);
 
         $this->assertArrayHasKey('App\\Models\\ProductComponent', $result['aggregate_children']);
         $this->assertSame(
             'App\\Models\\Product',
             $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['model'],
         );
-        $this->assertSame(
-            'components',
-            $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['relationship'],
-        );
+            $this->assertSame(
+                'components',
+                $result['aggregate_children']['App\\Models\\ProductComponent']['parents'][0]['relationship'],
+            );
+        } finally {
+            File::deleteDirectory($root);
+        }
     }
 }
