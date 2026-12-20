@@ -380,7 +380,7 @@ class ApplicationCodeAnalyzer
     private function namespaceForLine(array $nodes, int $line): string
     {
         foreach ($nodes as $node) {
-            if ($node instanceof Node\\Stmt\\Namespace_
+            if ($node instanceof Node\Stmt\Namespace_
                 && $line >= $node->getStartLine()
                 && $line <= $node->getEndLine()) {
                 return $node->name?->toString() ?? '';
