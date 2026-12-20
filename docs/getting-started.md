@@ -1,31 +1,18 @@
 # Getting started
 
-This guide takes you from a fresh Laravel installation to your first demo records. The core idea is simple: **your Laravel factories describe the model attributes; Gemini interprets those attributes and generates their values.** You do not manually copy every database column into a profile.
+Laravel AI Demo Data analyzes an existing Laravel application and uses Gemini to prepare a demo-data profile. The goal is to avoid hand-maintained field lists and relationship configuration: **your existing Laravel Factories and Eloquent relationships describe the application; Gemini interprets the structure and recommends what to generate.**
 
-For a complete first-use example that creates an aggregate through an application service, follow the [First-time domain workflow walkthrough](first-time-domain-workflow.md). This Getting Started guide covers the package's general installation and basic model generation.
+For the shortest first-use path, follow the [First-time setup guide](first-time-domain-workflow.md). You do not need to create tutorial Models, migrations, Factories, services, or workflow classes.
 
-The safe workflow is:
-
-1. Install the package.
-2. Configure Gemini.
-3. Prepare the database and discover models and factories.
-4. Choose record counts and optional context.
-5. Validate, preview, and generate.
-6. Review or clean up the run.
-
-Start with a small set of models and a disposable local database.
-
-## Before you start
-
-Your application must have:
+## Requirements
 
 - PHP 8.2 or newer.
-- Laravel 12 or 13.
-- A working database connection.
-- Eloquent models with working Laravel factories for every model you want to generate.
+- Laravel 12 or Laravel 13.
+- A configured database connection with the application's migrations applied.
+- Existing Eloquent models and working Laravel Factories for the models to generate.
 - Your own Google Gemini API key.
 
-**Use a local or disposable testing database.** Do not run demo-data generation against production or a database containing important records. The package is intended for local/testing use by default.
+Use a local or disposable testing database. Generation and cleanup are restricted to local/testing by default.
 
 ## 1. Install the package
 
@@ -36,9 +23,7 @@ composer config repositories.laravel-ai-demo-data vcs https://github.com/4gu14r/
 composer require --dev 4gu14r/laravel-ai-demo-data:dev-develop
 ~~~
 
-The `--dev` flag keeps this development tool out of normal production installs that use `composer install --no-dev`.
-
-Laravel automatically discovers the package. You do not need to register a service provider manually.
+Laravel discovers the service provider automatically. You do not need to register it manually.
 
 ## 2. Configure Gemini
 
@@ -48,9 +33,7 @@ Run the installer:
 php artisan demo-data:install
 ~~~
 
-Create your API key in [Google AI Studio](https://aistudio.google.com/apikey). The installer asks for it using a hidden prompt, so the characters will not appear on screen. It stores the key in the Laravel application's `.env` and does not print the secret.
-
-Choose a Gemini model that is available to your Google project and supports `generateContent`. Check Google's [model list](https://ai.google.dev/gemini-api/docs/models) when choosing the model.
+Create your API key in [Google AI Studio](https://aistudio.google.com/apikey). The installer asks for the key using a hidden prompt and stores it in the application's .env file. It does not print the secret.
 
 Test the connection:
 
@@ -58,130 +41,51 @@ Test the connection:
 php artisan demo-data:test-connection
 ~~~
 
-Continue only after you see **Gemini connection successful**.
+Choose a Gemini model available to your Google project and supporting generateContent. Google controls model availability, free-tier eligibility, and quotas. Usage is not unlimited, and this package does not enable billing.
 
-Google controls model availability, free-tier eligibility, and quotas. Free usage is not unlimited and can change. This package does not enable billing.
+Never commit your .env file or share the API key.
 
-**Never commit your `.env` file or share your Gemini API key.**
-
-## 3. Prepare the database and discover models
-
-Run the normal Laravel migration command:
+## 3. Apply pending migrations
 
 ~~~bash
 php artisan migrate
 ~~~
 
-This applies pending application migrations and the package's three run-tracking migrations. Do not use `migrate:fresh` on a database containing data you need to keep. If you intentionally want Laravel to rebuild a disposable development database and generate Demo Data during the standard seed lifecycle, follow the **[Laravel database seeding guide](laravel-seeding.md)**.
+This applies pending application migrations and the package's run-tracking migrations. Do not use migrate:fresh on a database containing data you need to keep.
 
-Now discover your models:
+## 4. Automatically analyze the project
+
+Run:
 
 ~~~bash
-php artisan demo-data:discover
+php artisan demo-data:configure
 ~~~
 
-By default, discovery creates:
+Gemini analyzes the metadata discovered by Laravel and creates:
 
 ~~~text
 config/demo-data-profile.php
 ~~~
 
-Discovery is read-only for your application data. It inspects Eloquent models, database columns, foreign keys, common relationships, and each model's Laravel factory definition. It does **not** generate or insert records.
+The command infers:
+- the application's general domain and concise generation context;
+- which factory-backed business models should be generated;
+- conservative record counts;
+- useful relationships between discovered models.
 
-The command reports how many models have a usable Laravel factory and enables those entries by default. A model without a usable factory is shown as a commented configuration entry and cannot be activated until a factory or custom supported integration is added.
+The package validates every recommendation against the actual model and relationship allowlists before writing the profile. It does not ask you to copy fields, declare field types, write per-field instructions, or configure ordinary relationships by hand.
 
-## 4. Configure the profile
+The analysis request contains structural metadata only. It never includes database records, Factory sample values, credentials, excluded personal/contact fields, API keys, or the application's .env contents. No application records are created or modified during analysis.
 
-Open `config/demo-data-profile.php`. Factory-backed models are enabled by default with one record each. Adjust the counts and disable anything you do not want to generate.
+Models without a usable Factory are reported but not enabled. The package does not invent or execute application code to make them appear supported.
 
-A small example:
+To replace an existing profile with a new AI analysis, use --force:
 
-~~~php
-<?php
-
-declare(strict_types=1);
-
-return [
-    'name' => 'catalog-demo',
-    'context' => 'A small Brazilian retail distributor. All generated content is fictitious.',
-
-    'models' => [
-        App\Models\Category::class => [
-            'count' => 5,
-            'context' => 'Categories of drinks sold by a Brazilian distributor.',
-        ],
-
-        App\Models\Product::class => [
-            'count' => 20,
-            'context' => 'Packaged beverages sold in Brazil. Use plausible Brazilian product naming and prices.',
-            'field_instructions' => [
-                'sku' => 'Generate a fictitious SKU in the format ABC-12345.',
-                'sale_price' => 'Use plausible retail prices in Brazilian reais as a numeric value.',
-            ],
-            'relationships' => [
-                'category' => [
-                    'type' => 'belongs_to',
-                    'model' => App\Models\Category::class,
-                    'strategy' => 'generated',
-                    'required' => true,
-                ],
-            ],
-        ],
-    ],
-];
+~~~bash
+php artisan demo-data:configure --force
 ~~~
 
-Notice what is **not** in this profile: there is no `fields` array, no manually declared types, and no need to describe ordinary attributes one by one.
-
-### What Gemini receives from your Laravel factory
-
-For each selected model, the package calls its Laravel `factory()` method and inspects the factory's `definition()`. It matches scalar factory attribute names to actual database columns, and infers types from the database schema (using the factory default's PHP type as a fallback).
-
-For example, a factory may define:
-
-~~~php
-public function definition(): array
-{
-    return [
-        'name' => 'Factory default product name',
-        'description' => 'Factory default description.',
-        'sale_price' => 0.0,
-        'sku' => 'DEF-00000',
-    ];
-}
-~~~
-
-The package uses the attribute names and types as context. Gemini interprets that `name` is a product name, `description` is product copy, `sale_price` is a numeric price, and `sku` is a code, then generates realistic fictitious values. The example Faker expressions are **not** sent to Gemini as values; the inspector uses factory defaults only to identify the PHP value types. The generated values override those factory defaults when `Factory::create()` runs.
-
-Attributes that are excluded or are not eligible for AI generation remain under the control of your normal Laravel factory, including nested factory relationships.
-
-### Profile settings
-
-| Setting | Purpose |
-|---|---|
-| `enabled` | Whether the model participates in this run. Use `false` to keep it configured but skip it. |
-| `count` | Number of records to create. Use `0` to skip the model. |
-| `context` | Optional project-level or model-level business context for Gemini. |
-| `fixed` | Values that must be the same for every record of that model. |
-| `exclude` | Otherwise eligible factory attributes to leave under factory control. |
-| `field_instructions` | Optional extra guidance for ambiguous attributes, keyed by factory attribute name. |
-| `factory_states` | Optional Laravel factory state methods to apply. |
-| `relationships` | Explicit relationship strategies for records generated in this run or existing rows. |
-
-The package automatically excludes primary keys, foreign keys, credentials, personal/contact fields, and framework-managed timestamps. Non-scalar factory values such as nested factories and relation objects also stay with Laravel. Do not put secrets or real personal data in model context or field instructions.
-
-Every active model must have a usable Laravel factory. A factory does not need to expose AI-eligible scalar fields: the package can still call it with an empty override array, allowing factory defaults, nested relationships, callbacks, events, and observers to run without a Gemini request. For aggregate inputs that are not database columns, define a structured payload and an application workflow as explained in the [domain workflows guide](domain-workflows.md).
-
-### How factories are used to create records
-
-Gemini produces only the values. Laravel factories still create the model:
-
-- Gemini's values are passed as factory attribute overrides.
-- Factory defaults continue to fill attributes not generated by Gemini.
-- Laravel's `Factory::create()` lifecycle runs, including `afterMaking`, `afterCreating`, Eloquent events, observers, casts, and mutators.
-- The package also applies any explicit relationships configured in the profile.
-
-The package calls model factories and preserves their normal Eloquent lifecycle. It does not guess which controller or service should run. For application business workflows, explicitly connect a factory-declared structured payload to a `DemoDataWorkflow`; the workflow should call your real services, builders, and domain APIs. Eloquent models created by factories, callbacks, observers, and workflows are automatically tracked on the run's database connection. The [domain workflows guide](domain-workflows.md) explains how to restore pre-existing data and clean up an aggregate safely.
+This overwrites the existing profile, so use it only when that is intentional.
 
 ## 5. Validate, preview, and generate
 
@@ -191,39 +95,19 @@ Validate the profile:
 php artisan demo-data:validate-profile
 ~~~
 
-This checks model classes, tables, factory availability, eligible factory attributes, fixed values, field instructions, and relationship hints. It does not call Gemini or create business records.
-
-Then preview:
+Preview generated values without persisting business records:
 
 ~~~bash
 php artisan demo-data:generate --dry-run
 ~~~
 
-A dry run asks Gemini to generate and validates the values without writing business records. It still sends requests to Google and may use API quota; the response may be cached.
-
-When the preview is correct, generate the records:
+A dry run still contacts Gemini and may use API quota. Review the model selection and counts in config/demo-data-profile.php. When the preview is acceptable, generate the records:
 
 ~~~bash
 php artisan demo-data:generate
 ~~~
 
-The package will:
-
-1. Ask Gemini for schema-constrained values based on the factory definition and profile context.
-2. Validate the response.
-3. Create each model using its Laravel factory.
-4. Apply configured relationships.
-5. Record created model IDs in a demo-data run.
-
-Example command output:
-
-~~~text
-Demo-data run #1 completed.
-Category: 5 record(s)
-Product: 20 record(s)
-~~~
-
-Save the run ID so you can clean up exactly that run later.
+The package asks Gemini for schema-constrained fictitious values, validates the response, and persists through Laravel's normal Factory lifecycle. Factory callbacks, Eloquent events, observers, casts, and mutators continue to run.
 
 ## 6. Review or remove a run
 
@@ -233,70 +117,52 @@ List recent runs:
 php artisan demo-data:runs
 ~~~
 
-To remove one completed run:
+Remove a completed run by its actual ID:
 
 ~~~bash
 php artisan demo-data:clear --run=1
 ~~~
 
-Replace `1` with your actual run ID. Cleanup removes only records and many-to-many links tracked for that run. It checks for external foreign-key references and stops instead of deleting records that are still referenced.
+Replace 1 with the run ID shown by your application. Cleanup removes only Eloquent records and pivot links tracked for that run. It checks external foreign-key references and stops rather than deleting records that are still referenced.
 
-**Cleanup safety:** Eloquent records created during the run by factory callbacks, observers, or workflows are automatically tracked on the run's database connection. If a workflow changes records that existed before the run, implement its `cleanup()` method to restore their original values. Raw SQL, bulk inserts, external APIs, and filesystem side effects are not automatically tracked or reversible. Test the complete process on disposable data first.
+If an advanced application workflow modifies pre-existing data, its explicit cleanup hook must restore those changes. Bulk SQL, external APIs, and filesystem side effects are not automatically reversible.
 
-## Useful options
+## Deterministic discovery and manual profiles
 
-| Command | When to use it |
-|---|---|
-| `php artisan demo-data:generate --dry-run` | Generate and validate without saving business records. |
-| `php artisan demo-data:generate --refresh-ai` | Ignore cached Gemini output and request fresh values. |
-| `php artisan demo-data:generate --new-run` | Intentionally create another copy of the same completed profile. |
-| `php artisan demo-data:generate --only="App\Models\Category,App\Models\Product"` | Generate only selected models. Include generated relationship dependencies they require. |
-| `php artisan demo-data:runs --limit=50` | Show more generation history. |
+The AI-assisted command is the recommended first-time path. For users who prefer a deterministic starter profile without an AI analysis, the original command is still available:
 
-The package blocks a second completed run with the same profile by default. Use `--new-run` only when another copy is intentional.
+~~~bash
+php artisan demo-data:discover
+~~~
+
+It inspects the same Laravel structure and creates a starter profile with factory-backed models enabled at one record each. This is an expert/manual alternative; use demo-data:configure when you want Gemini to infer the application context, counts, and relationships.
 
 ## Common problems
 
-**The profile file was not found**
+**No models were selected**
 
-Run `php artisan demo-data:discover` without `--output`. The default location is `config/demo-data-profile.php`.
+Check that your models are in the configured discovery directory (by default, app/Models), their database tables exist, and they expose working Laravel Factories.
 
-**The model has no usable factory**
+**Gemini returned an invalid recommendation**
 
-Add Laravel's `HasFactory` trait or a compatible `factory()` method and define scalar model attributes in the factory's `definition()`. The factory must return an Eloquent model.
+Unknown or duplicate models, missing model entries, invalid counts, unknown relationships, and relationships to disabled models are rejected. No profile is written. Run php artisan demo-data:configure --force to request another analysis.
 
-**The factory has no eligible AI attributes**
+**A model has no usable Factory**
 
-This is allowed. The package can still execute `Factory::create()` with no AI overrides, leaving every value to the Laravel factory. If the model needs a complex aggregate payload, add `ProvidesDemoDataPayload` to the factory and configure an application workflow.
+The model is reported but not enabled. The package does not create a Factory automatically because it cannot safely infer all application-specific setup and callbacks.
 
-**A relationship cannot be resolved**
+**Gemini returns 401, 403, 404, or 429**
 
-Check that the relationship name exactly matches an Eloquent method, its type and related model are correct, and any `strategy = generated` dependency is also included in the profile with a positive count. All models in one run must use the same database connection.
-
-**Gemini returns 401 or 403**
-
-Check that the API key is correct, active, and allowed to use the selected model. Do not paste the key into an issue or support message.
-
-**Gemini returns 404**
-
-The model identifier may not exist or may not support `generateContent` with the configured API version. Choose a model from Google's current [model list](https://ai.google.dev/gemini-api/docs/models), then rerun `php artisan demo-data:install`.
-
-**Gemini returns 429**
-
-The project or model may have reached a rate limit or quota. Check the current quota and eligibility in Google AI Studio. The package does not silently switch to paid usage.
-
-**Gemini returns `MAX_TOKENS` or invalid data**
-
-Try a smaller `DEMO_DATA_BATCH_SIZE`, clearer model-level context, or optional field instructions for ambiguous attributes. The package validates every response and will not persist a response that fails validation.
+Check the API key, selected model, and current model quota in Google AI Studio. The package does not silently switch to paid usage.
 
 ## More documentation
 
-- [Laravel database seeding: integrate with `migrate:fresh --seed`](laravel-seeding.md)
+- [First-time setup: use your existing Laravel application](first-time-domain-workflow.md)
 - [Installation and configuration](installation.md)
 - [Gemini generation and response cache](providers.md)
 - [Factory-driven profiles and relationships](profiles.md)
 - [Run history, safety, and cleanup](safety-and-cleanup.md)
-- [First-time walkthrough: from a Laravel app to your first aggregate](first-time-domain-workflow.md)
 - [Application domain workflows and aggregate generation](domain-workflows.md)
+- [Laravel database seeding integration](laravel-seeding.md)
 
-For issues, include the command and error message, but never include your `.env`, API key, database password, or real customer data.
+For issues, include the command and error message, but never include your .env, API key, database password, database exports, or real customer data.
