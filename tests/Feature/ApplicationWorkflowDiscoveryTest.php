@@ -142,6 +142,60 @@ PHP);
         }
     }
 
+    public function test_it_keeps_factory_backed_catalog_models_independent_for_ordinary_has_many_relations(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-catalog-relation-'.bin2hex(random_bytes(8));
+
+        try {
+            $result = app(ApplicationWorkflowDiscovery::class)->discover([
+                'App\\Models\\Category' => [
+                    'factory' => ['available' => true],
+                    'relationships' => [[
+                        'name' => 'products',
+                        'type' => 'has_many',
+                        'related_model' => 'App\\Models\\Product',
+                        'foreign_key' => 'category_id',
+                    ]],
+                ],
+                'App\\Models\\Product' => [
+                    'factory' => ['available' => true],
+                    'relationships' => [[
+                        'name' => 'category',
+                        'type' => 'belongs_to',
+                        'related_model' => 'App\\Models\\Category',
+                        'foreign_key' => 'category_id',
+                    ]],
+                ],
+            ], $root);
+
+            $this->assertArrayNotHasKey('App\\Models\\Product', $result['aggregate_children']);
+
+            $profile = app(ProfileManager::class)->fromDiscovery([
+                'models' => [
+                    'App\\Models\\Category' => [
+                        'factory' => ['available' => true, 'class' => 'Database\\Factories\\CategoryFactory'],
+                        'relationships' => [],
+                    ],
+                    'App\\Models\\Product' => [
+                        'factory' => ['available' => true, 'class' => 'Database\\Factories\\ProductFactory'],
+                        'relationships' => [[
+                            'name' => 'category',
+                            'type' => 'belongs_to',
+                            'related_model' => 'App\\Models\\Category',
+                            'foreign_key' => 'category_id',
+                        ]],
+                    ],
+                ],
+                'workflow' => $result,
+            ]);
+
+            $this->assertTrue($profile['models']['App\\Models\\Product']['enabled']);
+            $this->assertSame('direct', $profile['models']['App\\Models\\Product']['generation_mode']);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_it_identifies_a_non_factory_has_many_target_as_an_aggregate_child(): void
     {
         $root = sys_get_temp_dir().'/demo-data-aggregate-'.bin2hex(random_bytes(8));
