@@ -30,7 +30,7 @@ class ApplicationCodeEvidenceCollector
      *   warnings: array<int, string>
      * }
      */
-    public function collect(array $graph): array
+    public function collect(array $graph, array $allowedTokens = []): array
     {
         $root = $graph['source_root'] ?? base_path();
         $root = is_string($root) ? realpath($root) : false;
@@ -38,6 +38,13 @@ class ApplicationCodeEvidenceCollector
         $maxMethods = max(1, min(100, (int) config('demo-data.analysis.max_evidence_methods', self::DEFAULT_MAX_METHODS)));
         $maxMethodChars = max(300, min(8000, (int) config('demo-data.analysis.max_method_chars', self::DEFAULT_MAX_METHOD_CHARS)));
         $maxTotalChars = max($maxMethodChars, min(100000, (int) config('demo-data.analysis.max_total_chars', self::DEFAULT_MAX_TOTAL_CHARS)));
+
+        $allowedTokens = array_values(array_unique(array_filter(
+            $allowedTokens,
+            static fn (mixed $token): bool => is_string($token)
+                && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,39}$/', $token) === 1
+                && preg_match('/(password|secret|token|credential|api[_-]?key|private[_-]?key|authorization)/i', $token) !== 1,
+        )));
 
         $candidates = [];
         $warnings = [];
@@ -95,7 +102,7 @@ class ApplicationCodeEvidenceCollector
                     continue;
                 }
 
-                $excerpt = $this->sanitizeSource($raw);
+                $excerpt = $this->sanitizeSource($raw, $allowedTokens);
                 if ($excerpt === '') {
                     continue;
                 }
@@ -203,7 +210,7 @@ class ApplicationCodeEvidenceCollector
      * free-form string literals that may contain credentials, personal data,
      * URLs, payloads, or unrelated text.
      */
-    private function sanitizeSource(string $source): string
+    private function sanitizeSource(string $source, array $allowedTokens): string
     {
         $output = '';
         $insideHeredoc = false;
@@ -247,8 +254,7 @@ class ApplicationCodeEvidenceCollector
                 $literal = substr($text, 1, -1);
                 $literal = stripcslashes($literal);
 
-                if (preg_match('/^[A-Z][A-Z_]{0,39}$/', $literal) === 1
-                    && preg_match('/(password|secret|token|credential|api[_-]?key|private[_-]?key|authorization)/i', $literal) !== 1) {
+                if (in_array($literal, $allowedTokens, true)) {
                     $output .= $quote.$literal.$quote;
                 } else {
                     $output .= $quote.'[redacted literal]'.$quote;
