@@ -92,7 +92,18 @@ class ConfigureCommand extends Command
             $this->line('Aggregate child models identified: '.count($aggregateChildren));
             $this->line('Relationships configured: '.$result['relationship_count']);
             $this->line('Source-grounded business operations identified: '.$result['workflow_operation_count']);
+            $this->line('Validated scenario steps: '.$result['workflow_step_count']);
             $this->line('Profile: '.$outputPath);
+
+            $scenario = $profile['workflow_analysis']['scenario_plan'] ?? [];
+            if (($scenario['status'] ?? null) === 'validated') {
+                $this->newLine();
+                $this->components->info('Scenario plan: '.$scenario['scenario_name']);
+                $this->line($scenario['goal']);
+                foreach ($scenario['steps'] as $step) {
+                    $this->line('  '.$step['sequence'].'. '.$step['operation'].' — '.class_basename($step['entrypoint']['class']).'::'.$step['entrypoint']['method']);
+                }
+            }
 
             foreach ($enabled as $class => $settings) {
                 $this->line('  '.class_basename($class).': '.(int) $settings['count'].' record(s)');
