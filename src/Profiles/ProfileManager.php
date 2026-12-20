@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Profiles;
 
-use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
+use Aguiar\LaravelAiDemoData\Support\DemoDataWorkflowInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -224,11 +224,8 @@ class ProfileManager
             }
 
             $workflowClass = $settings['workflow'] ?? ($factory['workflow_class'] ?? null);
-            if ($workflowClass !== null
-                && (! is_string($workflowClass)
-                    || ! class_exists($workflowClass)
-                    || ! is_subclass_of($workflowClass, DemoDataWorkflow::class))) {
-                $errors[] = "{$class}: workflow must be a class that implements ".DemoDataWorkflow::class.".";
+            if ($workflowClass !== null && ! DemoDataWorkflowInspector::supports($workflowClass)) {
+                $errors[] = "{$class}: workflow must be instantiable and expose public persist(array, context) and cleanup(context) methods, or implement the package workflow contract.";
             }
 
             if (($factory['payload_schema'] ?? []) !== [] && $workflowClass === null) {
