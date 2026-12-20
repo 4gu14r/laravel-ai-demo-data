@@ -603,6 +603,9 @@ class DataGenerationService
         }
 
         $totalCents = 0;
+        $movementType = $record['type'] ?? $record['movement_type'] ?? null;
+        $isAdjustment = is_string($movementType)
+            && preg_match('/adjust|ajust/i', Str::ascii($movementType)) === 1;
 
         foreach ($items as $index => $item) {
             $quantity = $item[$quantityField] ?? null;
@@ -617,7 +620,12 @@ class DataGenerationService
                 throw new InvalidArgumentException("Cannot calculate {$field}: '{$relationship}[{$index}]' must contain a positive quantity and a non-negative unit price.");
             }
 
-            $totalCents += (int) round((float) $quantity * (float) $unitPrice * 100);
+            $lineTotalCents = (int) round((float) $quantity * (float) $unitPrice * 100);
+            if ($isAdjustment && $this->operationKind($item['direction'] ?? null) === 'outbound') {
+                $lineTotalCents *= -1;
+            }
+
+            $totalCents += $lineTotalCents;
         }
 
         return round($totalCents / 100, 2);
