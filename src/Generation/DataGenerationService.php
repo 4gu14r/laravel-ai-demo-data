@@ -6,6 +6,7 @@ namespace Aguiar\LaravelAiDemoData\Generation;
 
 use Aguiar\LaravelAiDemoData\Discovery\AggregatePayloadInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
+use Aguiar\LaravelAiDemoData\Exceptions\AggregateCatalogReferenceException;
 use Aguiar\LaravelAiDemoData\Exceptions\AggregateInventoryBalanceException;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
@@ -59,10 +60,34 @@ class DataGenerationService
             array_values(array_intersect($order, $aggregateParents)),
         );
 
+        // Discover the natural-key fields needed by aggregate child references.
+        $catalogReferenceFields = [];
+        foreach ($aggregateDefinitions as $definition) {
+            foreach (($definition['relationships'] ?? []) as $relationship) {
+                foreach (($relationship['references'] ?? []) as $reference) {
+                    $relatedClass = $reference['related_model'] ?? null;
+                    $referenceField = $reference['reference_field'] ?? null;
+
+                    if (is_string($relatedClass) && is_string($referenceField)) {
+                        $catalogReferenceFields[$relatedClass][] = $referenceField;
+                    }
+                }
+            }
+        }
+
+        foreach ($catalogReferenceFields as $relatedClass => $fields) {
+            $catalogReferenceFields[$relatedClass] = array_values(array_unique($fields));
+        }
+
         $payloads = [];
 
         foreach ($order as $modelClass) {
             $modelOptions = $options;
+
+            if (isset($catalogReferenceFields[$modelClass])) {
+                $modelOptions['unique_reference_fields'] = $catalogReferenceFields[$modelClass];
+            }
+
             $aggregateReferences = [];
 
             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $relationship) {
@@ -152,13 +177,34 @@ class DataGenerationService
         $batchSize = max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
         $providerName = 'gemini';
         $provider = $this->providers->resolve();
+        $uniqueReferenceFields = array_values(array_unique(array_filter(
+            (array) ($options['unique_reference_fields'] ?? []),
+            static fn (mixed $field): bool => is_string($field) && $field !== '',
+        )));
+
+        foreach ($uniqueReferenceFields as $referenceField) {
+            if (! isset($fields[$referenceField]) || ($fields[$referenceField]['type'] ?? null) !== 'string') {
+                throw new InvalidArgumentException(
+                    "The aggregate catalog reference field '{$referenceField}' is not an eligible generated string attribute on {$modelClass}.",
+                );
+            }
+        }
+
         $maximumBalanceRetries = max(
             0,
             min(3, (int) config('demo-data.generation.aggregate_balance_retries', 1)),
         );
-        $businessFeedback = null;
+        $maximumReferenceRetries = max(
+            0,
+            min(3, (int) config('demo-data.generation.aggregate_reference_retries', 2)),
+        );
+        $balanceAttempts = 0;
+        $referenceAttempts = 0;
+        $attempt = 0;
+        $validationFeedback = null;
+        $inventoryBalanceFeedback = false;
 
-        for ($attempt = 0; $attempt <= $maximumBalanceRetries; $attempt++) {
+        while (true) {
             $generated = [];
             $offset = 0;
             $batchIndex = 0;
@@ -166,6 +212,16 @@ class DataGenerationService
             while ($offset < $count) {
                 $currentBatchSize = min($batchSize, $count - $offset);
                 $schema = $this->buildSchema($fields, $currentBatchSize, $payloadSchema);
+                $knownReferenceValues = [];
+                foreach ($uniqueReferenceFields as $referenceField) {
+                    foreach ($generated as $generatedRecord) {
+                        $value = $generatedRecord[$referenceField] ?? null;
+                        if (is_string($value) && trim($value) !== '') {
+                            $knownReferenceValues[$referenceField][] = trim($value);
+                        }
+                    }
+                }
+
                 $prompt = $this->buildPrompt(
                     $profile,
                     $modelClass,
@@ -176,7 +232,10 @@ class DataGenerationService
                     $batchIndex,
                     $payloadSchema,
                     $aggregate['derived_fields'],
-                    $businessFeedback,
+                    $uniqueReferenceFields,
+                    $knownReferenceValues,
+                    $validationFeedback,
+                    $inventoryBalanceFeedback,
                 );
 
                 $providerOptions = array_merge($options, [
@@ -190,7 +249,7 @@ class DataGenerationService
                     $providerOptions['refresh_ai'] = true;
                 }
 
-                unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references']);
+                unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references'], $providerOptions['unique_reference_fields']);
 
                 $data = $this->getPayload(
                     $providerName,
@@ -216,17 +275,31 @@ class DataGenerationService
             }
 
             try {
+                $this->validateUniqueCatalogReferences($generated, $modelClass, $uniqueReferenceFields);
+
                 return $this->validateAggregateBusinessRules($generated, $fields, $aggregate);
-            } catch (AggregateInventoryBalanceException $exception) {
-                if ($attempt >= $maximumBalanceRetries) {
+            } catch (AggregateCatalogReferenceException $exception) {
+                if ($referenceAttempts >= $maximumReferenceRetries) {
                     throw $exception;
                 }
 
-                $businessFeedback = $exception->getMessage();
-            }
-        }
+                $referenceAttempts++;
+                $validationFeedback = $exception->getMessage();
+                $inventoryBalanceFeedback = false;
+            } catch (AggregateInventoryBalanceException $exception) {
+                if ($balanceAttempts >= $maximumBalanceRetries) {
+                    throw $exception;
+                }
 
-        throw new InvalidArgumentException('Aggregate generation exhausted its inventory-balance correction attempts.');
+                $balanceAttempts++;
+                $validationFeedback = $exception->getMessage();
+                $inventoryBalanceFeedback = true;
+            }
+
+            // Retry every batch from scratch so uniqueness is rechecked across batches.
+            // The next attempt bypasses cached AI responses.
+            $attempt++;
+        }
     }
 
     /**
@@ -409,7 +482,10 @@ class DataGenerationService
         int $batchIndex,
         array $payloadSchema = [],
         array $derivedFields = [],
-        ?string $businessFeedback = null,
+        array $uniqueReferenceFields = [],
+        array $knownReferenceValues = [],
+        ?string $validationFeedback = null,
+        bool $inventoryBalanceFeedback = false,
     ): string {
         $instructions = [];
 
@@ -448,6 +524,19 @@ class DataGenerationService
         $table = $model->getTable();
         $factoryClass = (string) ($factory['factory_class'] ?? 'unknown');
         $directionInstructions = $this->buildAggregateDirectionInstructions($fields, $payloadSchema);
+        $referenceInstructions = [];
+
+        foreach ($uniqueReferenceFields as $referenceField) {
+            $instruction = "- {$referenceField}: every value must be a non-empty string and unique across the complete generated catalog, including all response batches.";
+            $existingValues = $knownReferenceValues[$referenceField] ?? [];
+
+            if ($existingValues !== []) {
+                $instruction .= " Do not reuse values already assigned in earlier batches: "
+                    .json_encode(array_values(array_unique($existingValues)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).'.';
+            }
+
+            $referenceInstructions[] = $instruction;
+        }
 
         return "Generate exactly {$count} realistic, coherent, fictitious demo records for the Laravel Eloquent model {$modelClass}. This is batch ".($batchIndex + 1).".\n"
             ."The database table is {$table}. The Laravel factory used by the application is {$factoryClass}.\n"
@@ -465,10 +554,73 @@ class DataGenerationService
             .($derivedFields !== []
                 ? "\nCalculated aggregate fields (do not generate them; the package calculates them from child quantity and unit_price values): ".implode(', ', array_keys($derivedFields))
                 : '')
+            .($referenceInstructions !== []
+                ? "\nUnique catalog reference requirements:\n".implode("\n", $referenceInstructions)
+                : '')
             .$directionInstructions
-            .($businessFeedback !== null
-                ? "\nThe previous complete attempt was rejected by PHP inventory-balance validation: {$businessFeedback}\nRegenerate the entire scenario. Use exactly the discovered catalog references. Ensure cumulative incoming quantities cover every outgoing quantity for each exact product reference. Do not assume opening stock, invent product references, or let any product balance become negative."
+            .($validationFeedback !== null && $inventoryBalanceFeedback
+                ? "\nThe previous complete attempt was rejected by PHP inventory-balance validation: {$validationFeedback}\nRegenerate the entire scenario. Use exactly the discovered catalog references. Ensure cumulative incoming quantities cover every outgoing quantity for each exact product reference. Do not assume opening stock, invent product references, or let any product balance become negative."
+                : '')
+            .($validationFeedback !== null && ! $inventoryBalanceFeedback
+                ? "\nThe previous complete catalog generation was rejected by local reference validation: {$validationFeedback}\nRegenerate every requested catalog record. All required reference values must be non-empty and unique across the complete generation, including across batches. Do not repeat any rejected value."
                 : '');
+    }
+
+    /**
+     * Validate that generated catalog natural keys can safely identify every
+     * record before aggregate child payloads are allowed to reference them.
+     *
+     * @param array<int, array<string, mixed>> $records
+     * @param array<int, string> $referenceFields
+     */
+    private function validateUniqueCatalogReferences(
+        array $records,
+        string $modelClass,
+        array $referenceFields,
+    ): void {
+        foreach ($referenceFields as $field) {
+            $seen = [];
+            $emptyRecords = [];
+            $duplicateRecords = [];
+
+            foreach ($records as $index => $record) {
+                $value = $record[$field] ?? null;
+
+                if (! is_string($value) || trim($value) === '') {
+                    $emptyRecords[] = $index + 1;
+                    continue;
+                }
+
+                // Be conservative across database collations: case and surrounding
+                // whitespace differences do not make safe natural-key values.
+                $normalized = mb_strtolower(trim($value), 'UTF-8');
+
+                if (isset($seen[$normalized])) {
+                    $duplicateRecords[] = ($index + 1).' (duplicates record '.$seen[$normalized].')';
+                    continue;
+                }
+
+                $seen[$normalized] = $index + 1;
+            }
+
+            if ($emptyRecords !== [] || $duplicateRecords !== []) {
+                $problems = [];
+
+                if ($emptyRecords !== []) {
+                    $problems[] = 'empty values at record(s) '.implode(', ', $emptyRecords);
+                }
+
+                if ($duplicateRecords !== []) {
+                    $problems[] = 'duplicate values at record(s) '.implode(', ', $duplicateRecords);
+                }
+
+                throw new AggregateCatalogReferenceException(
+                    "Generated {$modelClass} records must have unique, non-empty '{$field}' values ("
+                    .implode('; ', $problems)
+                    .'). Generate distinct, non-empty values before aggregate records reference this catalog.',
+                );
+            }
+        }
     }
 
     /**

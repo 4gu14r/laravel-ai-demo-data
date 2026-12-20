@@ -22,6 +22,7 @@ return [
         'aggregate_min_items' => (int) env('DEMO_DATA_AGGREGATE_MIN_ITEMS', 1),
         'aggregate_max_items' => (int) env('DEMO_DATA_AGGREGATE_MAX_ITEMS', 5),
         'aggregate_balance_retries' => (int) env('DEMO_DATA_AGGREGATE_BALANCE_RETRIES', 1),
+        'aggregate_reference_retries' => (int) env('DEMO_DATA_AGGREGATE_REFERENCE_RETRIES', 2),
         'aggregate_price_sanity_ratio' => (float) env('DEMO_DATA_AGGREGATE_PRICE_SANITY_RATIO', 10),
     ],
 
