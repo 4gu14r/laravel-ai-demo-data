@@ -6,7 +6,6 @@ namespace Aguiar\LaravelAiDemoData\Support;
 
 use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
 use ReflectionClass;
-use ReflectionMethod;
 use Throwable;
 
 /**
@@ -21,15 +20,15 @@ final class DemoDataWorkflowInspector
             return false;
         }
 
-        if (is_subclass_of($workflowClass, DemoDataWorkflow::class)) {
-            return true;
-        }
-
         try {
             $class = new ReflectionClass($workflowClass);
 
             if (! $class->isInstantiable()) {
                 return false;
+            }
+
+            if ($class->implementsInterface(DemoDataWorkflow::class)) {
+                return true;
             }
 
             return self::hasPublicMethod($class, 'persist', 2)
