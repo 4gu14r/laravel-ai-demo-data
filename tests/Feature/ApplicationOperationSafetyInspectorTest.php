@@ -66,6 +66,12 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
                                 'confidence' => 'high',
                             ],
                             [
+                                'to' => DemoProduct::class.'::first',
+                                'method' => 'first',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                            ],
+                            [
                                 'to' => DemoProduct::class.'::firstOrCreate',
                                 'method' => 'firstOrCreate',
                                 'kind' => 'static_call',
