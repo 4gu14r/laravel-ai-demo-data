@@ -152,7 +152,6 @@ class ConventionDemoWorkflow
     }
 }
 
-
 /**
  * Used to verify that convention discovery rejects incompatible workflow
  * signatures before a Gemini request can be made.
