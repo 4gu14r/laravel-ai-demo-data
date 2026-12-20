@@ -113,7 +113,7 @@ class ProjectProfileAnalyzer
             $profile['models'][$class]['context'] = $recommendation['context'];
             $profile['models'][$class]['generation_mode'] = $isDerived
                 ? 'derived'
-                : ($recommendation['enabled'] ? 'direct' : 'skip');
+                : 'direct';
             $profile['models'][$class]['relationships'] = [];
 
             if ($isDerived) {
