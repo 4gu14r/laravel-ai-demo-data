@@ -235,8 +235,14 @@ class DemoDataPersistenceTest extends TestCase
             'completed_at' => now(),
         ]);
 
+        $retrievedEvents = 0;
+        Event::listen('eloquent.retrieved: '.DemoStock::class, function () use (&$retrievedEvents): void {
+            $retrievedEvents++;
+        });
+
         $context = new DemoDataRunContext($run, 'sqlite');
         $context->snapshotExistingModelRows(DemoStock::class);
+        $this->assertSame(0, $retrievedEvents, 'Snapshotting must not dispatch Eloquent retrieved events.');
 
         // Query-builder increments bypass model updating/saved events.
         DB::connection('sqlite')->table('demo_stocks')
