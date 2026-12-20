@@ -143,7 +143,9 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame('ADJUSTMENT', $orders[3]['type']);
         $this->assertSame('Cordless Drill', $orders[0]['lines'][0]['product_reference']);
         $this->assertSame(147.5, $orders[0]['subtotal']);
+        $this->assertSame(89.5, $orders[1]['subtotal']);
         $this->assertSame(268.5, $orders[2]['subtotal']);
+        $this->assertSame(-89.5, $orders[3]['subtotal']);
         $this->assertSame(5, $orders[0]['lines'][0]['quantity']);
         $this->assertSame('IN', $orders[1]['lines'][0]['direction']);
         $this->assertSame('OUT', $orders[3]['lines'][0]['direction']);
