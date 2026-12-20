@@ -73,6 +73,7 @@ php artisan vendor:publish --tag=demo-data-config
 | `DEMO_DATA_BATCH_SIZE` | Records per Gemini request | `10` |
 | `DEMO_DATA_MAX_RETRIES` | Retries for temporary errors | `2` |
 | `DEMO_DATA_RETRY_DELAY_MS` | Initial retry delay | `250` |
+| `DEMO_DATA_AGGREGATE_BALANCE_RETRIES` | Correction attempts for aggregate scenarios rejected by the per-product inventory-balance validator (maximum `3`) | `1` |
 | `DEMO_DATA_MAX_RETRY_DELAY_MS` | Maximum retry delay | `2000` |
 | `DEMO_DATA_CACHE` | Cache generated Gemini payloads | `true` |
 | `DEMO_DATA_CACHE_STORE` | Laravel cache store | `file` |
