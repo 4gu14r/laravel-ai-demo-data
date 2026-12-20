@@ -63,7 +63,7 @@ For the complete first-use instructions, see the **[First-time setup guide](docs
 - **Gemini configures the profile.** It infers the project context, chooses useful direct-generation models, recommends counts, and selects valid relationships using the workflow map.
 - **Database, enum, and Factory rules constrain generated fields.** Finite allowed values from supported database CHECK/ENUM definitions, PHP backed-enum casts, conventional model-field enum names, and Factory `randomElement()` expressions are intersected and passed to Gemini as strict enums. Bounded string-column lengths are also supplied and enforced. Values are validated again before persistence; complex CHECK expressions are not guessed.
 - **The package validates the response.** Unknown models, duplicate or missing model entries, invalid counts, unknown relationships, and relationships to disabled models are rejected before a profile is written. Models identified as observer-derived are forcibly disabled for direct generation, even if Gemini recommends them.
-- **Gemini generates fictitious values.** For each selected model, it interprets eligible attributes from the existing Factory definition and database metadata.
+- **Gemini generates fictitious values.** For each selected model, it interprets eligible attributes from the existing Factory definition and database metadata. Conventional factory-backed aggregates can include nested child lines, related catalog references, derived subtotals, and pre-persistence quantity validation.
 - **Laravel persists the data.** Generated attributes override Factory defaults through Laravel's normal Factory lifecycle, so callbacks, Eloquent events, observers, casts, and mutators run normally.
 - **Runs are tracked.** Generated records and pivot relationships can be reviewed and cleaned up by run ID.
 
@@ -118,7 +118,7 @@ Gemini free-tier availability and quotas depend on Google's current account, pro
 - Every enabled model needs a working Laravel Factory. Models without one are reported and excluded rather than receiving generated executable PHP.
 - Static workflow discovery recognizes conventional observer registration and direct Eloquent model write calls. It cannot infer every dynamically registered observer, event listener, queued operation, or indirect service side effect. Those cases need an explicit application-owned workflow.
 - A model without a Factory can still be an aggregate child. The package reports that relationship but does not invent how to persist the child; use an application-owned workflow or provide a suitable Factory.
-- The package does not generate or execute arbitrary PHP services, Factories, or workflows.
+- The package does not generate or execute arbitrary PHP services, Factories, or workflows. Automatic aggregate inference is limited to conventional Eloquent relationships and deterministic fields; custom pricing, existing inventory, and non-standard movement rules need an application-owned workflow.
 - One run currently supports models on the same database connection.
 - Circular required relationships need application-specific handling.
 - Eloquent-created side effects are tracked only when they use the run's database connection. Bulk inserts, raw SQL, external APIs, and filesystem changes require explicit application cleanup.

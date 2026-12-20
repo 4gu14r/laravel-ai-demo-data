@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Generation;
 
+use Aguiar\LaravelAiDemoData\Discovery\AggregatePayloadInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use JsonException;
 use Throwable;
@@ -19,6 +21,7 @@ class DataGenerationService
         private readonly AiProviderResolver $providers,
         private readonly ProfileManager $profiles,
         private readonly FactoryDefinitionInspector $factories,
+        private readonly AggregatePayloadInspector $aggregates,
     ) {}
 
     /**
@@ -54,7 +57,12 @@ class DataGenerationService
         }
 
         $fields = $factory['attributes'];
-        $payloadSchema = $factory['payload_schema'] ?? [];
+        $aggregate = $this->aggregates->inspect($profile, $modelClass, $factory, $options['aggregate_references'] ?? []);
+        $payloadSchema = array_merge($factory['payload_schema'] ?? [], $aggregate['payload_schema']);
+
+        foreach ($aggregate['derived_fields'] as $field => $calculation) {
+            unset($fields[$field]);
+        }
 
         // A factory can intentionally own all values through callbacks or
         // relationships. No AI request is needed when it exposes no safe fields.
@@ -80,13 +88,15 @@ class DataGenerationService
                 $factory,
                 $currentBatchSize,
                 $batchIndex,
+                $payloadSchema,
+                $aggregate['derived_fields'],
             );
 
             $providerOptions = array_merge($options, [
                 'record_count' => $currentBatchSize,
                 'factory_class' => $factory['factory_class'],
             ]);
-            unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only']);
+            unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references']);
 
             $data = $this->getPayload(
                 $providerName,
@@ -100,6 +110,10 @@ class DataGenerationService
             $records = $this->validatePayload($data, $fields, $payloadSchema, $currentBatchSize);
 
             foreach ($records as $record) {
+                foreach ($aggregate['derived_fields'] as $field => $calculation) {
+                    $record[$field] = $this->calculateAggregateTotal($record, $calculation, $field);
+                }
+
                 $generated[] = array_merge($record, $fixed);
             }
 
@@ -107,7 +121,7 @@ class DataGenerationService
             $batchIndex++;
         }
 
-        return $generated;
+        return $this->validateAggregateBusinessRules($generated, $fields, $aggregate);
     }
 
     /**
@@ -287,6 +301,8 @@ class DataGenerationService
         array $factory,
         int $count,
         int $batchIndex,
+        array $payloadSchema = [],
+        array $derivedFields = [],
     ): string {
         $instructions = [];
 
@@ -335,11 +351,285 @@ class DataGenerationService
             ."Fixed profile values are added after generation and must not be invented or altered.\n"
             .($context !== '' ? "Project context: {$context}\n" : '')
             ."Model attributes inferred from its Laravel factory definition:\n".implode("\n", $instructions)
-            .(($factory['payload_schema'] ?? []) !== []
-                ? "\nAdditional structured workflow payload requested by the factory: ".json_encode($factory['payload_schema'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            .($payloadSchema !== []
+                ? "\nAdditional structured data requested by the factory or inferred from aggregate relationships: ".json_encode($payloadSchema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                : '')
+            .($derivedFields !== []
+                ? "\nCalculated aggregate fields (do not generate them; the package calculates them from child quantity and unit_price values): ".implode(', ', array_keys($derivedFields))
                 : '');
     }
 
+    /**
+     * Validate catalog price coherence and simulate conventional purchase/sale
+     * quantities before the generated payload can reach persistence.
+     *
+     * @param array<int, array<string, mixed>> $records
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $aggregate
+     * @return array<int, array<string, mixed>>
+     */
+    private function validateAggregateBusinessRules(array $records, array $fields, array $aggregate): array
+    {
+        if (($aggregate['relationships'] ?? []) === []) {
+            return $records;
+        }
+
+        $movementField = null;
+        foreach (['type', 'movement_type', 'direction'] as $candidate) {
+            if (isset($fields[$candidate])) {
+                $movementField = $candidate;
+                break;
+            }
+        }
+
+        $enumOperations = [];
+        foreach (($fields[$movementField]['allowed_values'] ?? []) as $value) {
+            $kind = $this->operationKind($value);
+            if ($kind !== null) {
+                $enumOperations[] = $kind;
+            }
+        }
+
+        $recordOperations = array_map(
+            fn (array $record): ?string => $movementField === null ? null : $this->operationKind($record[$movementField] ?? null),
+            $records,
+        );
+        $childDirectionValues = [];
+        foreach ($aggregate['relationships'] as $relationship) {
+            $direction = $relationship['field_definitions']['direction']['allowed_values'] ?? [];
+            if (is_array($direction)) {
+                $childDirectionValues = array_merge($childDirectionValues, $direction);
+            }
+        }
+        $childDirectionOperations = array_map(fn (mixed $value): ?string => $this->operationKind($value), $childDirectionValues);
+        $recordChildOperations = [];
+        foreach ($records as $record) {
+            foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
+                foreach (($record[$relationshipName] ?? []) as $item) {
+                    if (is_array($item)) {
+                        $recordChildOperations[] = $this->operationKind($item['direction'] ?? null);
+                    }
+                }
+            }
+        }
+        $hasInbound = in_array('inbound', $enumOperations, true)
+            || in_array('inbound', $recordOperations, true)
+            || in_array('inbound', $childDirectionOperations, true)
+            || in_array('inbound', $recordChildOperations, true);
+        $hasOutbound = in_array('outbound', $enumOperations, true)
+            || in_array('outbound', $recordOperations, true)
+            || in_array('outbound', $childDirectionOperations, true)
+            || in_array('outbound', $recordChildOperations, true);
+
+        $referenceDefinitions = [];
+        foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
+            foreach (($relationship['references'] ?? []) as $referenceName => $reference) {
+                $referenceDefinitions[] = [
+                    'relationship' => $relationshipName,
+                    'reference_name' => $referenceName,
+                    ...$reference,
+                ];
+            }
+        }
+
+        foreach ($records as $recordIndex => $record) {
+            foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
+                foreach (($record[$relationshipName] ?? []) as $itemIndex => $item) {
+                    if (! is_array($item)) {
+                        continue;
+                    }
+
+                    $quantity = $item['quantity'] ?? null;
+                    if (array_key_exists('quantity', $item)
+                        && ((! is_int($quantity) && ! is_float($quantity)) || ! is_finite((float) $quantity) || $quantity <= 0)) {
+                        throw new InvalidArgumentException("Aggregate {$relationshipName}[{$itemIndex}] in generated record {$recordIndex} must have a positive finite quantity.");
+                    }
+
+                    foreach (($relationship['references'] ?? []) as $reference) {
+                        $priceField = $reference['price_field'] ?? null;
+                        $unitPrice = $item['unit_price'] ?? null;
+                        $referenceValue = $item[$reference['payload_field']] ?? null;
+
+                        if (! is_string($referenceValue)
+                            || ! is_string($priceField)
+                            || (! is_int($unitPrice) && ! is_float($unitPrice))) {
+                            continue;
+                        }
+
+                        $catalog = collect($reference['catalog_records'] ?? [])->first(
+                            fn (array $catalogRecord): bool => (string) ($catalogRecord[$reference['reference_field']] ?? '') === $referenceValue,
+                        );
+                        $catalogPrice = is_array($catalog) ? ($catalog[$priceField] ?? null) : null;
+
+                        if ((! is_int($catalogPrice) && ! is_float($catalogPrice)) || $catalogPrice <= 0 || $unitPrice < 0) {
+                            continue;
+                        }
+
+                        $maximumRatio = max(1.0, (float) config('demo-data.generation.aggregate_price_sanity_ratio', 10));
+                        if ((float) $unitPrice > (float) $catalogPrice * $maximumRatio) {
+                            throw new InvalidArgumentException(
+                                "Aggregate item {$relationshipName}[{$itemIndex}] has unit_price {$unitPrice} for {$referenceValue}, which is more than {$maximumRatio} times its discovered catalog price {$catalogPrice}. Review the generated purchase/sale price context.",
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        if (! $hasInbound || ! $hasOutbound || $referenceDefinitions === []) {
+            return $records;
+        }
+
+        // Apply incoming movements before outgoing movements so the simulated
+        // balance is reproducible when the records are persisted.
+        $indexedRecords = array_values($records);
+        usort($indexedRecords, function (array $left, array $right) use ($movementField, $aggregate): int {
+            $rank = function (array $record) use ($movementField, $aggregate): int {
+                $operation = $movementField === null ? null : $this->operationKind($record[$movementField] ?? null);
+                if ($operation === null) {
+                    foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
+                        foreach (($record[$relationshipName] ?? []) as $item) {
+                            if (is_array($item)) {
+                                $operation = $this->operationKind($item['direction'] ?? null);
+                                if ($operation !== null) {
+                                    break 2;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                return match ($operation) { 'inbound' => 0, 'outbound' => 2, default => 1 };
+            };
+
+            return $rank($left) <=> $rank($right);
+        });
+
+        $balances = [];
+        foreach ($indexedRecords as $recordIndex => $record) {
+            $operation = $movementField === null ? null : $this->operationKind($record[$movementField] ?? null);
+
+            foreach ($aggregate['relationships'] as $relationshipName => $relationship) {
+                foreach (($record[$relationshipName] ?? []) as $itemIndex => $item) {
+                    if (! is_array($item) || ! array_key_exists('quantity', $item)) {
+                        continue;
+                    }
+
+                    $reference = null;
+                    foreach (($relationship['references'] ?? []) as $candidate) {
+                        if (($candidate['price_field'] ?? null) !== null) {
+                            $reference = $candidate;
+                            break;
+                        }
+                    }
+                    $reference ??= reset($relationship['references']);
+
+                    if (! is_array($reference)) {
+                        continue;
+                    }
+
+                    $product = (string) ($item[$reference['payload_field']] ?? '');
+                    if ($product === '') {
+                        throw new InvalidArgumentException("Aggregate item {$relationshipName}[{$itemIndex}] has no catalog reference for inventory balance validation.");
+                    }
+
+                    $lineOperation = $operation ?? $this->operationKind($item['direction'] ?? null);
+                    if ($lineOperation === null) {
+                        continue;
+                    }
+
+                    $quantity = (float) $item['quantity'];
+                    $balances[$product] ??= 0.0;
+
+                    if ($lineOperation === 'inbound') {
+                        $balances[$product] += $quantity;
+                        continue;
+                    }
+
+                    if ($balances[$product] < $quantity) {
+                        throw new InvalidArgumentException(
+                            "Generated sale/consumption for '{$product}' requests {$quantity} units, but only {$balances[$product]} units were purchased or added in this demo-data scenario. No records were persisted.",
+                        );
+                    }
+
+                    $balances[$product] -= $quantity;
+                }
+            }
+        }
+
+        return $indexedRecords;
+    }
+
+    private function operationKind(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $value = strtolower(Str::ascii(trim($value)));
+
+        if (in_array($value, ['in', 'inbound'], true)
+            || preg_match('/purchase|buy|inbound|incoming|entry|compra|entrada/', $value) === 1) {
+            return 'inbound';
+        }
+
+        if (in_array($value, ['out', 'outbound'], true)
+            || preg_match('/sale|sell|outbound|outgoing|exit|consumption|consume|venda|saida/', $value) === 1) {
+            return 'outbound';
+        }
+
+        if (preg_match('/return|refund|devolucao/', $value) === 1) {
+            return 'inbound';
+        }
+
+        return null;
+    }
+    /**
+     * Calculate a conventional aggregate total using integer cents to avoid
+     * floating-point drift across multiple child rows.
+     *
+     * @param array<string, mixed> $record
+     * @param array<string, string> $calculation
+     */
+    private function calculateAggregateTotal(array $record, array $calculation, string $field): float
+    {
+        $relationship = $calculation['relationship'];
+        $quantityField = $calculation['quantity'];
+        $unitPriceField = $calculation['unit_price'];
+        $items = $record[$relationship] ?? null;
+
+        if (! is_array($items)) {
+            throw new InvalidArgumentException("Cannot calculate {$field}: aggregate relationship '{$relationship}' is missing or invalid.");
+        }
+
+        $totalCents = 0;
+        $movementType = $record['type'] ?? $record['movement_type'] ?? null;
+        $isAdjustment = is_string($movementType)
+            && preg_match('/adjust|ajust/i', Str::ascii($movementType)) === 1;
+
+        foreach ($items as $index => $item) {
+            $quantity = $item[$quantityField] ?? null;
+            $unitPrice = $item[$unitPriceField] ?? null;
+
+            if ((! is_int($quantity) && ! is_float($quantity))
+                || (! is_int($unitPrice) && ! is_float($unitPrice))
+                || ! is_finite((float) $quantity)
+                || ! is_finite((float) $unitPrice)
+                || $quantity <= 0
+                || $unitPrice < 0) {
+                throw new InvalidArgumentException("Cannot calculate {$field}: '{$relationship}[{$index}]' must contain a positive quantity and a non-negative unit price.");
+            }
+
+            $lineTotalCents = (int) round((float) $quantity * (float) $unitPrice * 100);
+            if ($isAdjustment && $this->operationKind($item['direction'] ?? null) === 'outbound') {
+                $lineTotalCents *= -1;
+            }
+
+            $totalCents += $lineTotalCents;
+        }
+
+        return round($totalCents / 100, 2);
+    }
     /**
      * @param array<string, mixed> $schema
      * @param array<string, mixed> $options

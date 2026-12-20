@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Generation;
 
 use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
+use Aguiar\LaravelAiDemoData\Discovery\AggregatePayloadInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
@@ -29,6 +30,7 @@ class DemoDataPersister
         private readonly ProfileManager $profiles,
         private readonly ModelDiscovery $models,
         private readonly ApplicationWorkflowDiscovery $workflows,
+        private readonly AggregatePayloadInspector $aggregates,
     ) {}
 
     /**
@@ -39,6 +41,24 @@ class DemoDataPersister
     {
         $profile = $this->applyCurrentWorkflowSafety($profile);
         $order = $this->profiles->validate($profile);
+        $aggregateDefinitions = [];
+
+        foreach ($order as $modelClass) {
+            $aggregateDefinitions[$modelClass] = $this->aggregates->inspect($profile, $modelClass);
+        }
+
+        $aggregateParents = array_keys(array_filter(
+            $aggregateDefinitions,
+            static fn (array $definition): bool => ($definition['relationships'] ?? []) !== [],
+        ));
+
+        // Catalog records must exist before Gemini creates aggregate children
+        // that refer to them. Keep the validated dependency order within each group.
+        $order = array_merge(
+            array_values(array_diff($order, $aggregateParents)),
+            array_values(array_intersect($order, $aggregateParents)),
+        );
+
         $this->assertEnvironmentAllowed($options);
 
         $connectionName = DB::getDefaultConnection();
@@ -118,15 +138,42 @@ class DemoDataPersister
 
             $payloads = [];
             foreach ($order as $modelClass) {
-                $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $generationOptions);
+                $modelOptions = $generationOptions;
+                $aggregateReferences = [];
+
+                foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $relationship) {
+                    foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
+                        $relatedClass = $reference['related_model'];
+                        $relatedRecords = $payloads[$relatedClass] ?? [];
+
+                        if ($relatedRecords === []) {
+                            throw new InvalidArgumentException(
+                                "Aggregate {$modelClass}::{$relationshipName} requires generated {$relatedClass} records to be available before its child items.",
+                            );
+                        }
+
+                        $aggregateReferences[$relationshipName][$childRelationship] = [
+                            'records' => $relatedRecords,
+                        ];
+                    }
+                }
+
+                if ($aggregateReferences !== []) {
+                    $modelOptions['aggregate_references'] = $aggregateReferences;
+                }
+
+                $payloads[$modelClass] = $this->generator->generate($profile, $modelClass, $modelOptions);
             }
 
-            $ignoredModels = array_keys($profile['workflow_analysis']['derived_models'] ?? []);
-            $context = new DemoDataRunContext($run, $connectionName, 'default', $ignoredModels);
+            // Derived models are not generated directly, but records newly created
+            // by application observers belong to this run and must be tracked for cleanup.
+            // Existing derived rows are only updated, so the created-event listener will
+            // not register or delete those pre-existing records.
+            $context = new DemoDataRunContext($run, $connectionName);
             app()->instance(DemoDataRunContext::class, $context);
 
             try {
-                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context, $workflowClasses): void {
+                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context, $workflowClasses, $aggregateDefinitions): void {
                     $run->forceFill(['status' => 'persisting'])->save();
 
                     /** @var array<string, array<int, Model>> $created */
@@ -153,6 +200,12 @@ class DemoDataPersister
                                 $created = $this->mergeTrackedModels($created, $context);
 
                                 continue;
+                            }
+
+                            $aggregateItems = [];
+                            foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $definition) {
+                                $aggregateItems[$relationshipName] = $payload[$relationshipName] ?? [];
+                                unset($payload[$relationshipName]);
                             }
 
                             $attributes = $this->resolveBelongsToAttributes(
@@ -182,6 +235,15 @@ class DemoDataPersister
 
                             $created[$modelClass][] = $model;
                             $created = $this->mergeTrackedModels($created, $context);
+                            $this->persistAggregateChildren(
+                                $model,
+                                $aggregateItems,
+                                $aggregateDefinitions[$modelClass]['relationships'] ?? [],
+                                $created,
+                                $connectionName,
+                                $context,
+                            );
+                            $created = $this->mergeTrackedModels($created, $context);
                         }
                     }
 
@@ -209,6 +271,88 @@ class DemoDataPersister
         }
 
         return $run->fresh(['items', 'relations']);
+    }
+
+    /**
+     * Persist factory-backed aggregate children after their parent exists.
+     * Related catalog references are resolved to models already created by this run.
+     *
+     * @param array<string, mixed> $itemsByRelationship
+     * @param array<string, array<string, mixed>> $definitions
+     * @param array<string, array<int, Model>> $created
+     */
+    private function persistAggregateChildren(
+        Model $parent,
+        array $itemsByRelationship,
+        array $definitions,
+        array &$created,
+        string $connectionName,
+        DemoDataRunContext $context,
+    ): void {
+        foreach ($definitions as $relationshipName => $definition) {
+            $items = $itemsByRelationship[$relationshipName] ?? [];
+            if (! is_array($items)) {
+                throw new InvalidArgumentException("Aggregate payload '{$relationshipName}' must be an array.");
+            }
+
+            $relation = $parent->{$relationshipName}();
+            if (! $relation instanceof HasOneOrMany
+                || $relation->getRelated()::class !== ($definition['child_model'] ?? null)) {
+                $parentClass = $parent::class;
+                throw new InvalidArgumentException("Discovered aggregate relationship {$parentClass}::{$relationshipName} no longer matches its Eloquent model relationship.");
+            }
+
+            $childClass = $definition['child_model'];
+            foreach ($items as $index => $item) {
+                if (! is_array($item)) {
+                    throw new InvalidArgumentException("Aggregate item {$relationshipName}[{$index}] must be an object.");
+                }
+
+                $attributes = $item;
+                foreach (($definition['references'] ?? []) as $childRelationship => $reference) {
+                    $payloadField = $reference['payload_field'];
+                    $referenceValue = $attributes[$payloadField] ?? null;
+                    unset($attributes[$payloadField]);
+
+                    if (! is_string($referenceValue)) {
+                        throw new InvalidArgumentException("Aggregate item {$relationshipName}[{$index}] is missing reference '{$payloadField}'.");
+                    }
+
+                    $candidates = array_values(array_filter(
+                        $created[$reference['related_model']] ?? [],
+                        static fn (Model $candidate): bool => (string) $candidate->getAttribute($reference['reference_field']) === $referenceValue,
+                    ));
+
+                    if (count($candidates) !== 1) {
+                        throw new InvalidArgumentException("Aggregate item {$relationshipName}[{$index}] reference '{$referenceValue}' did not resolve to exactly one {$reference['related_model']} model.");
+                    }
+
+                    $related = $candidates[0];
+                    $childInstance = new $childClass();
+                    $childInstance->setConnection($connectionName);
+                    $childBelongsTo = $childInstance->{$childRelationship}();
+
+                    if (! $childBelongsTo instanceof BelongsTo
+                        || $childBelongsTo->getRelated()::class !== $reference['related_model']) {
+                        throw new InvalidArgumentException("Aggregate item relationship {$childClass}::{$childRelationship} is no longer a compatible belongs-to relation.");
+                    }
+
+                    $attributes[$childBelongsTo->getForeignKeyName()] = $related->getAttribute($childBelongsTo->getOwnerKeyName());
+                }
+
+                $attributes[$relation->getForeignKeyName()] = $parent->getAttribute($relation->getLocalKeyName());
+                $factory = $this->makeFactory($childClass, $definition['factory_states'] ?? []);
+                $child = $factory->connection($connectionName)->create($attributes);
+
+                if (! $child instanceof Model || $child::class !== $childClass) {
+                    throw new InvalidArgumentException("The factory for aggregate child {$childClass} did not produce the expected Eloquent model.");
+                }
+
+                $context->track($child);
+                $created[$childClass] ??= [];
+                $created[$childClass][] = $child;
+            }
+        }
     }
 
     /**
