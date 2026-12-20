@@ -90,13 +90,11 @@ class FactoryAllowedValuesInspector
             return null;
         }
 
-        $source = $this->withoutComments($source);
-
-        if (preg_match('/\breturn\s*\[(.*?)\]\s*;/s', $source, $match) !== 1) {
-            return null;
-        }
+        $source = preg_replace('/^.*?\{\s*/s', '', $source, 1) ?? $source;,        $source = preg_replace('/\}\s*$/', '', $source, 1) ?? $source;,,        if (preg_match('/^\s*return\s*\[(.*)\]\s*;\s*$/s', $source, $match) !== 1) {,            return null;,        }
 
         $items = $this->splitArrayItems($match[1]);
+        $definitionClass = $reflection->getDeclaringClass();
+        $imports = $this->imports((string) $reflection->getFileName());
 
         if ($items === []) {
             return null;
@@ -105,7 +103,7 @@ class FactoryAllowedValuesInspector
         $values = [];
 
         foreach ($items as $item) {
-            $value = $this->enumArrayValue($item, $enumClass);
+            $value = $this->enumArrayValue($item, $enumClass, $definitionClass->getNamespaceName(), $imports);
 
             if ($value === null) {
                 return null;
@@ -120,7 +118,7 @@ class FactoryAllowedValuesInspector
     /**
      * @return array<int, string|int>|null
      */
-    private function enumArrayValue(string $expression, string $enumClass): string|int|null
+    private function enumArrayValue(string $expression, string $enumClass, string $namespace, array $imports): string|int|null
     {
         $expression = trim($expression);
 
@@ -130,8 +128,9 @@ class FactoryAllowedValuesInspector
             return $case instanceof BackedEnum ? $case->value : null;
         }
 
-        if (preg_match('/^([A-Za-z_\\\\][A-Za-z0-9_\\\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*->\s*value$/', $expression, $match) === 1) {
-            $case = constant($match[1].'::'.$match[2]);
+        if (preg_match('/^\\?([A-Za-z_][A-Za-z0-9_\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*->\s*value$/', $expression, $match) === 1) {
+            $resolvedClass = $this->resolveClass($match[1], $namespace, $imports);
+            $case = constant($resolvedClass.'::'.$match[2]);
 
             return $case instanceof BackedEnum ? $case->value : null;
         }
