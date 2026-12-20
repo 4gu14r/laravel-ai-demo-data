@@ -33,6 +33,7 @@ class ApplicationOperationSafetyInspector
         'setattribute', 'getattribute', 'getkey', 'getkeyname', 'gettable',
         'getconnection', 'getconnectionname', 'getmorphclass', 'relationloaded',
         'unsetrelation', 'setrelation', 'touch', 'increment', 'decrement',
+        'hasone', 'hasmany', 'belongsto', 'belongstomany', 'morphone', 'morphmany', 'morphto',
     ];
 
     private const SAFE_FRAMEWORK_CLASSES = [
