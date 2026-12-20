@@ -65,11 +65,11 @@ The command:
 
 1. Discovers existing Eloquent models and their database tables.
 2. Inspects Laravel Factory definitions without creating records or expanding nested factories.
-3. Reads safe column metadata and existing Eloquent relationships.
+3. Reads safe column metadata and existing Eloquent relationships, including allowed values from backed-enum casts and Factory field constraints.
 4. Statically scans application source for conventional Eloquent observer registrations and direct model write operations, without executing application code.
 5. Detects non-factory models that are children of factory-backed models through hasOne or hasMany relationships.
 6. Sends structural and workflow metadata to Gemini so it can infer the application domain and choose useful direct-generation models.
-7. The package forcibly excludes observer-derived models from direct generation, regardless of the AI recommendation.
+7. The package forcibly excludes observer-derived models from direct generation, regardless of the AI recommendation. It repeats the static observer scan before each generation run, so older saved profiles receive the same protection.
 8. Validates every model and relationship against the discovered allowlists.
 9. Writes the profile to config/demo-data-profile.php.
 
