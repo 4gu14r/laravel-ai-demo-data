@@ -301,9 +301,8 @@ class ApplicationCodeAnalyzer
                 $class = $this->nameToString($assignment->expr->class);
             } elseif ($assignment->expr instanceof StaticCall) {
                 $class = $this->nameToString($assignment->expr->class);
-            } elseif ($assignment->expr instanceof Node\Expr\MethodCall
-                && $assignment->expr->var instanceof StaticCall) {
-                $class = $this->nameToString($assignment->expr->var->class);
+            } elseif ($assignment->expr instanceof Node\Expr\MethodCall) {
+                $class = $this->staticCallRootClass($assignment->expr);
             }
 
             if (is_string($class) && $class !== '' && ! in_array(strtolower($class), ['self', 'static', 'parent'], true)) {
@@ -465,7 +464,26 @@ class ApplicationCodeAnalyzer
             return $name !== null ? [$name] : [];
         }
 
+        if ($receiver instanceof MethodCall) {
+            $rootClass = $this->staticCallRootClass($receiver);
+
+            return $rootClass !== null ? [$rootClass] : [];
+        }
+
         return [];
+    }
+
+    private function staticCallRootClass(Node $expression): ?string
+    {
+        if ($expression instanceof StaticCall) {
+            return $this->nameToString($expression->class);
+        }
+
+        if ($expression instanceof MethodCall) {
+            return $this->staticCallRootClass($expression->var);
+        }
+
+        return null;
     }
 
     private function receiverDescription(Node $receiver): string
