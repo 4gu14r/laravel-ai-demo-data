@@ -75,6 +75,8 @@ class DomainScenarioPlannerTest extends TestCase
         $this->assertSame(['Receive purchase'], $plan['steps'][2]['depends_on']);
         $this->assertSame('derived', $plan['model_roles']['App\\Models\\Stock']['generation_mode']);
         $this->assertContains('Receive purchase', $plan['model_roles']['App\\Models\\Stock']['modified_by']);
+        $this->assertSame('draft', $plan['steps'][1]['state_transitions'][0]['from_state']);
+        $this->assertSame('received', $plan['steps'][1]['state_transitions'][0]['to_state']);
         $this->assertSame(5, $plan['model_roles']['App\\Models\\Product']['configured_count']);
         $this->assertSame('attributes', $plan['steps'][0]['input_schema'][0]['name']);
         $this->assertSame('array', $plan['steps'][0]['input_schema'][0]['type']);
@@ -236,6 +238,7 @@ class DomainScenarioPlannerTest extends TestCase
                 'modifies_models' => [],
                 'side_effects' => [],
                 'invariants' => ['The product must be available in the catalog.'],
+                'state_transitions' => [],
             ],
             [
                 'name' => 'Receive purchase',
@@ -252,6 +255,12 @@ class DomainScenarioPlannerTest extends TestCase
                 'modifies_models' => ['App\\Models\\Stock'],
                 'side_effects' => ['The stock observer updates the product balance.'],
                 'invariants' => ['Received quantity is positive.'],
+                'state_transitions' => [[
+                    'model' => 'App\\Models\\Transition',
+                    'from_state' => 'draft',
+                    'to_state' => 'received',
+                    'evidence_ids' => ['ev_purchase_receive'],
+                ]],
             ],
             [
                 'name' => 'Record sale',
@@ -268,6 +277,7 @@ class DomainScenarioPlannerTest extends TestCase
                 'modifies_models' => ['App\\Models\\Stock'],
                 'side_effects' => ['The stock observer deducts the sold quantity.'],
                 'invariants' => ['The sale cannot make stock negative.'],
+                'state_transitions' => [],
             ],
         ];
     }
