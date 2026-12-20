@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Discovery;
 
 use Illuminate\Support\Facades\File;
-use PhpParser\Error;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Expr\MethodCall;
@@ -66,7 +65,9 @@ class ApplicationCodeAnalyzer
                 $classes = $finder->findInstanceOf($nodes, ClassLike::class);
 
                 foreach ($classes as $classNode) {
-                    if (! $classNode instanceof ClassLike || $classNode->name === null) {
+                    if (! $classNode instanceof ClassLike
+                        || ! property_exists($classNode, 'name')
+                        || $classNode->name === null) {
                         continue;
                     }
 
@@ -184,10 +185,12 @@ class ApplicationCodeAnalyzer
 
             $calls = [];
             if ($statement->stmts !== null) {
-                foreach ($finder->findInstanceOf($statement->stmts, [StaticCall::class, MethodCall::class, New_::class]) as $callNode) {
-                    $call = $this->describeCall($callNode, $className, $parameterTypes, $propertyTypes);
-                    if ($call !== null) {
-                        $calls[] = $call;
+                foreach ([StaticCall::class, MethodCall::class, New_::class] as $callType) {
+                    foreach ($finder->findInstanceOf($statement->stmts, $callType) as $callNode) {
+                        $call = $this->describeCall($callNode, $className, $parameterTypes, $propertyTypes);
+                        if ($call !== null) {
+                            $calls[] = $call;
+                        }
                     }
                 }
             }
