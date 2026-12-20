@@ -405,7 +405,7 @@ class ProjectProfileAnalyzer
      * @param array<int, string> $modelClasses
      * @return array{operations: array<int, array<string, mixed>>}
      */
-    private function validateDomainUnderstanding(?array $raw, array $sourceEvidence, array $modelClasses): array
+    private function validateDomainUnderstanding(mixed $raw, array $sourceEvidence, array $modelClasses): array
     {
         if (($sourceEvidence['included_methods'] ?? 0) === 0) {
             return ['operations' => []];
