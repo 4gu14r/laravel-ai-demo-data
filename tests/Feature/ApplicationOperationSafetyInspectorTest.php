@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCustomMethodProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoScopedCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoStock;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use InvalidArgumentException;
@@ -109,6 +110,106 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         );
 
         $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_resolves_legacy_local_scopes_to_their_source_method(): void
+    {
+        class_exists(DemoScopedCategory::class);
+
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => DemoScopedCategory::class.'::filter',
+                            'method' => 'filter',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            DemoScopedCategory::class => [
+                'file' => 'app/Models/Category.php',
+                'methods' => [
+                    'scopeFilter' => [
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Database\\Eloquent\\Builder::where',
+                            'method' => 'where',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoScopedCategory::class => []],
+        );
+
+        $this->assertContains(
+            DemoScopedCategory::class.'::scopeFilter',
+            $result['checked_methods'],
+        );
+    }
+
+    public function test_it_inspects_the_body_of_a_resolved_local_scope_and_blocks_external_effects(): void
+    {
+        class_exists(DemoScopedCategory::class);
+
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => DemoScopedCategory::class.'::filter',
+                            'method' => 'filter',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            DemoScopedCategory::class => [
+                'file' => 'app/Models/Category.php',
+                'methods' => [
+                    'scopeFilter' => [
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Support\\Facades\\Mail::send',
+                            'method' => 'send',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('blocked side effect');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoScopedCategory::class => []],
+        );
     }
 
     public function test_it_does_not_trust_an_application_defined_method_just_because_it_uses_an_eloquent_name(): void
