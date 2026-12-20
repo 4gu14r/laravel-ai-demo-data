@@ -1,129 +1,116 @@
 # Data profiles
 
-For a first-time walkthrough, see the [Getting Started guide](getting-started.md).
+A profile decides **which models** to generate, **how many records** to create, and which relationships should connect them. The recommended path is to let Gemini create this profile from the Laravel application that already exists.
 
-A profile decides **which models** to generate, **how many records** to create, and which optional relationships, fixed values, exclusions, and instructions apply. It does not normally list model fields. The package reads eligible scalar attributes from each model's Laravel factory definition, then asks Gemini to infer what those attributes mean and generate values for them.
+## Generate a profile automatically
 
-## Discover models and factories
+Run:
 
 ~~~bash
-php artisan demo-data:discover
+php artisan demo-data:configure
 ~~~
 
-Discovery scans `app/Models` by default. It reads Eloquent models, existing tables, column metadata, foreign keys, common relationships, and each model's Laravel factory definition. It does not insert or modify application rows.
+The command inspects existing Eloquent models, database tables, Laravel Factory definitions, safe column metadata, and Eloquent relationships. Gemini uses those structural details to infer the application domain, select useful factory-backed models, choose conservative record counts, and recommend relationships.
 
-The generated profile includes every model with a usable Laravel factory as an active entry, with `enabled => true` and `count => 1`. Review the counts before generating. Set `enabled => false` or `count => 0` to skip a model without removing its configuration. Models without a usable factory are kept outside the active `models` array and rendered as commented entries with the discovery reason. Factory attributes are inspected automatically; you do not need to copy them into a `fields` array or declare their types.
+The command writes config/demo-data-profile.php. It validates every model and relationship against the metadata discovered by Laravel before writing the file. If validation fails, the existing profile is left untouched.
 
-## Model configuration
+The analysis does not read database records, expand Factory values, create models, or modify application data. It does not send Factory sample values, API keys, .env contents, credentials, or fields excluded by the package's safety rules to Gemini.
+
+To regenerate an existing profile:
+
+~~~bash
+php artisan demo-data:configure --force
+~~~
+
+This replaces the current profile, so inspect it before using --force.
+
+## What Gemini decides
+
+For every factory-backed model, Gemini returns:
+- whether the model should participate in the demo-data run;
+- a conservative record count (between 1 and 20 for enabled models);
+- a concise project/model context to guide fictitious values;
+- useful relationships to other enabled factory-backed models.
+
+The package rejects unknown models, duplicate or missing model entries, invalid counts, unknown relationships, and relationships whose target model is disabled. It also omits a relationship if adding it would create a circular generation dependency.
+
+Sensitive and framework-managed fields remain excluded deterministically by the package. Gemini cannot override those exclusions.
+
+## Example generated profile
+
+A generated profile has this general shape:
 
 ~~~php
 return [
-    'name' => 'local-demo',
-    'context' => 'A small Brazilian retail distributor. All generated content is fictitious.',
+    'name' => 'ai-configured-demo-data',
+    'context' => 'A fictitious retail application.',
 
     'models' => [
         App\Models\Category::class => [
             'enabled' => true,
-            'count' => 8,
-            'context' => 'Product categories sold by a small beverage distributor.',
+            'count' => 4,
+            'context' => 'Fictitious product categories.',
             'fixed' => [],
+            'field_instructions' => [],
             'exclude' => [],
-            'field_instructions' => [
-                'name' => 'Use concise category names in Brazilian Portuguese.',
-            ],
             'factory_states' => [],
             'relationships' => [],
+        ],
+
+        App\Models\Product::class => [
+            'enabled' => true,
+            'count' => 12,
+            'context' => 'Fictitious products with plausible retail prices.',
+            'fixed' => [],
+            'field_instructions' => [],
+            'exclude' => [],
+            'factory_states' => [],
+            'relationships' => [
+                'category' => [
+                    'type' => 'belongs_to',
+                    'model' => App\Models\Category::class,
+                    'strategy' => 'generated',
+                    'required' => true,
+                ],
+            ],
         ],
     ],
 ];
 ~~~
 
-`enabled` controls whether the model participates in this run. `count` is the number of records to create; discovery uses `1` as the safe starting count. Project-level and model-level `context` are optional. `field_instructions` is an optional map that adds guidance for selected factory attribute names; it is not a list of fields that enables generation.
+The actual classes, counts, context, and relationships come from Gemini's analysis of the consuming application. This example illustrates the format only; do not copy it over your generated profile.
 
-## How factory inspection works
+## How model attributes are generated
 
-For each configured model, the package:
+The package reads scalar attribute names and types from each real Factory's definition() and matches them to database columns. Factory sample values are inspected only for PHP types and are never sent to Gemini or copied into the output.
 
-1. Calls the model's Laravel `factory()` method and inspects the factory's `definition()`.
-2. Matches scalar factory attributes to real database columns.
-3. Infers each attribute's response type from the database column, using the factory default's PHP type as a fallback.
-4. Excludes identifiers, foreign keys, credentials, personal/contact information, framework-managed timestamps, and non-scalar factory values by default.
-5. Sends the eligible attribute names, database types, PHP value types, model/factory identity, and optional instructions/context to Gemini.
-6. Validates Gemini's structured response and either passes database attributes to `Factory::create()` as overrides or passes a factory-declared structured payload to its configured application workflow.
+The package asks Gemini to infer the business meaning of eligible attributes from the model, Factory class, database column type, Eloquent casts, column comments, and profile context. Generated values override Factory defaults through Laravel's Factory::create() lifecycle.
 
-The actual sample values returned by the factory's `definition()` are not sent to Gemini. They are inspected only to identify attribute names and PHP types. Laravel still runs the factory normally when creating each model. Attributes not generated by Gemini—such as excluded fields and nested relationship factories—continue to use your application's factory definition.
+The package excludes identifiers, foreign keys, credentials, personal/contact information, and framework-managed timestamps by default. These safety exclusions are enforced by code and cannot be removed by an AI recommendation.
 
-A model must have a usable Laravel factory. If its factory has no AI-eligible scalar attributes, the package still calls `Factory::create()` with no generated overrides, so factory defaults, nested relationships, callbacks, events, and observers can do their work without a Gemini request. Structured non-column inputs and application workflows are covered in the [domain workflows guide](domain-workflows.md).
+## Optional manual adjustments
 
-## Fixed values
+The generated profile is ordinary PHP configuration. You may adjust it after generation when your application has requirements that cannot be inferred from names and schema metadata.
 
-Use `fixed` for values that must be identical for every generated record of that model:
+- Set enabled=false and count=0 to skip a model.
+- Change count to control the number of records.
+- Add fixed values only for safe, non-sensitive fields that must be identical.
+- Add field_instructions only when an attribute name is genuinely ambiguous.
+- Use exclude to leave an otherwise eligible field under Factory control.
+- Use factory_states to select an existing Factory state.
+- Adjust relationships only when the automatic selection is not appropriate.
 
-~~~php
-'fixed' => [
-    'is_active' => true,
-],
+These settings are optional refinements, not prerequisites for first-time use.
+
+## Deterministic discovery
+
+For a profile without Gemini analysis:
+
+~~~bash
+php artisan demo-data:discover
 ~~~
 
-Fixed values are applied after Gemini's response and override generated attributes with the same key. Do not put IDs, foreign keys, credentials, personal data, or framework-managed timestamps in this section.
-
-## Exclusions and field instructions
-
-Use `exclude` to leave an otherwise eligible factory attribute under the factory's control:
-
-~~~php
-'exclude' => ['internal_notes'],
-~~~
-
-Add a field instruction only when the attribute name is ambiguous or needs domain-specific guidance:
-
-~~~php
-'field_instructions' => [
-    'sku' => 'Generate a fictitious SKU using the format ABC-12345.',
-    'sale_price' => 'Use plausible Brazilian retail prices, as numeric values in BRL.',
-],
-~~~
-
-The package derives types automatically. Field instructions do not enable attributes that are absent from the factory definition or excluded for safety.
-
-## Factory states
-
-Each persisted model must use Laravel's `HasFactory` trait or expose a compatible `factory()` method.
-
-~~~php
-'factory_states' => ['published'],
-~~~
-
-State names are called on the model's factory and must return another Laravel factory. The package uses Laravel's `Factory::create()`, so normal factory lifecycle callbacks, including `afterMaking` and `afterCreating`, run along with Eloquent model events and observers. Models created indirectly by those callbacks and observers are automatically added to the active run tracker when they use the run's database connection.
-
-## Relationships
-
-Relationship hints must match real methods on your Eloquent models. Foreign keys and relation factory values are not sent to Gemini; the package resolves configured relationships separately or leaves factory-managed nested factories to Laravel.
-
-For a `Product::category()` belongs-to relation:
-
-~~~php
-App\Models\Product::class => [
-    'count' => 30,
-    'relationships' => [
-        'category' => [
-            'type' => 'belongs_to',
-            'model' => App\Models\Category::class,
-            'strategy' => 'generated',
-            'required' => true,
-        ],
-    ],
-],
-~~~
-
-Strategies:
-- `generated`: choose from records generated earlier in the same run.
-- `existing`: choose an existing database row.
-- `auto`: prefer generated rows, otherwise use existing rows.
-
-Supported relation types: `belongs_to`, `has_one`, `has_many`, `belongs_to_many`, `morph_to`, `morph_one`, and `morph_many`. A `morph_to` hint requires an explicit `model`. A `belongs_to_many` hint can include `count` (1–100).
-
-Simple dependencies are ordered automatically. Circular required relations need application-specific handling. All models in one run must use the same database connection. For complex aggregates that must use application services, builders, calculations, or other business rules, declare a structured payload and an explicit workflow as described in the [domain workflows guide](domain-workflows.md).
+This creates a deterministic starter profile with every factory-backed discovered model enabled at one record. It does not infer the domain, choose model counts, or recommend relationships. Use demo-data:configure for the recommended AI-assisted setup.
 
 ## Validate
 
@@ -131,4 +118,6 @@ Simple dependencies are ordered automatically. Circular required relations need 
 php artisan demo-data:validate-profile
 ~~~
 
-The validator checks enabled model classes, tables, factory availability, eligible factory attributes, workflow contracts, fixed values, field instructions, relationship methods, strategies, and circular dependencies. Review your factory definitions and application workflows before generation.
+Validation checks model classes, tables, Factory availability, eligible Factory attributes, workflow contracts, fixed values, field instructions, relationship methods and strategies, and circular dependencies.
+
+For application services and aggregate operations that cannot be represented by normal Factories and Eloquent relationships, see [Application domain workflows](domain-workflows.md).
