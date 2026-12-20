@@ -1,0 +1,63 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Tests\Fixtures;
+
+use Aguiar\LaravelAiDemoData\Contracts\ProvidesDemoDataFieldConstraints;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+enum DemoMovementType: string
+{
+    case PURCHASE = 'PURCHASE';
+    case SALE = 'SALE';
+    case ADJUSTMENT = 'ADJUSTMENT';
+    case HISTORICAL = 'HISTORICAL';
+}
+
+class DemoMovement extends Model
+{
+    use HasFactory;
+
+    protected $connection = 'sqlite';
+    protected $table = 'demo_movements';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    protected $casts = ['type' => DemoMovementType::class];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoMovementFactory::new();
+    }
+}
+
+class DemoMovementFactory extends Factory implements ProvidesDemoDataFieldConstraints
+{
+    protected $model = DemoMovement::class;
+
+    public function definition(): array
+    {
+        return [
+            'reference' => fake()->bothify('MOV-####'),
+            'type' => DemoMovementType::PURCHASE->value,
+            'subtotal' => 0,
+        ];
+    }
+
+    public function demoDataFieldConstraints(): array
+    {
+        return [
+            'type' => [
+                'allowed_values' => [
+                    DemoMovementType::PURCHASE->value,
+                    DemoMovementType::SALE->value,
+                    DemoMovementType::ADJUSTMENT->value,
+                ],
+            ],
+            'subtotal' => ['generated' => false],
+        ];
+    }
+}
