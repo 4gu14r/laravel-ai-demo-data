@@ -11,7 +11,7 @@ The profile analyzer now builds a static PHP AST graph and asks Gemini to interp
 
 ## Source-grounded analysis status
 
-During `demo-data:configure`, method excerpts are selected from the local AST graph, sanitized, and sent to Gemini with stable evidence IDs. The response must use those IDs and discovered Eloquent model classes; unknown methods and models are rejected. The profile stores summaries and source references, not the raw excerpts. This supports inspection and planning, but does not yet invoke the discovered service methods or replace the explicit `DemoDataWorkflow` execution contract.
+During `demo-data:configure`, method excerpts are selected from the local AST graph, sanitized, and sent to Gemini with stable evidence IDs. Only literal strings that match already-discovered safe enum/Factory/database allowlists are retained. The response must use those IDs and discovered Eloquent model classes; unknown methods and models are rejected. The profile stores summaries and source references, not the raw excerpts. This supports inspection and planning, but does not yet invoke the discovered service methods or replace the explicit `DemoDataWorkflow` execution contract.
 
 ## 1. Default Factory lifecycle
 
