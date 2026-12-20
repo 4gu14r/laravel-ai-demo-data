@@ -5,9 +5,13 @@ Laravel AI Demo Data uses two complementary creation paths:
 1. **Factory lifecycle:** for records that can be created by an ordinary Laravel factory.
 2. **Application workflow:** for aggregates that must go through your existing services, builders, actions, calculations, and domain rules.
 
-The package does not guess which application methods to call. Your factory declares the structured inputs and the application explicitly declares the workflow that knows how to use them.
+The profile analyzer now builds a static PHP AST graph and asks Gemini to interpret a bounded, sanitized selection of application methods. Accepted operations are stored under `workflow_analysis.domain_understanding` with evidence IDs and discovered entry points. This does not yet mean those operations are automatically executed. Until the planner and execution engine are complete, the explicit workflow path described below remains the supported way to run complex domain operations.
 
 **First time using the package?** Start with the [first-time setup guide](first-time-domain-workflow.md). It uses the application's existing Models and Factories and lets Gemini create the initial profile. This page is an advanced reference for cases where normal Factories and Eloquent relationships cannot express the application's business operation.
+
+## Source-grounded analysis status
+
+During `demo-data:configure`, method excerpts are selected from the local AST graph, sanitized, and sent to Gemini with stable evidence IDs. The response must use those IDs and discovered Eloquent model classes; unknown methods and models are rejected. The profile stores summaries and source references, not the raw excerpts. This supports inspection and planning, but does not yet invoke the discovered service methods or replace the explicit `DemoDataWorkflow` execution contract.
 
 ## 1. Default Factory lifecycle
 
