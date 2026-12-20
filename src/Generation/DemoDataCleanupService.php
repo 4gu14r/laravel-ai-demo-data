@@ -28,7 +28,7 @@ class DemoDataCleanupService
         $this->assertTrackingTablesExist($connectionName);
 
         if ($run->status === 'cleaned') {
-            throw new UnsafeCleanupException("Demo-data run {$run->getKey()} has already been cleaned.");
+            return $run->load(['items', 'relations']);
         }
 
         if ($run->status !== 'completed') {
