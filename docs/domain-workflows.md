@@ -121,6 +121,63 @@ public function demoDataFieldConstraints(): array
 
 Explicit values are intersected with a PHP backed enum's cases; a factory cannot widen the enum. Fields marked `generated => false` remain Factory/application-owned and are never included in the AI response schema.
 
+The package also supports a convention-based form for applications that install it only as a development dependency. A factory may expose the same public methods without implementing or importing package interfaces:
+
+~~~php
+class OrderFactory extends Factory
+{
+    public function demoDataPayloadSchema(): array
+    {
+        return [
+            'items' => [
+                'type' => 'array',
+                'min_items' => 1,
+                'max_items' => 20,
+                'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'quantity' => ['type' => 'integer'],
+                    ],
+                    'required' => ['quantity'],
+                ],
+            ],
+        ];
+    }
+
+    public function demoDataWorkflow(): string
+    {
+        return GenerateDemoOrder::class;
+    }
+
+    public function demoDataFieldConstraints(): array
+    {
+        return [
+            'status' => ['allowed_values' => ['draft', 'confirmed']],
+            'subtotal' => ['generated' => false],
+        ];
+    }
+}
+~~~
+
+The workflow can be a normal application class. Use `object` for the context parameter so the application source does not need to reference the package's `DemoDataRunContext` class:
+
+~~~php
+class GenerateDemoOrder
+{
+    public function persist(array $payload, object $context): void
+    {
+        // Call the real application order creation service.
+    }
+
+    public function cleanup(object $context): void
+    {
+        // Restore pre-existing data changed by persist().
+    }
+}
+~~~
+
+The package validates that a workflow is instantiable and exposes public `persist` and `cleanup` methods. The original interface-based contracts remain supported.
+
 The extra `items` payload is different: it is not a database column on the order header. It is structured input for the application's workflow. Supported payload types are:
 
 | Type | Meaning |
@@ -280,9 +337,9 @@ Review the counts before generating. Set `enabled => false` or `count => 0` to s
 
 ## 8. Boundaries and safety
 
-The profile configurator now performs a limited static scan of conventional Laravel observer registrations and direct Eloquent model write calls. This helps identify records that are created or updated as side effects, and reports non-factory models reached through aggregate hasOne/hasMany relationships. It never invokes those observers or executes the application's services during discovery. This scan is evidence for safer profile selection, not a complete reconstruction of every business workflow.
+The profile configurator now performs a limited static scan of conventional Laravel observer registrations and direct Eloquent model write calls. This helps identify records that are created or updated as side effects, and reports models reached through aggregate hasOne/hasMany relationships, even when the child also has its own Factory. It never invokes those observers or executes the application's services during discovery. This scan is evidence for safer profile selection, not a complete reconstruction of every business workflow.
 
-Dynamic observer registration, custom event/listener chains, queued jobs, and indirect service side effects may not be recognizable statically. Keep those operations in an explicit DemoDataWorkflow. A discovered aggregate child without a Factory also remains a reported child; the package will not guess how to populate its business-specific fields or associations.
+A factory-backed aggregate child is always excluded from direct generation. It remains owned by the parent aggregate workflow, preventing rows such as movement items from being created twice or without their required parent and business side effects. Dynamic observer registration, custom event/listener chains, queued jobs, and indirect service side effects may not be recognizable statically. Keep those operations in an explicit DemoDataWorkflow. A discovered aggregate child without a Factory is also reported, but the package will not guess how to populate its business-specific fields or associations.
 
 The package intentionally does not:
 

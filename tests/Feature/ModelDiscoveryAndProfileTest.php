@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
+use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\ConventionDemoRecord;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\ConventionDemoStatus;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\ConventionDemoWorkflow;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoComment;
@@ -23,6 +27,7 @@ class ModelDiscoveryAndProfileTest extends TestCase
 
         // DemoProduct.php declares all related fixture models.
         class_exists(DemoProduct::class);
+        class_exists(ConventionDemoRecord::class);
 
         config()->set('database.default', 'sqlite');
         config()->set('database.connections.sqlite', [
@@ -71,6 +76,47 @@ class ModelDiscoveryAndProfileTest extends TestCase
             $table->morphs('commentable');
             $table->text('content');
         });
+
+        $schema->create('demo_convention_records', function (Blueprint $table): void {
+            $table->id();
+            $table->string('reference');
+            $table->string('status');
+            $table->decimal('subtotal', 10, 2)->default(0);
+        });
+
+        $schema->create('demo_convention_lines', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('record_id')->constrained('demo_convention_records');
+            $table->string('sku');
+            $table->unsignedInteger('quantity');
+        });
+    }
+
+    public function test_interface_free_factory_conventions_are_discovered_and_validated(): void
+    {
+        $factory = app(FactoryDefinitionInspector::class)->inspect(ConventionDemoRecord::class);
+
+        $this->assertTrue($factory['available'], $factory['error'] ?? 'Factory inspection failed.');
+        $this->assertSame(ConventionDemoWorkflow::class, $factory['workflow_class']);
+        $this->assertSame([
+            ConventionDemoStatus::OPEN->value,
+            ConventionDemoStatus::CLOSED->value,
+        ], $factory['attributes']['status']['allowed_values']);
+        $this->assertArrayNotHasKey('subtotal', $factory['attributes']);
+        $this->assertSame('marked as an application-calculated field by its factory', $factory['skipped_attributes']['subtotal']);
+        $this->assertArrayHasKey('lines', $factory['payload_schema']);
+
+        $order = app(ProfileManager::class)->validate([
+            'models' => [
+                ConventionDemoRecord::class => [
+                    'enabled' => true,
+                    'count' => 1,
+                    'relationships' => [],
+                ],
+            ],
+        ]);
+
+        $this->assertSame([ConventionDemoRecord::class], $order);
     }
 
     public function test_discovery_reads_models_columns_foreign_keys_and_relationships_without_inserting_data(): void
