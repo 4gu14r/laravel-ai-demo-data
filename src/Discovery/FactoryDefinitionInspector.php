@@ -17,6 +17,10 @@ use Throwable;
 
 class FactoryDefinitionInspector
 {
+    public function __construct(
+        private readonly DatabaseConstraintInspector $databaseConstraints,
+    ) {}
+
     private const CREDENTIAL_FIELDS = [
         'password', 'password_confirmation', 'remember_token', 'token',
         'api_key', 'access_token', 'refresh_token', 'secret',
@@ -77,6 +81,7 @@ class FactoryDefinitionInspector
             }
 
             $columns = $this->columns($model);
+            $databaseAllowedValues = $this->databaseConstraints->allowedValues($model);
             $excluded = array_fill_keys(array_map('strval', (array) ($settings['exclude'] ?? [])), true);
             $fixed = array_fill_keys(array_map('strval', array_keys((array) ($settings['fixed'] ?? []))), true);
             $instructions = is_array($settings['field_instructions'] ?? null)
@@ -151,14 +156,26 @@ class FactoryDefinitionInspector
                 }
 
                 $casts = $model->getCasts();
-                $allowedValues = $this->backedEnumValues($casts[$name] ?? null);
-                if (array_key_exists('allowed_values', $constraint)) {
-                    $factoryAllowedValues = $constraint['allowed_values'];
+                $allowedSources = array_values(array_filter([
+                    $this->backedEnumValues($casts[$name] ?? null),
+                    $databaseAllowedValues[$name] ?? null,
+                    $constraint['allowed_values'] ?? null,
+                ], static fn (mixed $values): bool => is_array($values)));
+
+                $allowedValues = null;
+
+                foreach ($allowedSources as $sourceValues) {
                     $allowedValues = $allowedValues === null
-                        ? array_values(array_unique($factoryAllowedValues, SORT_REGULAR))
-                        : array_values(array_filter($allowedValues, static fn (string|int $value): bool => in_array($value, $factoryAllowedValues, true)));
+                        ? array_values(array_unique($sourceValues, SORT_REGULAR))
+                        : array_values(array_filter(
+                            $allowedValues,
+                            static fn (string|int|float|bool $value): bool => in_array($value, $sourceValues, true),
+                        ));
+
                     if ($allowedValues === []) {
-                        throw new InvalidArgumentException("The factory allowed_values for {$modelClass}.{$name} do not match its backed enum.");
+                        throw new InvalidArgumentException(
+                            "The database, model enum, and Factory constraints for {$modelClass}.{$name} do not share an allowed value.",
+                        );
                     }
                 }
                 if ($allowedValues !== null) {
