@@ -92,7 +92,7 @@ class AggregatePayloadGenerationTest extends TestCase
                     [
                         'reference' => 'ORDER-SALE',
                         'type' => 'SALE',
-                        'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],
+                        'lines' => [['quantity' => 3, 'unit_price' => 89.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],
                     ],
                     [
                         'reference' => 'ORDER-ADJUST-OUT',
@@ -102,7 +102,7 @@ class AggregatePayloadGenerationTest extends TestCase
                     [
                         'reference' => 'ORDER-PURCHASE',
                         'type' => 'PURCHASE',
-                        'lines' => [['quantity' => 5, 'unit_price' => 29.50, 'direction' => 'IN', 'product_reference' => 'Cordless Drill']],
+                        'lines' => [['quantity' => 5, 'unit_price' => 29.50, 'direction' => 'OUT', 'product_reference' => 'Cordless Drill']],
                     ],
                     [
                         'reference' => 'ORDER-ADJUST-IN',
@@ -137,17 +137,23 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame(268.5, $orders[2]['subtotal']);
         $this->assertSame(-89.5, $orders[3]['subtotal']);
         $this->assertSame(5, $orders[0]['lines'][0]['quantity']);
+        $this->assertSame('IN', $orders[0]['lines'][0]['direction']);
+        $this->assertSame('OUT', $orders[2]['lines'][0]['direction']);
         $this->assertSame('IN', $orders[1]['lines'][0]['direction']);
         $this->assertSame('OUT', $orders[3]['lines'][0]['direction']);
 
         Http::assertSent(function (Request $request): bool {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
             $lineProperties = $properties['lines']['items']['properties'] ?? [];
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
 
             return ! array_key_exists('subtotal', $properties)
                 && ($lineProperties['product_reference']['enum'] ?? null) === ['Cordless Drill']
                 && array_key_exists('quantity', $lineProperties)
-                && array_key_exists('unit_price', $lineProperties);
+                && array_key_exists('unit_price', $lineProperties)
+                && str_contains($prompt, "parent enum field 'type'")
+                && str_contains($prompt, "child direction 'IN'")
+                && str_contains($prompt, "child direction 'OUT'");
         });
 
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_products')->count());
@@ -168,7 +174,7 @@ class AggregatePayloadGenerationTest extends TestCase
                         'lines' => [[
                             'quantity' => 3,
                             'unit_price' => 89.50,
-                            'direction' => 'OUT',
+                            'direction' => 'IN',
                             'product_reference' => 'Cordless Drill',
                         ]],
                     ],
@@ -188,7 +194,7 @@ class AggregatePayloadGenerationTest extends TestCase
                         'lines' => [[
                             'quantity' => 5,
                             'unit_price' => 29.50,
-                            'direction' => 'IN',
+                            'direction' => 'OUT',
                             'product_reference' => 'Cordless Drill',
                         ]],
                     ],
@@ -337,6 +343,24 @@ class AggregatePayloadGenerationTest extends TestCase
             'order_id' => AggregateOrder::query()->where('reference', 'PERSIST-PURCHASE')->value('id'),
             'quantity' => 5,
             'unit_price' => 29.50,
+            'direction' => 'IN',
+        ], 'sqlite');
+        $this->assertDatabaseHas('aggregate_order_lines', [
+            'product_id' => AggregateProduct::query()->value('id'),
+            'order_id' => AggregateOrder::query()->where('reference', 'PERSIST-SALE')->value('id'),
+            'quantity' => 3,
+            'direction' => 'OUT',
+        ], 'sqlite');
+        $this->assertDatabaseHas('aggregate_order_lines', [
+            'product_id' => AggregateProduct::query()->value('id'),
+            'order_id' => AggregateOrder::query()->where('reference', 'PERSIST-ADJUST-OUT')->value('id'),
+            'quantity' => 1,
+            'direction' => 'OUT',
+        ], 'sqlite');
+        $this->assertDatabaseHas('aggregate_order_lines', [
+            'product_id' => AggregateProduct::query()->value('id'),
+            'order_id' => AggregateOrder::query()->where('reference', 'PERSIST-ADJUST-IN')->value('id'),
+            'quantity' => 1,
             'direction' => 'IN',
         ], 'sqlite');
 
