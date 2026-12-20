@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Profiles;
 
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationCodeEvidenceCollector;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use InvalidArgumentException;
 
@@ -14,17 +15,18 @@ class ProjectProfileAnalyzer
     public function __construct(
         private readonly AiProviderResolver $providers,
         private readonly ProfileManager $profiles,
+        private readonly ApplicationCodeEvidenceCollector $codeEvidence,
     ) {}
 
     /**
-     * Ask Gemini to configure a profile from read-only Laravel structure and
-     * statically discovered application workflow metadata.
+     * Ask Gemini to configure a profile and interpret bounded, sanitized method
+     * evidence grounded in the discovered Laravel application code.
      *
-     * No database records, factory sample values, source-code contents,
-     * credentials, or excluded fields are included in the prompt.
+     * No database records, factory sample values, raw credentials, or excluded
+     * personal/contact fields are included in the prompt.
      *
      * @param array<string, mixed> $discovery
-     * @return array{profile: array<string, mixed>, warnings: array<int, string>, relationship_count: int}
+     * @return array{profile: array<string, mixed>, warnings: array<int, string>, relationship_count: int, workflow_operation_count: int}
      */
     public function configure(array $discovery): array
     {
@@ -49,10 +51,35 @@ class ProjectProfileAnalyzer
             'observers' => $workflow['observers'] ?? [],
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
+            'domain_understanding' => $domainUnderstanding,
+            'source_evidence' => array_map(static fn (array $item): array => [
+                'id' => $item['id'],
+                'symbol' => $item['symbol'],
+                'file' => $item['file'],
+                'start_line' => $item['start_line'],
+                'end_line' => $item['end_line'],
+            ], $sourceEvidence['evidence']),
+            'code_graph' => [
+                'scanned_files' => (int) ($workflow['code_graph']['scanned_files'] ?? 0),
+                'parsed_files' => (int) ($workflow['code_graph']['parsed_files'] ?? 0),
+                'symbol_count' => count($workflow['code_graph']['symbols'] ?? []),
+                'edge_count' => count($workflow['code_graph']['edges'] ?? []),
+                'warnings' => $workflow['code_graph']['warnings'] ?? [],
+            ],
+        ];
+
+        $sourceEvidence = $this->codeEvidence->collect((array) ($workflow['code_graph'] ?? []));
+        $structure['_application_code_evidence'] = [
+            'scanned_methods' => $sourceEvidence['scanned_methods'],
+            'included_methods' => $sourceEvidence['included_methods'],
+            'truncated' => $sourceEvidence['truncated'],
+            'evidence' => $sourceEvidence['evidence'],
         ];
 
         $classes = array_keys($available);
+        $allClasses = array_keys((array) ($discovery['models'] ?? []));
         $relationshipKeys = array_keys($catalog);
+        $evidenceIds = array_column($sourceEvidence['evidence'], 'id');
 
         $schema = [
             'type' => 'OBJECT',
@@ -84,6 +111,11 @@ class ProjectProfileAnalyzer
             'required' => ['project_context', 'models'],
         ];
 
+        if ($sourceEvidence['included_methods'] > 0) {
+            $schema['properties']['domain_understanding'] = $this->domainUnderstandingSchema($evidenceIds, $allClasses);
+            $schema['required'][] = 'domain_understanding';
+        }
+
         $prompt = $this->buildPrompt($structure, $classes, $catalog);
         $response = $this->providers->resolve()->generateStructured(
             $prompt,
@@ -95,6 +127,15 @@ class ProjectProfileAnalyzer
         )->data;
 
         $recommendations = $this->validateRecommendations($response, $available, $catalog, $workflow);
+        $domainUnderstanding = $this->validateDomainUnderstanding(
+            $response['domain_understanding'] ?? null,
+            $sourceEvidence,
+            $allClasses,
+        );
+        $warnings = array_merge($recommendations['warnings'], $sourceEvidence['warnings']);
+        if ($sourceEvidence['included_methods'] === 0 && ! empty($workflow['code_graph'])) {
+            $warnings[] = 'No safe method-level source evidence was available for domain understanding; profile configuration used structural metadata only.';
+        }
 
         $profile = $this->profiles->fromDiscovery($discovery);
         $profile['name'] = 'ai-configured-demo-data';
@@ -129,7 +170,6 @@ class ProjectProfileAnalyzer
             }
         }
 
-        $warnings = $recommendations['warnings'];
         $relationshipCount = 0;
 
         foreach ($recommendations['relationships'] as $key) {
@@ -177,6 +217,7 @@ class ProjectProfileAnalyzer
             'profile' => $profile,
             'warnings' => array_values(array_unique($warnings)),
             'relationship_count' => $relationshipCount,
+            'workflow_operation_count' => count($domainUnderstanding['operations']),
         ];
     }
 
@@ -302,6 +343,203 @@ class ProjectProfileAnalyzer
             ."Factory-backed model allowlist:\n{$modelList}\n\n"
             ."Discovered relationship catalog:\n{$relationshipList}\n\n"
             ."Safe project structure (field names and structural metadata only; no sample values, source-code contents, or records):\n{$encodedStructure}";
+    }
+
+
+    /**
+     * @param array<int, string> $evidenceIds
+     * @param array<int, string> $modelClasses
+     * @return array<string, mixed>
+     */
+    private function domainUnderstandingSchema(array $evidenceIds, array $modelClasses): array
+    {
+        $evidenceType = $evidenceIds === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $evidenceIds];
+        $modelType = $modelClasses === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $modelClasses];
+
+        return [
+            'type' => 'OBJECT',
+            'properties' => [
+                'operations' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'name' => ['type' => 'STRING'],
+                            'purpose' => ['type' => 'STRING'],
+                            'entrypoint_evidence_id' => $evidenceType,
+                            'evidence_ids' => ['type' => 'ARRAY', 'items' => $evidenceType],
+                            'depends_on' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'preconditions' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'produces_models' => ['type' => 'ARRAY', 'items' => $modelType],
+                            'modifies_models' => ['type' => 'ARRAY', 'items' => $modelType],
+                            'side_effects' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'invariants' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                        ],
+                        'required' => [
+                            'name',
+                            'purpose',
+                            'entrypoint_evidence_id',
+                            'evidence_ids',
+                            'depends_on',
+                            'preconditions',
+                            'produces_models',
+                            'modifies_models',
+                            'side_effects',
+                            'invariants',
+                        ],
+                    ],
+                ],
+            ],
+            'required' => ['operations'],
+        ];
+    }
+
+    /**
+     * Reject any domain interpretation that cannot be traced to collected source
+     * evidence or discovered Eloquent models.
+     *
+     * @param array<string, mixed>|null $raw
+     * @param array<string, mixed> $sourceEvidence
+     * @param array<int, string> $modelClasses
+     * @return array{operations: array<int, array<string, mixed>>}
+     */
+    private function validateDomainUnderstanding(?array $raw, array $sourceEvidence, array $modelClasses): array
+    {
+        if (($sourceEvidence['included_methods'] ?? 0) === 0) {
+            return ['operations' => []];
+        }
+
+        if (! is_array($raw) || ! is_array($raw['operations'] ?? null)) {
+            throw new InvalidArgumentException('Gemini did not return source-grounded domain operations. No profile was written.');
+        }
+
+        $evidenceById = [];
+        foreach (($sourceEvidence['evidence'] ?? []) as $evidence) {
+            if (is_array($evidence) && is_string($evidence['id'] ?? null)) {
+                $evidenceById[$evidence['id']] = $evidence;
+            }
+        }
+
+        $operations = [];
+        $names = [];
+
+        foreach ($raw['operations'] as $operation) {
+            if (! is_array($operation)) {
+                throw new InvalidArgumentException('Gemini returned an invalid domain operation. No profile was written.');
+            }
+
+            $name = $operation['name'] ?? null;
+            $purpose = $operation['purpose'] ?? null;
+            $entrypointId = $operation['entrypoint_evidence_id'] ?? null;
+            $evidenceIds = $operation['evidence_ids'] ?? null;
+
+            if (! is_string($name)
+                || trim($name) === ''
+                || mb_strlen($name) > 100
+                || isset($names[mb_strtolower(trim($name))])
+                || ! is_string($purpose)
+                || trim($purpose) === ''
+                || mb_strlen($purpose) > 500
+                || ! is_string($entrypointId)
+                || ! isset($evidenceById[$entrypointId])
+                || ! is_array($evidenceIds)
+                || $evidenceIds === []
+                || ! in_array($entrypointId, $evidenceIds, true)) {
+                throw new InvalidArgumentException('Gemini returned a domain operation without a valid discovered entry point and evidence references. No profile was written.');
+            }
+
+            $validatedEvidenceIds = [];
+            foreach ($evidenceIds as $evidenceId) {
+                if (! is_string($evidenceId)
+                    || ! isset($evidenceById[$evidenceId])
+                    || in_array($evidenceId, $validatedEvidenceIds, true)) {
+                    throw new InvalidArgumentException("Domain operation {$name} references unknown or duplicate source evidence. No profile was written.");
+                }
+
+                $validatedEvidenceIds[] = $evidenceId;
+            }
+
+            $dependsOn = $this->validatedTextList($operation['depends_on'] ?? null, "dependencies for {$name}");
+            $preconditions = $this->validatedTextList($operation['preconditions'] ?? null, "preconditions for {$name}");
+            $sideEffects = $this->validatedTextList($operation['side_effects'] ?? null, "side effects for {$name}");
+            $invariants = $this->validatedTextList($operation['invariants'] ?? null, "invariants for {$name}");
+            $produces = $this->validatedModelList($operation['produces_models'] ?? null, $modelClasses, "produced models for {$name}");
+            $modifies = $this->validatedModelList($operation['modifies_models'] ?? null, $modelClasses, "modified models for {$name}");
+
+            $names[mb_strtolower(trim($name))] = trim($name);
+            $operations[] = [
+                'name' => trim($name),
+                'purpose' => trim($purpose),
+                'entrypoint' => [
+                    'class' => $evidenceById[$entrypointId]['class'],
+                    'method' => $evidenceById[$entrypointId]['method'],
+                    'evidence_id' => $entrypointId,
+                ],
+                'evidence_ids' => $validatedEvidenceIds,
+                'depends_on' => $dependsOn,
+                'preconditions' => $preconditions,
+                'produces_models' => $produces,
+                'modifies_models' => $modifies,
+                'side_effects' => $sideEffects,
+                'invariants' => $invariants,
+            ];
+        }
+
+        foreach ($operations as $operation) {
+            foreach ($operation['depends_on'] as $dependency) {
+                if (! isset($names[mb_strtolower($dependency)])
+                    || mb_strtolower($dependency) === mb_strtolower($operation['name'])) {
+                    throw new InvalidArgumentException("Domain operation {$operation['name']} depends on an unknown or invalid operation '{$dependency}'. No profile was written.");
+                }
+            }
+        }
+
+        usort($operations, static fn (array $a, array $b): int => strcmp($a['name'], $b['name']));
+
+        return ['operations' => $operations];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function validatedTextList(mixed $value, string $label): array
+    {
+        if (! is_array($value) || count($value) > 30) {
+            throw new InvalidArgumentException("Gemini returned invalid {$label}. No profile was written.");
+        }
+
+        $items = [];
+        foreach ($value as $item) {
+            if (! is_string($item) || trim($item) === '' || mb_strlen($item) > 300) {
+                throw new InvalidArgumentException("Gemini returned invalid {$label}. No profile was written.");
+            }
+
+            $items[] = trim($item);
+        }
+
+        return array_values(array_unique($items));
+    }
+
+    /**
+     * @param array<int, string> $allowed
+     * @return array<int, string>
+     */
+    private function validatedModelList(mixed $value, array $allowed, string $label): array
+    {
+        if (! is_array($value) || count($value) > 100) {
+            throw new InvalidArgumentException("Gemini returned invalid {$label}. No profile was written.");
+        }
+
+        $items = [];
+        foreach ($value as $model) {
+            if (! is_string($model) || ! in_array($model, $allowed, true)) {
+                throw new InvalidArgumentException("Gemini returned an undiscovered model in {$label}. No profile was written.");
+            }
+
+            $items[] = $model;
+        }
+
+        return array_values(array_unique($items));
     }
 
     /**
