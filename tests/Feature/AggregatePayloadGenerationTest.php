@@ -185,6 +185,10 @@ class AggregatePayloadGenerationTest extends TestCase
 
             return ! array_key_exists('subtotal', $properties)
                 && ! array_key_exists('parent_reference', $lineProperties)
+                && ! array_key_exists('minItems', $properties['lines'])
+                && ! array_key_exists('maxItems', $properties['lines'])
+                && ! array_key_exists('minItems', $request['generationConfig']['responseSchema']['properties']['records'])
+                && ! array_key_exists('maxItems', $request['generationConfig']['responseSchema']['properties']['records'])
                 && ($lineProperties['product_reference']['enum'] ?? null) === ['Cordless Drill']
                 && array_key_exists('quantity', $lineProperties)
                 && array_key_exists('unit_price', $lineProperties)
@@ -196,6 +200,53 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_products')->count());
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_orders')->count());
         $this->assertSame(0, DB::connection('sqlite')->table('aggregate_order_lines')->count());
+    }
+
+    public function test_nested_aggregate_array_cardinality_is_still_validated_locally(): void
+    {
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $records = isset($properties['sale_price'])
+                ? [['name' => 'Cordless Drill', 'sale_price' => 89.50]]
+                : [[
+                    'reference' => 'EMPTY-LINES',
+                    'type' => 'PURCHASE',
+                    'lines' => [],
+                ]];
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $profile = $this->profile();
+        $profile['models'][AggregateOrder::class]['count'] = 1;
+
+        try {
+            app(DataGenerationService::class)->generateProfile($profile);
+            $this->fail('An aggregate with fewer than the configured minimum child items must be rejected.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringContainsString("invalid item count for 'lines'", $exception->getMessage());
+        }
+
+        Http::assertSent(function (Request $request): bool {
+            $schema = $request['generationConfig']['responseSchema'];
+            $properties = $schema['properties']['records']['items']['properties'] ?? [];
+
+            if (! array_key_exists('lines', $properties)) {
+                return false;
+            }
+
+            return ! array_key_exists('minItems', $schema['properties']['records'])
+                && ! array_key_exists('maxItems', $schema['properties']['records'])
+                && ! array_key_exists('minItems', $properties['lines'])
+                && ! array_key_exists('maxItems', $properties['lines']);
+        });
     }
 
     public function test_artisan_dry_run_uses_the_complete_aggregate_plan_without_writing_records_or_runs(): void
