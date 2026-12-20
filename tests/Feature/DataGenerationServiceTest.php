@@ -8,6 +8,7 @@ use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoConstrainedMovement;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoSelectableMovement;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoMovementType;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
@@ -59,6 +60,14 @@ class DataGenerationServiceTest extends TestCase
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 reference VARCHAR NOT NULL,
                 type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE', 'ADJUSTMENT'))
+            )
+        SQL);
+
+        DB::connection('sqlite')->statement(<<<'SQL'
+            CREATE TABLE demo_selectable_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference VARCHAR NOT NULL,
+                type VARCHAR NOT NULL CHECK (type IN ('PURCHASE', 'SALE', 'RETURN', 'TRANSFER', 'ADJUSTMENT'))
             )
         SQL);
 
@@ -296,6 +305,31 @@ class DataGenerationServiceTest extends TestCase
         app(DataGenerationService::class)->generate($profile, DemoConstrainedMovement::class);
     }
 
+    public function test_factory_selectable_enum_values_are_discovered_without_executing_the_enum_method(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => '{"records":[{"reference":"MOV-SEL-1001","type":"SALE"}]}',
+                    ]]],
+                ]],
+            ]),
+        ]);
+
+        app(DataGenerationService::class)->generate(
+            $this->selectableMovementProfile(),
+            DemoSelectableMovement::class,
+        );
+
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'];
+
+            return ($properties['type']['enum'] ?? null) === ['PURCHASE', 'SALE', 'ADJUSTMENT'];
+        });
+    }
+
     public function test_backed_enum_and_factory_constraints_are_sent_as_a_strict_structured_enum(): void
     {
         Http::fake([
@@ -351,6 +385,25 @@ class DataGenerationServiceTest extends TestCase
             'context' => 'A Brazilian inventory application.',
             'models' => [
                 DemoConstrainedMovement::class => [
+                    'count' => 1,
+                    'context' => 'Inventory movements.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
+    }
+
+    private function selectableMovementProfile(): array
+    {
+        return [
+            'name' => 'factory-selectable-enum-tests',
+            'context' => 'A Brazilian inventory application.',
+            'models' => [
+                DemoSelectableMovement::class => [
                     'count' => 1,
                     'context' => 'Inventory movements.',
                     'fixed' => [],
