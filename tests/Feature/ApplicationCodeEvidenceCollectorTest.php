@@ -82,7 +82,7 @@ PHP);
                 'source_root' => $root,
                 'symbols' => [
                     'App\\Services\\OutsideService' => [
-                        'file' => '../outside.php',
+                        'file' => 'app/../../outside.php',
                         'methods' => [
                             'execute' => [
                                 'visibility' => 'public',
