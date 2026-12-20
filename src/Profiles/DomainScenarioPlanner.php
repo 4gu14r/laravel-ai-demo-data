@@ -227,6 +227,10 @@ class DomainScenarioPlanner
         $indexed = [];
 
         foreach ($operations as $operation) {
+            if (! is_array($operation)) {
+                throw new InvalidArgumentException('A verified domain operation must be a structured object.');
+            }
+
             $name = $operation['name'] ?? null;
 
             if (! is_string($name) || trim($name) === '') {
@@ -255,7 +259,12 @@ class DomainScenarioPlanner
         $dependents = array_fill_keys(array_keys($operations), []);
 
         foreach ($operations as $name => $operation) {
-            foreach (($operation['depends_on'] ?? []) as $dependency) {
+            $dependencies = $operation['depends_on'] ?? [];
+            if (! is_array($dependencies)) {
+                throw new InvalidArgumentException("Domain operation {$operation['name']} contains an invalid dependency list.");
+            }
+
+            foreach ($dependencies as $dependency) {
                 if (! is_string($dependency)) {
                     throw new InvalidArgumentException("Domain operation {$operation['name']} contains an invalid dependency.");
                 }
@@ -405,7 +414,12 @@ class DomainScenarioPlanner
                 (array) ($operation['produces_models'] ?? []),
                 (array) ($operation['modifies_models'] ?? []),
             )));
-            foreach (($operation['state_transitions'] ?? []) as $transition) {
+            $stateTransitions = $operation['state_transitions'] ?? [];
+            if (! is_array($stateTransitions)) {
+                throw new InvalidArgumentException("Domain operation {$name} contains an invalid state transition list.");
+            }
+
+            foreach ($stateTransitions as $transition) {
                 if (! is_array($transition)
                     || ! is_string($transition['model'] ?? null)
                     || ! in_array($transition['model'], $allowedModels, true)
