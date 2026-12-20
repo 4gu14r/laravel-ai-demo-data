@@ -411,6 +411,31 @@ class DomainScenarioPlanner
                 || ($entrypoint['method'] ?? null) !== $expectedMethod) {
                 throw new InvalidArgumentException("Domain operation {$name} no longer matches its discovered entry-point evidence.");
             }
+
+            $allowedModels = array_values(array_unique(array_merge(
+                (array) ($operation['produces_models'] ?? []),
+                (array) ($operation['modifies_models'] ?? []),
+            )));
+            foreach (($operation['state_transitions'] ?? []) as $transition) {
+                if (! is_array($transition)
+                    || ! is_string($transition['model'] ?? null)
+                    || ! in_array($transition['model'], $allowedModels, true)
+                    || ! is_string($transition['from_state'] ?? null)
+                    || trim($transition['from_state']) === ''
+                    || ! is_string($transition['to_state'] ?? null)
+                    || trim($transition['to_state']) === ''
+                    || ! is_array($transition['evidence_ids'] ?? null)
+                    || $transition['evidence_ids'] === []) {
+                    throw new InvalidArgumentException("Domain operation {$name} contains an invalid state transition in the saved profile.");
+                }
+
+                foreach ($transition['evidence_ids'] as $transitionEvidenceId) {
+                    if (! is_string($transitionEvidenceId)
+                        || ! in_array($transitionEvidenceId, $evidenceIds, true)) {
+                        throw new InvalidArgumentException("Domain operation {$name} has a state transition without matching source evidence.");
+                    }
+                }
+            }
         }
     }
 
