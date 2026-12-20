@@ -17,10 +17,11 @@ class ProjectProfileAnalyzer
     ) {}
 
     /**
-     * Ask Gemini to configure a profile from read-only Laravel structure metadata.
+     * Ask Gemini to configure a profile from read-only Laravel structure and
+     * statically discovered application workflow metadata.
      *
-     * No database records, factory sample values, credentials, or excluded fields
-     * are included in the prompt.
+     * No database records, factory sample values, source-code contents,
+     * credentials, or excluded fields are included in the prompt.
      *
      * @param array<string, mixed> $discovery
      * @return array{profile: array<string, mixed>, warnings: array<int, string>, relationship_count: int}
@@ -38,8 +39,18 @@ class ProjectProfileAnalyzer
             );
         }
 
+        $workflow = is_array($discovery['workflow'] ?? null)
+            ? $discovery['workflow']
+            : ['observers' => [], 'derived_models' => [], 'aggregate_children' => []];
+
         $catalog = $this->relationshipCatalog($available);
         $structure = $this->safeProjectStructure($available, $catalog);
+        $structure['_application_workflows'] = [
+            'observers' => $workflow['observers'] ?? [],
+            'derived_models' => $workflow['derived_models'] ?? [],
+            'aggregate_children' => $workflow['aggregate_children'] ?? [],
+        ];
+
         $classes = array_keys($available);
         $relationshipKeys = array_keys($catalog);
 
@@ -83,20 +94,36 @@ class ProjectProfileAnalyzer
             ],
         )->data;
 
-        $recommendations = $this->validateRecommendations($response, $available, $catalog);
+        $recommendations = $this->validateRecommendations($response, $available, $catalog, $workflow);
 
         $profile = $this->profiles->fromDiscovery($discovery);
         $profile['name'] = 'ai-configured-demo-data';
         $profile['context'] = $recommendations['project_context'];
+        $profile['workflow_analysis'] = [
+            'observers' => $workflow['observers'] ?? [],
+            'derived_models' => $workflow['derived_models'] ?? [],
+            'aggregate_children' => $workflow['aggregate_children'] ?? [],
+        ];
 
         foreach ($recommendations['models'] as $class => $recommendation) {
+            $isDerived = isset($workflow['derived_models'][$class]);
+
             $profile['models'][$class]['enabled'] = $recommendation['enabled'];
             $profile['models'][$class]['count'] = $recommendation['count'];
             $profile['models'][$class]['context'] = $recommendation['context'];
+            $profile['models'][$class]['generation_mode'] = $isDerived
+                ? 'derived'
+                : 'direct';
             $profile['models'][$class]['relationships'] = [];
+
+            if ($isDerived) {
+                $profile['models'][$class]['derived_from'] = $workflow['derived_models'][$class]['sources'] ?? [];
+                $profile['models'][$class]['generation_reason'] = $workflow['derived_models'][$class]['reason']
+                    ?? 'This model is written by an application observer and must not be generated independently.';
+            }
         }
 
-        $warnings = [];
+        $warnings = $recommendations['warnings'];
         $relationshipCount = 0;
 
         foreach ($recommendations['relationships'] as $key) {
@@ -142,7 +169,7 @@ class ProjectProfileAnalyzer
 
         return [
             'profile' => $profile,
-            'warnings' => $warnings,
+            'warnings' => array_values(array_unique($warnings)),
             'relationship_count' => $relationshipCount,
         ];
     }
@@ -255,26 +282,28 @@ class ProjectProfileAnalyzer
         );
 
         return "You are configuring fictitious demo data for an existing Laravel application.\n"
-            ."Analyze the supplied Laravel model, database schema, factory, and Eloquent relationship metadata. Infer the application's domain from this structure; do not ask the developer to describe it.\n\n"
+            ."Analyze the supplied Laravel model, database schema, factory, Eloquent relationship, and statically discovered application workflow metadata. Infer the application's domain and data lifecycle from this structure; do not ask the developer to describe it.\n\n"
             ."Return exactly one entry for every factory-backed model in the allowlist. Do not invent model classes, fields, or relationship names.\n"
             ."Choose which business models should receive demo records. Disable technical, authentication, pivot, logging, queue, cache, session, audit, and other infrastructure models unless they are clearly essential business data.\n"
-            ."Choose conservative counts between 1 and ".self::MAX_RECORDS_PER_MODEL." for enabled models. Disabled models must have enabled=false and count=0. Prefer small, coherent datasets and ensure referenced catalog models have enough records for their consumers.\n"
+            ."IMPORTANT WORKFLOW RULES: A model listed in _application_workflows.derived_models is created or changed as a side effect of another model's observer. It MUST NOT be selected for direct generation: return enabled=false, count=0, and relationships=[]. The package enforces this rule even if your response disagrees. A model listed in aggregate_children is a child/owned record discovered through a parent has_one/has_many relationship; do not treat it as an independent factory-backed entity. It may require an application-owned workflow before it can be persisted.\n"
+            ."Choose conservative counts between 1 and ".self::MAX_RECORDS_PER_MODEL." for enabled direct-generation models. Disabled models must have enabled=false and count=0. Prefer small, coherent datasets and ensure referenced catalog models have enough records for their consumers.\n"
             ."Use the project_context and per-model context to describe the inferred domain in concise language. Prefer Brazilian Portuguese business content when the application structure indicates a Brazilian business context.\n"
-            ."Choose only relationships that are useful for coherent demo records, and only choose a relationship when both its source and target models are enabled. Avoid redundant or circular relationships. Relationship keys must be copied exactly from the supplied catalog.\n"
+            ."Choose only relationships that are useful for coherent demo records, and only choose a relationship when both its source and target are enabled direct-generation models. Avoid redundant or circular relationships. Relationship keys must be copied exactly from the supplied catalog.\n"
             ."All generated records will be fictitious. Never ask for or generate real people, personal data, contact details, credentials, payment information, API keys, or account identifiers.\n"
             ."This is profile analysis only: do not return PHP code, service classes, factory definitions, SQL, or executable instructions. Return only the JSON required by the response schema.\n\n"
             ."Factory-backed model allowlist:\n{$modelList}\n\n"
             ."Discovered relationship catalog:\n{$relationshipList}\n\n"
-            ."Safe project structure (field names and structural metadata only; no sample values or records):\n{$encodedStructure}";
+            ."Safe project structure (field names and structural metadata only; no sample values, source-code contents, or records):\n{$encodedStructure}";
     }
 
     /**
      * @param array<string, mixed> $response
      * @param array<string, array<string, mixed>> $available
      * @param array<string, array<string, mixed>> $catalog
-     * @return array{project_context: string, models: array<string, array<string, mixed>>, relationships: array<int, string>}
+     * @param array<string, mixed> $workflow
+     * @return array{project_context: string, models: array<string, array<string, mixed>>, relationships: array<int, string>, warnings: array<int, string>}
      */
-    private function validateRecommendations(array $response, array $available, array $catalog): array
+    private function validateRecommendations(array $response, array $available, array $catalog, array $workflow): array
     {
         $projectContext = $response['project_context'] ?? null;
         $models = $response['models'] ?? null;
@@ -287,6 +316,10 @@ class ProjectProfileAnalyzer
             throw new InvalidArgumentException('Gemini did not return a models array. No profile was written.');
         }
 
+        $derivedModels = is_array($workflow['derived_models'] ?? null)
+            ? $workflow['derived_models']
+            : [];
+        $warnings = [];
         $validatedModels = [];
 
         foreach ($models as $recommendation) {
@@ -339,6 +372,19 @@ class ProjectProfileAnalyzer
                 throw new InvalidArgumentException("Gemini selected relationships for disabled model {$class}. No profile was written.");
             }
 
+            // Observer-derived models are excluded deterministically. Gemini sees
+            // the evidence, but cannot override the application's real lifecycle.
+            if (isset($derivedModels[$class])) {
+                if ($enabled || $count > 0) {
+                    $warnings[] = 'Disabled direct generation for '.class_basename($class)
+                        .' because a registered observer writes to this model.';
+                }
+
+                $enabled = false;
+                $count = 0;
+                $validatedRelationships = [];
+            }
+
             $validatedModels[$class] = [
                 'enabled' => $enabled,
                 'count' => $count,
@@ -356,15 +402,26 @@ class ProjectProfileAnalyzer
             throw new InvalidArgumentException('Gemini did not return exactly one recommendation for every discovered factory-backed model. No profile was written.');
         }
 
-        foreach ($validatedModels as $source => $recommendation) {
+        foreach ($validatedModels as $source => &$recommendation) {
             foreach ($recommendation['relationships'] as $key) {
                 $target = $catalog[$key]['target'];
 
                 if (! ($validatedModels[$target]['enabled'] ?? false)) {
+                    if (isset($derivedModels[$target])) {
+                        $warnings[] = "Skipped {$key} because its target is observer-derived and is not generated independently.";
+                        continue;
+                    }
+
                     throw new InvalidArgumentException("Gemini selected {$key}, but its target model is disabled. No profile was written.");
                 }
             }
+
+            $recommendation['relationships'] = array_values(array_filter(
+                $recommendation['relationships'],
+                fn (string $key): bool => (bool) ($validatedModels[$catalog[$key]['target']]['enabled'] ?? false),
+            ));
         }
+        unset($recommendation);
 
         if (! collect($validatedModels)->contains(static fn (array $model): bool => $model['enabled'])) {
             throw new InvalidArgumentException('Gemini did not select any model for demo-data generation. Review the application factories and run the command again.');
@@ -381,6 +438,7 @@ class ProjectProfileAnalyzer
             'project_context' => trim($projectContext),
             'models' => $validatedModels,
             'relationships' => $selectedRelationships,
+            'warnings' => $warnings,
         ];
     }
 }

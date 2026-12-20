@@ -4,6 +4,12 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+- Added read-only static discovery of conventional Eloquent observer registrations, lifecycle events, and direct model write effects so profiles can distinguish primary records from observer-derived records.
+- Observer-derived models are now excluded from direct generation and protected by profile validation, even when an AI recommendation or manual profile edit attempts to enable them.
+- Added aggregate-child discovery for non-factory models reached through factory-backed `hasOne` and `hasMany` relationships, with actionable guidance in generated profile comments.
+- Included workflow evidence in Gemini profile analysis while excluding PHP source contents, comments, string literals, credentials, configuration values, and database records.
+- Added regression tests proving workflow discovery does not execute observer/provider code and ignores examples in comments and string literals.
+
 - Discovery now enables every model with a usable Laravel factory by default and comments out discovered models without factories, including the reason.
 - Added factory-declared structured payloads for nested arrays and objects, with recursive Gemini response validation.
 - Added application-owned demo-data workflows so aggregates can be persisted through existing services and business rules.

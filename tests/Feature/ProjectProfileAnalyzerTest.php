@@ -125,6 +125,68 @@ class ProjectProfileAnalyzerTest extends TestCase
         app(ProjectProfileAnalyzer::class)->configure($this->discover());
     }
 
+    public function test_it_forces_observer_derived_models_to_be_disabled_even_when_gemini_selects_them(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+
+        $discovery = $this->discover();
+        $discovery['workflow'] = [
+            'observers' => [[
+                'source_model' => ProjectProduct::class,
+                'observer_class' => 'App\\Observers\\ProductObserver',
+                'events' => ['created'],
+                'effects' => [[
+                    'model' => ProjectCategory::class,
+                    'operations' => ['firstOrCreate'],
+                ]],
+            ]],
+            'derived_models' => [
+                ProjectCategory::class => [
+                    'sources' => [ProjectProduct::class],
+                    'observers' => ['App\\Observers\\ProductObserver'],
+                    'operations' => ['firstOrCreate'],
+                    'reason' => 'The observer creates this model as a side effect.',
+                ],
+            ],
+            'aggregate_children' => [],
+        ];
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
+        $profile = $result['profile'];
+
+        $this->assertFalse($profile['models'][ProjectCategory::class]['enabled']);
+        $this->assertSame(0, $profile['models'][ProjectCategory::class]['count']);
+        $this->assertSame('derived', $profile['models'][ProjectCategory::class]['generation_mode']);
+        $this->assertSame([ProjectProduct::class], $profile['models'][ProjectCategory::class]['derived_from']);
+        $this->assertSame([], $profile['models'][ProjectProduct::class]['relationships']);
+        $this->assertNotEmpty($result['warnings']);
+        $this->assertSame(0, $result['relationship_count']);
+        $this->assertArrayHasKey('workflow_analysis', $profile);
+    }
+
+    public function test_profile_validation_rejects_direct_generation_of_a_model_marked_derived_by_workflow_analysis(): void
+    {
+        $profile = app(ProfileManager::class)->fromDiscovery($this->discover());
+        $profile['workflow_analysis'] = [
+            'derived_models' => [
+                ProjectProduct::class => [
+                    'sources' => [ProjectCategory::class],
+                    'observers' => ['App\\Observers\\CategoryObserver'],
+                    'operations' => ['firstOrCreate'],
+                ],
+            ],
+        ];
+
+        // Even if a profile is manually edited to say "direct", the workflow
+        // evidence remains authoritative until the developer removes it.
+        $profile['models'][ProjectProduct::class]['generation_mode'] = 'direct';
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('workflow analysis marks this model as observer-derived');
+
+        app(ProfileManager::class)->validate($profile);
+    }
+
     public function test_it_rejects_models_outside_the_discovered_allowlist(): void
     {
         $recommendation = $this->validRecommendation();

@@ -264,6 +264,10 @@ Review the counts before generating. Set `enabled => false` or `count => 0` to s
 
 ## 8. Boundaries and safety
 
+The profile configurator now performs a limited static scan of conventional Laravel observer registrations and direct Eloquent model write calls. This helps identify records that are created or updated as side effects, and reports non-factory models reached through aggregate hasOne/hasMany relationships. It never invokes those observers or executes the application's services during discovery. This scan is evidence for safer profile selection, not a complete reconstruction of every business workflow.
+
+Dynamic observer registration, custom event/listener chains, queued jobs, and indirect service side effects may not be recognizable statically. Keep those operations in an explicit DemoDataWorkflow. A discovered aggregate child without a Factory also remains a reported child; the package will not guess how to populate its business-specific fields or associations.
+
 The package intentionally does not:
 
 - Guess which controller, service, or builder should be executed.

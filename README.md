@@ -2,7 +2,7 @@
 
 Generate realistic, fictitious demo records for an existing Laravel application with Google Gemini and Laravel factories.
 
-The package inspects the application's existing Eloquent models, database schema, Laravel Factory definitions, and relationships. Gemini interprets that structure and creates a ready-to-review demo-data profile. You do not need to copy database fields, define field types, or manually configure ordinary relationships.
+The package inspects the application's existing Eloquent models, database schema, Laravel Factory definitions, and relationships. It also statically discovers registered Eloquent observers, the model writes they perform, and aggregate children without Factories. Gemini interprets this structure and creates a ready-to-review demo-data profile. You do not need to copy database fields, define field types, or manually configure ordinary relationships.
 
 > **Status:** Beta / initial development. Review the safety notes and limitations before using this package with important data.
 
@@ -59,8 +59,9 @@ For the complete first-use instructions, see the **[First-time setup guide](docs
 ## How it works
 
 - **Laravel describes the structure.** The package discovers existing Eloquent models, database tables, safe column metadata, Factory attributes, and relationships.
-- **Gemini configures the profile.** It infers the project context, chooses useful models, recommends counts, and selects valid relationships.
-- **The package validates the response.** Unknown models, duplicate or missing model entries, invalid counts, unknown relationships, and relationships to disabled models are rejected before a profile is written.
+- **The workflow scanner maps the lifecycle.** It detects registered Eloquent observers, their lifecycle methods and direct model write operations, plus aggregate child models discovered through relationships. It reads source files but never executes application code.
+- **Gemini configures the profile.** It infers the project context, chooses useful direct-generation models, recommends counts, and selects valid relationships using the workflow map.
+- **The package validates the response.** Unknown models, duplicate or missing model entries, invalid counts, unknown relationships, and relationships to disabled models are rejected before a profile is written. Models identified as observer-derived are forcibly disabled for direct generation, even if Gemini recommends them.
 - **Gemini generates fictitious values.** For each selected model, it interprets eligible attributes from the existing Factory definition and database metadata.
 - **Laravel persists the data.** Generated attributes override Factory defaults through Laravel's normal Factory lifecycle, so callbacks, Eloquent events, observers, casts, and mutators run normally.
 - **Runs are tracked.** Generated records and pivot relationships can be reviewed and cleaned up by run ID.
@@ -114,7 +115,8 @@ Gemini free-tier availability and quotas depend on Google's current account, pro
 ## Limitations
 
 - Every enabled model needs a working Laravel Factory. Models without one are reported and excluded rather than receiving generated executable PHP.
-- Model names and schema metadata cannot describe every business rule. Checkout, accounting, stock reservation, and services that update existing records may need an explicit application-owned workflow.
+- Static workflow discovery recognizes conventional observer registration and direct Eloquent model write calls. It cannot infer every dynamically registered observer, event listener, queued operation, or indirect service side effect. Those cases need an explicit application-owned workflow.
+- A model without a Factory can still be an aggregate child. The package reports that relationship but does not invent how to persist the child; use an application-owned workflow or provide a suitable Factory.
 - The package does not generate or execute arbitrary PHP services, Factories, or workflows.
 - One run currently supports models on the same database connection.
 - Circular required relationships need application-specific handling.

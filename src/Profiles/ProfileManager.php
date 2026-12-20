@@ -38,7 +38,20 @@ class ProfileManager
             $factory = $metadata['factory'] ?? [];
 
             if (! (bool) ($factory['available'] ?? false)) {
-                $withoutFactory[$class] = (string) ($factory['error'] ?? 'No usable Laravel factory was discovered.');
+                $reason = (string) ($factory['error'] ?? 'No usable Laravel factory was discovered.');
+                $aggregateParents = $discovery['workflow']['aggregate_children'][$class]['parents'] ?? [];
+
+                if (is_array($aggregateParents) && $aggregateParents !== []) {
+                    $parentNames = array_map(
+                        static fn (array $parent): string => class_basename((string) ($parent['model'] ?? 'Unknown')).'::'.(string) ($parent['relationship'] ?? 'relationship'),
+                        $aggregateParents,
+                    );
+
+                    $reason .= ' Discovered as an aggregate child via '.implode(', ', $parentNames)
+                        .'. It is not an independent generation target; use an application-owned workflow or provide a suitable Factory to persist it.';
+                }
+
+                $withoutFactory[$class] = $reason;
                 continue;
             }
 
@@ -159,6 +172,24 @@ class ProfileManager
             if (! is_bool($enabled)) {
                 $errors[] = "{$class}: enabled must be a boolean.";
                 $enabled = false;
+            }
+
+            $generationMode = $settings['generation_mode'] ?? 'direct';
+            if (! is_string($generationMode) || ! in_array($generationMode, ['direct', 'derived'], true)) {
+                $errors[] = "{$class}: generation_mode must be direct or derived.";
+                $generationMode = 'direct';
+            }
+
+            $derivedEvidence = $profile['workflow_analysis']['derived_models'][$class] ?? null;
+            $isDiscoveredAsDerived = is_array($derivedEvidence);
+
+            if ($isDiscoveredAsDerived
+                && ($generationMode !== 'derived' || $enabled || $count !== 0)) {
+                $errors[] = "{$class}: workflow analysis marks this model as observer-derived; it must remain generation_mode=derived, enabled=false, and count=0.";
+            }
+
+            if ($generationMode !== 'direct' && ($enabled || $count !== 0)) {
+                $errors[] = "{$class}: {$generationMode} models must have enabled=false and count=0; they cannot be generated directly.";
             }
 
             if (! $enabled || ! is_int($count) || $count === 0) {
