@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData;
 
 use Aguiar\LaravelAiDemoData\Console\Commands\ClearRunCommand;
+use Aguiar\LaravelAiDemoData\Console\Commands\ConfigureCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\DiscoverCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\GenerateCommand;
 use Aguiar\LaravelAiDemoData\Console\Commands\InstallCommand;
@@ -17,6 +18,7 @@ use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
+use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
 use Aguiar\LaravelAiDemoData\Providers\Faker\FakerProvider;
 use Aguiar\LaravelAiDemoData\Providers\Gemini\GeminiProvider;
@@ -38,6 +40,7 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(AiProviderResolver::class);
         $this->app->singleton(ModelDiscovery::class);
         $this->app->singleton(ProfileManager::class);
+        $this->app->singleton(ProjectProfileAnalyzer::class);
         $this->app->singleton(DataGenerationService::class);
         $this->app->singleton(DemoDataPersister::class);
         $this->app->singleton(DemoDataCleanupService::class);
@@ -67,6 +70,7 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
                 InstallCommand::class,
                 TestConnectionCommand::class,
                 DiscoverCommand::class,
+                ConfigureCommand::class,
                 ValidateProfileCommand::class,
                 GenerateCommand::class,
                 ListRunsCommand::class,
