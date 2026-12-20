@@ -202,17 +202,32 @@ class ProfileManager
             }
 
             $generationMode = $settings['generation_mode'] ?? 'direct';
-            if (! is_string($generationMode) || ! in_array($generationMode, ['direct', 'derived'], true)) {
-                $errors[] = "{$class}: generation_mode must be direct or derived.";
+            if (! is_string($generationMode) || ! in_array($generationMode, ['direct', 'derived', 'aggregate_child'], true)) {
+                $errors[] = "{$class}: generation_mode must be direct, derived, or aggregate_child.";
                 $generationMode = 'direct';
             }
 
             $derivedEvidence = $profile['workflow_analysis']['derived_models'][$class] ?? null;
             $isDiscoveredAsDerived = is_array($derivedEvidence);
+            $aggregateEvidence = $profile['workflow_analysis']['aggregate_children'][$class] ?? null;
+            $isDiscoveredAsAggregateChild = is_array($aggregateEvidence);
 
             if ($isDiscoveredAsDerived
                 && ($generationMode !== 'derived' || $enabled || $count !== 0)) {
                 $errors[] = "{$class}: workflow analysis marks this model as observer-derived; it must remain generation_mode=derived, enabled=false, and count=0.";
+            }
+
+            if ($isDiscoveredAsAggregateChild
+                && ($generationMode !== 'aggregate_child' || $enabled || $count !== 0)) {
+                $errors[] = "{$class}: workflow analysis marks this model as an aggregate child; it must remain generation_mode=aggregate_child, enabled=false, and count=0.";
+            }
+
+            if ($generationMode === 'derived' && ! $isDiscoveredAsDerived) {
+                $errors[] = "{$class}: generation_mode=derived requires matching observer-derived workflow evidence.";
+            }
+
+            if ($generationMode === 'aggregate_child' && ! $isDiscoveredAsAggregateChild) {
+                $errors[] = "{$class}: generation_mode=aggregate_child requires matching aggregate relationship evidence.";
             }
 
             if ($generationMode !== 'direct' && ($enabled || $count !== 0)) {
