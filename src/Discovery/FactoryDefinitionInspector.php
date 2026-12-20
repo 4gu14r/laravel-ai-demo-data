@@ -181,6 +181,37 @@ class FactoryDefinitionInspector
                 ];
             }
 
+            // Validate literal factory defaults against every discovered database
+            // and application restriction. Excluding a field from AI generation
+            // does not make an invalid Factory default safe to persist.
+            foreach ($definition as $name => $sample) {
+                $rules = is_string($name) ? ($fieldRules[$name] ?? null) : null;
+
+                if (! is_array($rules)) {
+                    continue;
+                }
+
+                $sampleValue = $sample instanceof BackedEnum ? $sample->value : $sample;
+
+                if (! is_scalar($sampleValue)) {
+                    continue;
+                }
+
+                $allowedValues = $rules['allowed_values'] ?? null;
+                if (is_array($allowedValues) && ! in_array($sampleValue, $allowedValues, true)) {
+                    throw new InvalidArgumentException(
+                        "Factory default for {$modelClass}.{$name} is outside the discovered database, model enum, or Factory values.",
+                    );
+                }
+
+                $maximumLength = $rules['max_length'] ?? null;
+                if (is_string($sampleValue) && is_int($maximumLength) && mb_strlen($sampleValue) > $maximumLength) {
+                    throw new InvalidArgumentException(
+                        "Factory default for {$modelClass}.{$name} exceeds the database maximum length of {$maximumLength} characters.",
+                    );
+                }
+            }
+
             $attributes = [];
             $skipped = [];
 
