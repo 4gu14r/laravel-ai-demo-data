@@ -78,7 +78,7 @@ class DomainScenarioPlanner
             'required' => ['scenario_name', 'goal', 'steps'],
         ];
 
-        $safeOperations = array_map(static fn (array $operation): array => [
+        $safeOperations = array_map(fn (array $operation): array => [
             'name' => $operation['name'],
             'purpose' => $operation['purpose'],
             'entrypoint' => $operation['entrypoint'],
