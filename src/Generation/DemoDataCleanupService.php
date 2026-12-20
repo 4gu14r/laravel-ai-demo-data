@@ -111,7 +111,6 @@ class DemoDataCleanupService
         return $run->fresh(['items', 'relations']);
     }
 
-
     /**
      * Restore changed columns on pre-existing rows before removing run-created
      * records. Values are written through the query builder to avoid triggering
