@@ -18,6 +18,7 @@ use App\Models\SalesOrderItem;
 use App\Models\Venue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -312,9 +313,12 @@ class DomainWorkflowIntegrationTest extends TestCase
 
     private function configureAndDryRun(): void
     {
-        $this->artisan('demo-data:configure', ['--force' => true])
-            ->assertSuccessful()
-            ->expectsOutputToContain('Source-grounded business operations identified:');
+        $exitCode = Artisan::call('demo-data:configure', ['--force' => true]);
+        $output = Artisan::output();
+
+        $this->assertSame(0, $exitCode, "demo-data:configure failed:
+".$output);
+        $this->assertStringContainsString('Source-grounded business operations identified:', $output);
 
         $this->artisan('demo-data:validate-profile')->assertSuccessful();
 
