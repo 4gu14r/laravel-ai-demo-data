@@ -218,4 +218,74 @@ class PackageConsumerIntegrationTest extends TestCase
         $this->assertSame(0, Product::query()->count());
         $this->assertDatabaseHas('categories', ['id' => $originalCategory->getKey()]);
     }
+
+    public function test_dry_run_rejects_an_invalid_enum_value_without_writing_to_the_database(): void
+    {
+        config()->set('demo-data.gemini.api_key', 'consumer-test-key');
+        config()->set('demo-data.generation.cache', false);
+
+        $this->artisan('demo-data:install', ['--no-interaction' => true])
+            ->assertSuccessful();
+
+        $profile = [
+            'name' => 'consumer-invalid-enum-dry-run',
+            'context' => 'A fictitious retail catalog.',
+            'models' => [
+                Product::class => [
+                    'count' => 1,
+                    'context' => 'A fictitious retail product.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+            ],
+        ];
+
+        file_put_contents(
+            base_path(config('demo-data.profile_path', 'config/demo-data-profile.php')),
+            "<?php\n\ndeclare(strict_types=1);\n\nreturn ".var_export($profile, true).";\n",
+        );
+
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $record = [];
+
+            foreach ($properties as $name => $definition) {
+                if ($name === 'direction') {
+                    // Simulate a provider that ignores the structured enum schema.
+                    $record[$name] = 'saida';
+                    continue;
+                }
+
+                if (is_array($definition['enum'] ?? null) && $definition['enum'] !== []) {
+                    $record[$name] = $definition['enum'][0];
+                    continue;
+                }
+
+                $record[$name] = match ($definition['type'] ?? 'STRING') {
+                    'INTEGER' => 1,
+                    'NUMBER' => 1.25,
+                    'BOOLEAN' => true,
+                    default => 'Fictitious demo product',
+                };
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => [$record]], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $this->artisan('demo-data:generate', ['--dry-run' => true])
+            ->assertExitCode(1)
+            ->expectsOutputToContain("outside the allowed values for 'direction'");
+
+        $this->assertSame(0, Product::query()->count(), 'An invalid dry run must not write any product.');
+    }
 }
