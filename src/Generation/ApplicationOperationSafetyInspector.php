@@ -105,7 +105,7 @@ class ApplicationOperationSafetyInspector
 
         if (($methodMetadata['visibility'] ?? null) !== 'public'
             || (bool) ($methodMetadata['static'] ?? false)
-            || str_starts_with($method, '__')) {
+            || (str_starts_with($method, '__') && $method !== '__invoke')) {
             throw new InvalidArgumentException("Domain operation {$operation['name']} must use a public, non-static application method.");
         }
 
