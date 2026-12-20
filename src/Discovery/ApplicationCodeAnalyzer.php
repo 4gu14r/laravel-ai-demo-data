@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\File;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
@@ -191,10 +192,11 @@ class ApplicationCodeAnalyzer
             }
 
             $calls = [];
+            $callTypes = $parameterTypes + $this->assignedVariableTypes($statement);
             if ($statement->stmts !== null) {
                 foreach ([StaticCall::class, MethodCall::class, New_::class, FuncCall::class] as $callType) {
                     foreach ($finder->findInstanceOf($statement->stmts, $callType) as $callNode) {
-                        $call = $this->describeCall($callNode, $className, $parameterTypes, $propertyTypes);
+                        $call = $this->describeCall($callNode, $className, $callTypes, $propertyTypes);
                         if ($call !== null) {
                             $calls[] = $call;
                         }
@@ -271,6 +273,45 @@ class ApplicationCodeAnalyzer
             'dependencies' => $dependencyList,
             'methods' => $methods,
         ];
+    }
+
+    /**
+     * Infer simple local variables assigned directly from \`new Class\` or
+     * \`Class::factory/query/create/firstOrCreate\` expressions.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private function assignedVariableTypes(ClassMethod $method): array
+    {
+        if ($method->stmts === null) {
+            return [];
+        }
+
+        $types = [];
+        $finder = new NodeFinder();
+
+        foreach ($finder->findInstanceOf($method->stmts, Assign::class) as $assignment) {
+            if (! $assignment->var instanceof Node\Expr\Variable
+                || ! is_string($assignment->var->name)) {
+                continue;
+            }
+
+            $class = null;
+            if ($assignment->expr instanceof New_) {
+                $class = $this->nameToString($assignment->expr->class);
+            } elseif ($assignment->expr instanceof StaticCall) {
+                $class = $this->nameToString($assignment->expr->class);
+            } elseif ($assignment->expr instanceof Node\Expr\MethodCall
+                && $assignment->expr->var instanceof StaticCall) {
+                $class = $this->nameToString($assignment->expr->var->class);
+            }
+
+            if (is_string($class) && $class !== '' && ! in_array(strtolower($class), ['self', 'static', 'parent'], true)) {
+                $types[$assignment->var->name] = [$class];
+            }
+        }
+
+        return $types;
     }
 
     /**
@@ -430,11 +471,180 @@ class ApplicationCodeAnalyzer
     private function receiverDescription(Node $receiver): string
     {
         if ($receiver instanceof Node\Expr\Variable) {
-            return is_string($receiver->name) ? '$'.$receiver->name : 'dynamic variable';
+            return is_string($receiver->name) ? '
+
+    private function resolvedClassLikeName(ClassLike $class, string $namespace): ?string
+    {
+        $name = $class->getAttribute('namespacedName');
+
+        if ($name instanceof Name) {
+            return $name->toString();
+        }
+
+        if (is_string($name) && $name !== '') {
+            return ltrim($name, '\\');
+        }
+
+        if (! property_exists($class, 'name') || $class->name === null) {
+            return null;
+        }
+
+        return trim($namespace.'\\'.$class->name->toString(), '\\');
+    }
+
+    private function namespaceForLine(array $nodes, int $line): string
+    {
+        foreach ($nodes as $node) {
+            if ($node instanceof Node\Stmt\Namespace_
+                && $line >= $node->getStartLine()
+                && $line <= $node->getEndLine()) {
+                return $node->name?->toString() ?? '';
+            }
+        }
+
+        return '';
+    }
+
+    private function nameToString(?Node $node): ?string
+    {
+        if ($node instanceof Name) {
+            $resolved = $node->getAttribute('resolvedName');
+            $name = $resolved instanceof Name ? $resolved->toString() : $node->toString();
+
+            return in_array(strtolower($name), ['self', 'static', 'parent'], true)
+                ? strtolower($name)
+                : ltrim($name, '\\');
+        }
+
+        return null;
+    }
+
+    private function classTypes(?Node $type): array
+    {
+        if ($type === null) {
+            return [];
+        }
+
+        if ($type instanceof Node\NullableType) {
+            return $this->classTypes($type->type);
+        }
+
+        if ($type instanceof Node\UnionType || $type instanceof Node\IntersectionType) {
+            $types = [];
+            foreach ($type->types as $part) {
+                $types = array_merge($types, $this->classTypes($part));
+            }
+
+            return array_values(array_unique($types));
+        }
+
+        if ($type instanceof Name) {
+            $name = $this->nameToString($type);
+            return $name !== null && ! in_array(strtolower($name), ['self', 'static', 'parent'], true) ? [$name] : [];
+        }
+
+        return [];
+    }
+
+    private function typeToString(?Node $type): ?string
+    {
+        if ($type === null) {
+            return null;
+        }
+
+        if ($type instanceof Node\NullableType) {
+            return '?'.$this->typeToString($type->type);
+        }
+
+        if ($type instanceof Node\UnionType || $type instanceof Node\IntersectionType) {
+            $separator = $type instanceof Node\UnionType ? '|' : '&';
+
+            return implode($separator, array_filter(array_map(fn (Node $part): ?string => $this->typeToString($part), $type->types)));
+        }
+
+        if ($type instanceof Name) {
+            return $this->nameToString($type);
+        }
+
+        if ($type instanceof Node\Identifier) {
+            return $type->toString();
+        }
+
+        return null;
+    }
+
+    private function sourceFiles(string $root): array
+    {
+        $files = [];
+
+        foreach (self::SOURCE_DIRECTORIES as $directory) {
+            $path = $root.DIRECTORY_SEPARATOR.$directory;
+            if (! is_dir($path)) {
+                continue;
+            }
+
+            foreach (File::allFiles($path) as $file) {
+                if (strtolower($file->getExtension()) === 'php') {
+                    $files[] = $file->getPathname();
+                }
+            }
+        }
+
+        $files = array_values(array_unique($files));
+        sort($files);
+
+        return $files;
+    }
+
+    private function relativePath(string $root, string $file): string
+    {
+        return ltrim(str_replace($root, '', $file), DIRECTORY_SEPARATOR);
+    }
+
+    private function warning(string $root, string $file, string $message, ?int $line = null): string
+    {
+        $location = $this->relativePath($root, $file).($line !== null ? ':'.$line : '');
+
+        return $location.': '.$message;
+    }
+
+    private function normalizeEdges(array $edges): array
+    {
+        $unique = [];
+        foreach ($edges as $edge) {
+            $key = json_encode($edge, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $unique[$key] = $edge;
+        }
+
+        $edges = array_values($unique);
+        usort($edges, static fn (array $a, array $b): int => [
+            (string) ($a['from'] ?? ''),
+            (string) ($a['to'] ?? ''),
+            (string) ($a['kind'] ?? ''),
+            (int) ($a['line'] ?? 0),
+        ] <=> [
+            (string) ($b['from'] ?? ''),
+            (string) ($b['to'] ?? ''),
+            (string) ($b['kind'] ?? ''),
+            (int) ($b['line'] ?? 0),
+        ]);
+
+        return $edges;
+    }
+}
+.$receiver->name : 'dynamic variable';
         }
 
         if ($receiver instanceof PropertyFetch && $receiver->var instanceof Node\Expr\Variable && $receiver->var->name === 'this' && $receiver->name instanceof Node\Identifier) {
             return '$this->'.$receiver->name->toString();
+        }
+
+        if ($receiver instanceof MethodCall && $receiver->name instanceof Node\Identifier) {
+            return $this->receiverDescription($receiver->var).'->'.$receiver->name->toString().'()';
+        }
+
+        if ($receiver instanceof StaticCall && $receiver->name instanceof Node\Identifier) {
+            return (string) $this->nameToString($receiver->class).'::'.$receiver->name->toString().'()';
         }
 
         return $receiver::class;
