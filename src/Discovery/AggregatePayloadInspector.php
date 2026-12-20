@@ -291,7 +291,7 @@ class AggregatePayloadInspector
                 && in_array($unitPrice['type'] ?? null, ['integer', 'number'], true)) {
                 foreach (($parentFactory['attributes'] ?? []) as $field => $definition) {
                     if (! is_string($field)
-                        || ! in_array(strtolower($field), ['subtotal', 'sub_total', 'total', 'grand_total', 'total_amount'], true)
+                        || ! in_array(strtolower($field), ['subtotal', 'sub_total'], true)
                         || ! in_array($definition['type'] ?? null, ['integer', 'number'], true)) {
                         continue;
                     }
