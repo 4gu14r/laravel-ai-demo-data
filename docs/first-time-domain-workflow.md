@@ -76,6 +76,9 @@ The command:
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
 ### What is sent to Gemini
+Finite allowed values discovered from database CHECK constraints and native enum columns are included in the structured schema. Gemini must choose from those values; its response is checked again before persistence. The same limits are intersected with any PHP backed-enum cast or explicit Factory field constraints.
+
+
 
 The analysis request contains structural metadata such as model class names, table names, safe column names and types, Factory class names, safe Factory attribute names and types, and discovered relationship names and targets.
 
