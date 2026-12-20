@@ -99,7 +99,7 @@ When a field has a finite allowed-value list, those values are sent to Gemini as
 
 Finite maximum lengths from bounded character columns (`CHAR`, `VARCHAR`, `NCHAR`, and `NVARCHAR`) are included in the generation instructions and validated again in PHP. Generated and fixed strings that exceed the database limit are rejected before persistence.
 
-Only standalone finite lists are converted into enums. Composite or logical CHECK expressions (including `AND`/`OR` rules and multi-column checks), ranges, and dynamically computed Factory value sets are not guessed. Keep constraints that cannot be represented as a finite list in the Factory's `ProvidesDemoDataFieldConstraints` contract or an application-owned workflow. Database constraints remain the final source of truth.
+Only standalone finite lists are converted into enums. Composite or logical CHECK expressions (including `AND`/`OR` rules and multi-column checks), ranges, and dynamically computed Factory value sets are not guessed. Convention-based model-field enum discovery applies only when a matching backed-enum class follows the documented model/field naming pattern; ambiguous or unrelated enums are not guessed. Keep other constraints in the Factory's `ProvidesDemoDataFieldConstraints` contract or an application-owned workflow. Database constraints remain the final source of truth.
 
 
 
