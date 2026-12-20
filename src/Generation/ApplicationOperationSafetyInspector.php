@@ -29,21 +29,6 @@ class ApplicationOperationSafetyInspector
         'putfile', 'putfileas', 'attach', 'sync', 'syncwithoutdetaching', 'detach',
     ];
 
-    private const SAFE_MODEL_STATIC_METHODS = [
-        'query', 'newquery', 'newquerywithoutscopes', 'with', 'withcount',
-        'where', 'orwhere', 'wherein', 'wherehas', 'orderby', 'orderbydesc',
-        'find', 'findorfail', 'first', 'firstorfail', 'firstwhere',
-        'create', 'createmany', 'firstorcreate', 'updateorcreate',
-    ];
-
-    private const SAFE_MODEL_INSTANCE_METHODS = [
-        'save', 'update', 'fill', 'refresh', 'fresh', 'load', 'loadmissing',
-        'setattribute', 'getattribute', 'getkey', 'getkeyname', 'gettable',
-        'getconnection', 'getconnectionname', 'getmorphclass', 'relationloaded',
-        'unsetrelation', 'setrelation', 'touch', 'increment', 'decrement',
-        'hasone', 'hasmany', 'belongsto', 'belongstomany', 'morphone', 'morphmany', 'morphto',
-    ];
-
     /**
      * Query-builder writes are not accepted through a model's magic proxy.
      * Use explicit model persistence APIs so observer effects can be inspected.
@@ -671,12 +656,10 @@ class ApplicationOperationSafetyInspector
             return true;
         }
 
-        // These are Eloquent's dynamic query-builder proxies. They do not exist
-        // as concrete methods on Model, so reflection cannot resolve them on the
-        // model class itself. Keep this small compatibility fallback for calls
-        // forwarded by Model::__call() / Model::__callStatic().
-        return in_array($method, self::SAFE_MODEL_STATIC_METHODS, true)
-            || in_array($method, self::SAFE_MODEL_INSTANCE_METHODS, true);
+        // Unknown dynamic methods (including application local scopes) are
+        // not guessed. Only concrete methods whose source belongs to Laravel's
+        // Eloquent or query-builder implementation are trusted.
+        return false;
     }
 
     private function isFrameworkEloquentMethod(string $modelClass, string $method): bool
