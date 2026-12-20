@@ -425,7 +425,7 @@ class DomainWorkflowIntegrationTest extends TestCase
         return $record;
     }
 
-    private function geminiResponse(array $data): \Illuminate\Http\Client\Response
+    private function geminiResponse(array $data)
     {
         return Http::response([
             'modelVersion' => 'gemini-consumer-test',
