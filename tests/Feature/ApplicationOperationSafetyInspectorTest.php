@@ -6,6 +6,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use InvalidArgumentException;
 
 class ApplicationOperationSafetyInspectorTest extends TestCase
@@ -35,6 +36,45 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
             ]),
             $this->sourceEvidence(),
             ['App\\Models\\Product' => []],
+        );
+
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_resolves_framework_owned_inherited_eloquent_methods_without_a_per_method_allowlist(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [
+                            [
+                                'to' => DemoProduct::class.'::all',
+                                'method' => 'all',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                            ],
+                            [
+                                'to' => DemoProduct::class.'::firstOrCreate',
+                                'method' => 'firstOrCreate',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoProduct::class => []],
         );
 
         $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
