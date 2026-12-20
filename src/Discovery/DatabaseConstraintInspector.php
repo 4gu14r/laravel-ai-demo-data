@@ -350,7 +350,7 @@ class DatabaseConstraintInspector
         $arrayExpression = $this->stripOuterParentheses($match[1]);
 
         if (preg_match(
-            '/^\s*\(?\s*ARRAY\s*\[(.*)\]\s*\)?'.$cast.'\s*$/is',
+            '/^\s*\(?\s*ARRAY\s*\[([^\]]*)\]\s*\)?'.$cast.'\s*$/is',
             $arrayExpression,
             $arrayMatch,
         ) !== 1) {
