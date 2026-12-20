@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCustomMethodProduct;
 use InvalidArgumentException;
 
 class ApplicationOperationSafetyInspectorTest extends TestCase
@@ -84,6 +85,38 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         );
 
         $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_does_not_trust_an_application_defined_method_just_because_it_uses_an_eloquent_name(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => DemoCustomMethodProduct::class.'::firstOrCreate',
+                            'method' => 'firstOrCreate',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('unverified dependency');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [DemoCustomMethodProduct::class => []],
+        );
     }
 
     public function test_it_allows_the_verified_laravel_redirect_helper_chain(): void
