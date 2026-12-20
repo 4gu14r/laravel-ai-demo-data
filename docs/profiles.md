@@ -95,9 +95,9 @@ The profile also stores a workflow_analysis summary containing observer registra
 
 Before asking Gemini to generate field values, the package inspects finite allowed-value restrictions exposed by the active database schema. It supports recognizable CHECK constraints on PostgreSQL, SQLite, MySQL/MariaDB, and SQL Server, plus native enum columns on PostgreSQL and MySQL/MariaDB.
 
-When a field has a finite allowed-value list, those values are sent to Gemini as a strict structured-output enum and are validated again in PHP before any records can be persisted. The package intersects database restrictions with PHP backed-enum casts and optional Factory `ProvidesDemoDataFieldConstraints` values. If these sources contradict one another, generation stops with a clear validation error rather than guessing.
+When a field has a finite allowed-value list, those values are sent to Gemini as a strict structured-output enum and are validated again in PHP before any records can be persisted. The package intersects database restrictions with PHP backed-enum casts, statically recognized Factory expressions such as `fake()->randomElement(Enum::cases())` and `fake()->randomElement(Enum::selectableValues())`, and optional Factory `ProvidesDemoDataFieldConstraints` values. The enum methods are inspected from their literal source; arbitrary methods are not executed to discover their return values. If these sources contradict one another, generation stops with a clear validation error rather than guessing.
 
-Non-finite CHECK expressions (for example, ranges or complex multi-column rules) are not converted into enums. Keep domain rules that cannot be represented as a finite database constraint in the Factory's `ProvidesDemoDataFieldConstraints` contract or an application-owned workflow. Database constraints remain the final source of truth.
+Only standalone finite lists are converted into enums. Composite or logical CHECK expressions (including `AND`/`OR` rules and multi-column checks), ranges, and dynamically computed Factory value sets are not guessed. Keep constraints that cannot be represented as a finite list in the Factory's `ProvidesDemoDataFieldConstraints` contract or an application-owned workflow. Database constraints remain the final source of truth.
 
 
 
