@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Fixtures\AIProject;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ProjectCategory extends Model
 {
@@ -16,6 +17,11 @@ class ProjectCategory extends Model
     protected $table = 'ai_project_categories';
     public $timestamps = false;
     protected $guarded = [];
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_id');
+    }
 
     protected static function newFactory(): Factory
     {
