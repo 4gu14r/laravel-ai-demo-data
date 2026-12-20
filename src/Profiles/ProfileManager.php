@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Aguiar\LaravelAiDemoData\Profiles;
 
-use Aguiar\LaravelAiDemoData\Contracts\DemoDataWorkflow;
+use Aguiar\LaravelAiDemoData\Support\DemoDataWorkflowInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -35,6 +35,7 @@ class ProfileManager
         $withoutFactory = [];
         $workflow = is_array($discovery['workflow'] ?? null) ? $discovery['workflow'] : [];
         $derivedModels = is_array($workflow['derived_models'] ?? null) ? $workflow['derived_models'] : [];
+        $aggregateChildren = is_array($workflow['aggregate_children'] ?? null) ? $workflow['aggregate_children'] : [];
 
         foreach (($discovery['models'] ?? []) as $class => $metadata) {
             $factory = $metadata['factory'] ?? [];
@@ -58,16 +59,19 @@ class ProfileManager
             }
 
             $derivedEvidence = $derivedModels[$class] ?? null;
+            $aggregateEvidence = $aggregateChildren[$class] ?? null;
             $isDerived = is_array($derivedEvidence);
+            $isAggregateChild = is_array($aggregateEvidence);
+            $isDirectTarget = ! $isDerived && ! $isAggregateChild;
             $excludedFields = array_values(array_unique(array_merge(
                 array_keys($metadata['excluded_fields'] ?? []),
                 array_keys($factory['skipped_attributes'] ?? []),
             )));
 
             $models[$class] = [
-                'enabled' => ! $isDerived,
-                'count' => $isDerived ? 0 : 1,
-                'generation_mode' => $isDerived ? 'derived' : 'direct',
+                'enabled' => $isDirectTarget,
+                'count' => $isDirectTarget ? 1 : 0,
+                'generation_mode' => $isDerived ? 'derived' : ($isAggregateChild ? 'aggregate_child' : 'direct'),
                 'context' => '',
                 'fixed' => [],
                 'field_instructions' => [],
@@ -81,6 +85,10 @@ class ProfileManager
                 ...($isDerived ? [
                     'derived_from' => $derivedEvidence['sources'] ?? [],
                     'generation_reason' => $derivedEvidence['reason'] ?? 'This model is written by an application observer and must not be generated independently.',
+                ] : []),
+                ...($isAggregateChild ? [
+                    'aggregate_parents' => $aggregateEvidence['parents'] ?? [],
+                    'generation_reason' => $aggregateEvidence['reason'] ?? 'This model is owned by a parent aggregate and must not be generated independently.',
                 ] : []),
             ];
         }
@@ -194,17 +202,32 @@ class ProfileManager
             }
 
             $generationMode = $settings['generation_mode'] ?? 'direct';
-            if (! is_string($generationMode) || ! in_array($generationMode, ['direct', 'derived'], true)) {
-                $errors[] = "{$class}: generation_mode must be direct or derived.";
+            if (! is_string($generationMode) || ! in_array($generationMode, ['direct', 'derived', 'aggregate_child'], true)) {
+                $errors[] = "{$class}: generation_mode must be direct, derived, or aggregate_child.";
                 $generationMode = 'direct';
             }
 
             $derivedEvidence = $profile['workflow_analysis']['derived_models'][$class] ?? null;
             $isDiscoveredAsDerived = is_array($derivedEvidence);
+            $aggregateEvidence = $profile['workflow_analysis']['aggregate_children'][$class] ?? null;
+            $isDiscoveredAsAggregateChild = is_array($aggregateEvidence);
 
             if ($isDiscoveredAsDerived
                 && ($generationMode !== 'derived' || $enabled || $count !== 0)) {
                 $errors[] = "{$class}: workflow analysis marks this model as observer-derived; it must remain generation_mode=derived, enabled=false, and count=0.";
+            }
+
+            if ($isDiscoveredAsAggregateChild
+                && ($generationMode !== 'aggregate_child' || $enabled || $count !== 0)) {
+                $errors[] = "{$class}: workflow analysis marks this model as an aggregate child; it must remain generation_mode=aggregate_child, enabled=false, and count=0.";
+            }
+
+            if ($generationMode === 'derived' && ! $isDiscoveredAsDerived) {
+                $errors[] = "{$class}: generation_mode=derived requires matching observer-derived workflow evidence.";
+            }
+
+            if ($generationMode === 'aggregate_child' && ! $isDiscoveredAsAggregateChild) {
+                $errors[] = "{$class}: generation_mode=aggregate_child requires matching aggregate relationship evidence.";
             }
 
             if ($generationMode !== 'direct' && ($enabled || $count !== 0)) {
@@ -224,11 +247,8 @@ class ProfileManager
             }
 
             $workflowClass = $settings['workflow'] ?? ($factory['workflow_class'] ?? null);
-            if ($workflowClass !== null
-                && (! is_string($workflowClass)
-                    || ! class_exists($workflowClass)
-                    || ! is_subclass_of($workflowClass, DemoDataWorkflow::class))) {
-                $errors[] = "{$class}: workflow must be a class that implements ".DemoDataWorkflow::class.".";
+            if ($workflowClass !== null && ! DemoDataWorkflowInspector::supports($workflowClass)) {
+                $errors[] = "{$class}: workflow must be instantiable and expose public persist(array, context) and cleanup(context) methods, or implement the package workflow contract.";
             }
 
             if (($factory['payload_schema'] ?? []) !== [] && $workflowClass === null) {
