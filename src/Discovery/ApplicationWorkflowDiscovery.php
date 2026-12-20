@@ -238,7 +238,25 @@ class ApplicationWorkflowDiscovery
 
                 if (! is_string($childClass)
                     || ! isset($models[$childClass])
+                    || $childClass === $parentClass
                     || ! in_array($type, ['has_many', 'has_one'], true)) {
+                    continue;
+                }
+
+                $relationshipName = strtolower((string) ($relationship['name'] ?? ''));
+                $relationshipName = trim(preg_replace('/([a-z])([A-Z])/', '$1_$2', $relationshipName) ?? '', '_');
+                $childHasFactory = (bool) ($models[$childClass]['factory']['available'] ?? false);
+                $isLineItemRelationship = preg_match('/(^|_)(items?|lines?|details?|entries|rows?|components?)(_|$)/', $relationshipName) === 1;
+                $parentBasename = class_basename($parentClass);
+                $childBasename = class_basename($childClass);
+                $isConventionalOwnedChild = str_starts_with($childBasename, $parentBasename)
+                    && preg_match('/(item|line|detail|entry|row|component)s?$/i', $childBasename) === 1;
+
+                // A regular has-many association (for example Category::products())
+                // does not by itself make the child an aggregate-owned record.
+                // Factory-backed children are treated as aggregate items only when
+                // the relationship or class naming provides a conventional signal.
+                if ($childHasFactory && ! $isLineItemRelationship && ! $isConventionalOwnedChild) {
                     continue;
                 }
 
