@@ -61,3 +61,32 @@ class DemoMovementFactory extends Factory implements ProvidesDemoDataFieldConstr
         ];
     }
 }
+
+class DemoConstrainedMovement extends Model
+{
+    use HasFactory;
+
+    protected $connection = 'sqlite';
+    protected $table = 'demo_constrained_movements';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoConstrainedMovementFactory::new();
+    }
+}
+
+class DemoConstrainedMovementFactory extends Factory
+{
+    protected $model = DemoConstrainedMovement::class;
+
+    public function definition(): array
+    {
+        return [
+            'reference' => fake()->bothify('MOV-####'),
+            'type' => 'PURCHASE',
+        ];
+    }
+}
+
