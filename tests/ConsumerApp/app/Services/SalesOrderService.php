@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Models\SalesOrder;
 use App\Models\Product;
+use App\Models\SalesOrder;
 
 class SalesOrderService
 {
