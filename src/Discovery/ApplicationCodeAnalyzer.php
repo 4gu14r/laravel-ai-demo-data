@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\File;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\PropertyFetch;
@@ -191,7 +192,7 @@ class ApplicationCodeAnalyzer
 
             $calls = [];
             if ($statement->stmts !== null) {
-                foreach ([StaticCall::class, MethodCall::class, New_::class] as $callType) {
+                foreach ([StaticCall::class, MethodCall::class, New_::class, FuncCall::class] as $callType) {
                     foreach ($finder->findInstanceOf($statement->stmts, $callType) as $callNode) {
                         $call = $this->describeCall($callNode, $className, $parameterTypes, $propertyTypes);
                         if ($call !== null) {
@@ -327,6 +328,25 @@ class ApplicationCodeAnalyzer
         array $parameterTypes,
         array $propertyTypes,
     ): ?array {
+        if ($node instanceof FuncCall) {
+            $function = $this->nameToString($node->name);
+            if ($function === null) {
+                return [
+                    'to' => null,
+                    'kind' => 'function_call',
+                    'line' => $node->getStartLine(),
+                    'confidence' => 'unresolved',
+                ];
+            }
+
+            return [
+                'to' => $function,
+                'kind' => 'function_call',
+                'line' => $node->getStartLine(),
+                'confidence' => 'high',
+            ];
+        }
+
         if ($node instanceof New_) {
             $target = $this->nameToString($node->class);
             if ($target === null) {
