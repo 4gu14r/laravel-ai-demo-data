@@ -242,7 +242,11 @@ class ApplicationOperationSafetyInspector
             }
 
             if (str_starts_with($targetClass, 'App\\')) {
-                if ($this->isModelClass($targetClass, $models) && $this->isSafeModelCall($targetMethod)) {
+                $hasApplicationOverride = isset($symbols[$targetClass]['methods'][$targetMethod]);
+
+                if (! $hasApplicationOverride
+                    && $this->isModelClass($targetClass, $models)
+                    && $this->isSafeModelCall($targetMethod)) {
                     $this->inspectModelObservers($targetClass, $targetMethod, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
                     continue;
