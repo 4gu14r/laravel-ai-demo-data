@@ -69,7 +69,12 @@ class ApplicationWorkflowDiscovery
         $classFiles = [];
 
         foreach ($files as $path) {
-            $source = File::get($path);
+            try {
+                $source = $this->withoutCommentsAndStrings(File::get($path));
+            } catch (\\Throwable) {
+                continue;
+            }
+
             $class = $this->declaredClass($source);
 
             if ($class !== null) {
@@ -380,6 +385,43 @@ class ApplicationWorkflowDiscovery
         }
 
         return trim((string) $namespace.'\\'.$match[1], '\\');
+    }
+
+    /**
+     * Keep PHP structure while removing comments and literal contents.
+     *
+     * This prevents examples or documentation inside comments and strings from
+     * being mistaken for real observer registrations or model write calls.
+     */
+    private function withoutCommentsAndStrings(string $source): string
+    {
+        $filtered = '';
+
+        foreach (token_get_all($source) as $token) {
+            if (! is_array($token)) {
+                $filtered .= $token;
+                continue;
+            }
+
+            [$type, $text] = $token;
+
+            if (in_array($type, [
+                T_COMMENT,
+                T_DOC_COMMENT,
+                T_CONSTANT_ENCAPSED_STRING,
+                T_ENCAPSED_AND_WHITESPACE,
+                T_INLINE_HTML,
+                T_START_HEREDOC,
+                T_END_HEREDOC,
+            ], true)) {
+                $filtered .= str_repeat(' ', strlen($text));
+                continue;
+            }
+
+            $filtered .= $text;
+        }
+
+        return $filtered;
     }
 
     /**
