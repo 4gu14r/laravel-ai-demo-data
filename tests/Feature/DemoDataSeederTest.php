@@ -50,7 +50,10 @@ class DemoDataSeederTest extends TestCase
 
         Http::fake(function (Request $request) {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
-            $count = (int) ($request['generationConfig']['responseSchema']['properties']['records']['maxItems'] ?? 1);
+            $prompt = (string) $request['contents'][0]['parts'][0]['text'];
+            $count = preg_match('/Generate exactly (\\d+) realistic/', $prompt, $matches) === 1
+                ? (int) $matches[1]
+                : 1;
             $records = [];
 
             for ($index = 0; $index < $count; $index++) {

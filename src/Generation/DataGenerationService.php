@@ -246,8 +246,8 @@ class DataGenerationService
             'properties' => [
                 'records' => [
                     'type' => 'ARRAY',
-                    'minItems' => $count,
-                    'maxItems' => $count,
+                    // Exact batch size is validated locally after the response.
+                    // Gemini can reject bounded arrays, especially when nested.
                     'items' => [
                         'type' => 'OBJECT',
                         'properties' => $properties,
@@ -345,21 +345,22 @@ class DataGenerationService
 
             $property['items'] = $this->buildStructuredProperty($items, "{$path}[]");
 
-            foreach (['min_items' => 'minItems', 'max_items' => 'maxItems'] as $source => $target) {
-                if (isset($definition[$source])) {
-                    $limit = $definition[$source];
-                    if (! is_int($limit) || $limit < 0) {
-                        throw new InvalidArgumentException("Array payload '{$path}' {$source} must be a non-negative integer.");
-                    }
-
-                    $property[$target] = $limit;
+            foreach (['min_items', 'max_items'] as $source) {
+                if (isset($definition[$source])
+                    && (! is_int($definition[$source]) || $definition[$source] < 0)) {
+                    throw new InvalidArgumentException("Array payload '{$path}' {$source} must be a non-negative integer.");
                 }
             }
 
-            if (isset($property['minItems'], $property['maxItems'])
-                && $property['minItems'] > $property['maxItems']) {
+            $minimum = $definition['min_items'] ?? null;
+            $maximum = $definition['max_items'] ?? null;
+
+            if (is_int($minimum) && is_int($maximum) && $minimum > $maximum) {
                 throw new InvalidArgumentException("Array payload '{$path}' min_items cannot exceed max_items.");
             }
+
+            // Keep cardinality constraints in the package definition for
+            // validateStructuredValue(), but omit them from Gemini's schema.
         }
 
         return $property;
