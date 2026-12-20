@@ -35,7 +35,7 @@ class GenerateCommand extends Command
             $operations = (array) ($workflowAnalysis['domain_understanding']['operations'] ?? []);
             $storedScenario = $workflowAnalysis['scenario_plan'] ?? null;
             if (is_array($storedScenario) && $operations !== []) {
-                $scenario = $scenarioPlanner->validateStoredPlan($operations, $workflowAnalysis, $storedScenario);
+                $scenario = $scenarioPlanner->validateStoredPlan($operations, $workflowAnalysis, $storedScenario, (array) ($profile['models'] ?? []));
             } else {
                 $scenario = null;
             }
