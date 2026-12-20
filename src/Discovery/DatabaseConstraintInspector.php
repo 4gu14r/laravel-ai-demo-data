@@ -55,8 +55,8 @@ class DatabaseConstraintInspector
         $tableName = (string) array_pop($segments);
         $schema = $segments !== [] ? (string) end($segments) : null;
 
-        $tableName = trim($tableName, "\"[]");
-        $schema = $schema !== null ? trim($schema, "\"[]") : null;
+        $tableName = trim(trim($tableName, "\"[]"), chr(96));
+        $schema = $schema !== null ? trim(trim($schema, "\"[]"), chr(96)) : null;
 
         return [
             $schema !== '' ? $schema : null,
