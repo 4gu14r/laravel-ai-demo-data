@@ -55,6 +55,16 @@ class DomainWorkflowIntegrationTest extends TestCase
 
     public function test_commerce_scenario_executes_a_real_service_creates_factory_free_children_and_tracks_observer_effects(): void
     {
+        $existingCategory = Category::factory()->create(['name' => 'Existing category']);
+        $existingProduct = Product::factory()->create([
+            'category_id' => $existingCategory->getKey(),
+            'name' => 'Existing product for sales',
+        ]);
+        $existingBalance = InventoryBalance::query()->create([
+            'product_id' => $existingProduct->getKey(),
+            'quantity' => 10,
+        ]);
+
         [$discovery, $evidence] = $this->discoverApplication();
         $operation = $this->commerceOperation($evidence);
         $this->fakeGemini($discovery, [$operation], [
@@ -73,13 +83,13 @@ class DomainWorkflowIntegrationTest extends TestCase
         $this->assertSame(1, SalesOrder::query()->count());
         $this->assertSame(1, SalesOrderItem::query()->count());
         $this->assertSame(1, InventoryBalance::query()->count());
-        $this->assertSame(4, InventoryBalance::query()->firstOrFail()->quantity);
+        $this->assertSame(14, $existingBalance->fresh()->quantity);
         $this->assertSame(1, $run->items()->where('model_class', SalesOrder::class)->count());
         $this->assertSame(1, $run->items()->where('model_class', SalesOrderItem::class)->count());
         $this->assertSame(1, $run->items()->where('model_class', InventoryBalance::class)->count());
         $this->assertDatabaseHas('sales_order_items', [
             'sales_order_id' => $order->getKey(),
-            'product_id' => Product::query()->firstOrFail()->getKey(),
+            'product_id' => $existingProduct->getKey(),
             'quantity' => 4,
         ]);
 
@@ -89,8 +99,11 @@ class DomainWorkflowIntegrationTest extends TestCase
         $this->assertSame(0, SalesOrder::query()->count());
         $this->assertSame(0, SalesOrderItem::query()->count());
         $this->assertSame(0, InventoryBalance::query()->count());
-        $this->assertSame(0, Product::query()->count());
-        $this->assertSame(0, Category::query()->count());
+        $this->assertSame(1, Product::query()->count());
+        $this->assertSame(1, Category::query()->count());
+        $this->assertSame(10, $existingBalance->fresh()->quantity);
+        $this->assertDatabaseHas('products', ['id' => $existingProduct->getKey()]);
+        $this->assertDatabaseHas('categories', ['id' => $existingCategory->getKey()]);
         $this->assertSame('cleaned', $run->fresh()->status);
     }
 
