@@ -360,7 +360,12 @@ class AggregatePayloadGenerationTest extends TestCase
             'context' => 'A fictitious retail inventory application.',
             'workflow_analysis' => [
                 'observers' => [],
-                'derived_models' => [],
+                'derived_models' => [
+                    AggregateStock::class => [
+                        'sources' => [AggregateOrderLine::class],
+                        'reason' => 'Stock is maintained by the application order-line observer.',
+                    ],
+                ],
                 'aggregate_children' => [
                     AggregateOrderLine::class => [
                         'parents' => [[
@@ -398,6 +403,16 @@ class AggregatePayloadGenerationTest extends TestCase
                         'foreign_key' => 'order_id',
                         'local_key' => 'id',
                     ]],
+                ],
+                AggregateStock::class => [
+                    'enabled' => false,
+                    'count' => 0,
+                    'generation_mode' => 'derived',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                    'discovered_relationships' => [],
                 ],
                 AggregateOrderLine::class => [
                     'enabled' => false,
