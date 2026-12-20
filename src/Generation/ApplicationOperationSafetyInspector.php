@@ -370,7 +370,7 @@ class ApplicationOperationSafetyInspector
 
         $receiver = $call['receiver'] ?? null;
         if (! is_string($receiver)
-            || preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)((?:->[A-Za-z_][A-Za-z0-9_]*\(\))+)$/' , $receiver, $matches) !== 1) {
+            || preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)((?:->[A-Za-z_][A-Za-z0-9_]*\(\))+)$/', $receiver, $matches) !== 1) {
             return false;
         }
 
