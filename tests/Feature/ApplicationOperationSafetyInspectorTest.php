@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Aguiar\LaravelAiDemoData\Tests\Feature;
+
+use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
+use Aguiar\LaravelAiDemoData\Tests\TestCase;
+use InvalidArgumentException;
+
+class ApplicationOperationSafetyInspectorTest extends TestCase
+{
+    public function test_it_allows_a_source_verified_factory_replacement_through_eloquent(): void
+    {
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $this->graph([
+                'App\\Services\\ProductService' => [
+                    'file' => 'app/Services/ProductService.php',
+                    'methods' => [
+                        'create' => [
+                            'source_hash' => 'source-hash',
+                            'visibility' => 'public',
+                            'static' => false,
+                            'calls' => [[
+                                'to' => 'App\\Models\\Product::create',
+                                'method' => 'create',
+                                'kind' => 'static_call',
+                                'confidence' => 'high',
+                                'line' => 10,
+                            ]],
+                        ],
+                    ],
+                ],
+            ]),
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_discovers_and_checks_observer_side_effects_for_model_creation(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Product::create',
+                            'method' => 'create',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            'App\\Observers\\ProductObserver' => [
+                'file' => 'app/Observers/ProductObserver.php',
+                'methods' => [
+                    'created' => [
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Stock::firstOrCreate',
+                            'method' => 'firstOrCreate',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [
+                'App\\Models\\Product' => [],
+                'App\\Models\\Stock' => [],
+            ],
+            [[
+                'source_model' => 'App\\Models\\Product',
+                'observer_class' => 'App\\Observers\\ProductObserver',
+                'events' => ['created'],
+                'effects' => [['model' => 'App\\Models\\Stock', 'operations' => ['firstOrCreate']]],
+            ]],
+        );
+
+        $this->assertContains('App\\Observers\\ProductObserver::created', $result['checked_methods']);
+    }
+
+    public function test_it_blocks_external_mail_and_payment_side_effects(): void
+    {
+        foreach ([
+            ['to' => 'Illuminate\\Support\\Facades\\Mail::send', 'method' => 'send', 'kind' => 'static_call'],
+            ['to' => 'App\\Services\\PaymentGateway', 'method' => '__construct', 'kind' => 'construction'],
+        ] as $call) {
+            $graph = $this->graph([
+                'App\\Services\\ProductService' => [
+                    'file' => 'app/Services/ProductService.php',
+                    'methods' => [
+                        'create' => [
+                            'source_hash' => 'source-hash',
+                            'visibility' => 'public',
+                            'static' => false,
+                            'calls' => [$call + ['confidence' => 'high']],
+                        ],
+                    ],
+                ],
+            ]);
+
+            try {
+                app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+                    $this->operation(),
+                    $graph,
+                    $this->sourceEvidence(),
+                    ['App\\Models\\Product' => []],
+                );
+                $this->fail('Expected unsafe operation to be rejected.');
+            } catch (InvalidArgumentException $exception) {
+                $this->assertStringContainsString('blocked', strtolower($exception->getMessage()));
+            }
+        }
+    }
+
+    public function test_it_blocks_unresolved_dynamic_calls_and_stale_source_evidence(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => null,
+                            'method' => null,
+                            'kind' => 'method_call',
+                            'confidence' => 'unresolved',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        try {
+            app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+                $this->operation(),
+                $graph,
+                $this->sourceEvidence(),
+                ['App\\Models\\Product' => []],
+            );
+            $this->fail('Expected unresolved dynamic call to be rejected.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringContainsString('unresolved dynamic call', $exception->getMessage());
+        }
+
+        $graph['symbols']['App\\Services\\ProductService']['methods']['create']['calls'] = [];
+        $graph['symbols']['App\\Services\\ProductService']['methods']['create']['source_hash'] = 'changed-source';
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('different source code');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+    }
+
+    private function operation(): array
+    {
+        return [
+            'name' => 'Create product',
+            'entrypoint' => [
+                'class' => 'App\\Services\\ProductService',
+                'method' => 'create',
+                'evidence_id' => 'ev_product_create',
+            ],
+        ];
+    }
+
+    private function sourceEvidence(): array
+    {
+        return [[
+            'id' => 'ev_product_create',
+            'symbol' => 'App\\Services\\ProductService::create',
+            'source_hash' => 'source-hash',
+        ]];
+    }
+
+    private function graph(array $symbols): array
+    {
+        return [
+            'symbols' => $symbols,
+            'edges' => [],
+        ];
+    }
+}
