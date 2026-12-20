@@ -64,6 +64,12 @@ class PackageConsumerIntegrationTest extends TestCase
         $databaseValues = app(DatabaseConstraintInspector::class)->allowedValues(new Product());
         if (DB::connection()->getDriverName() === 'pgsql') {
             $this->assertSame(['GOODS', 'SERVICES', 'ARCHIVED'], $databaseValues['type'] ?? []);
+
+            $qualifiedProduct = new Product();
+            $qualifiedProduct->setTable('public.products');
+            $qualifiedValues = app(DatabaseConstraintInspector::class)->allowedValues($qualifiedProduct);
+
+            $this->assertSame(['GOODS', 'SERVICES', 'ARCHIVED'], $qualifiedValues['type'] ?? []);
         }
 
         $factory = app(FactoryDefinitionInspector::class)->inspect(Product::class);
