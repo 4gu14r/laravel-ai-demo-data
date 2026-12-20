@@ -81,6 +81,16 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
             }
         });
 
+        // Snapshot dirty values before updates to records that predate the run.
+        // This allows demo-data:clear to restore application-owned business state.
+        Event::listen('eloquent.updating: *', function (string $eventName, array $payload): void {
+            $model = $payload[0] ?? null;
+
+            if ($model instanceof Model && app()->bound(DemoDataRunContext::class)) {
+                app(DemoDataRunContext::class)->rememberExistingModelChanges($model);
+            }
+        });
+
         if ($this->app->runningInConsole()) {
             $this->commands([
                 InstallCommand::class,
