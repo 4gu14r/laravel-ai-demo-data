@@ -37,7 +37,9 @@ class ModelFieldEnumInspector
             $fieldName = Str::studly($field);
             $classNames = [
                 $modelName.$fieldName.'Enum',
+                $modelName.$fieldName,
                 $fieldName.'Enum',
+                $fieldName,
             ];
 
             foreach ($namespaces as $namespace) {
@@ -74,7 +76,6 @@ class ModelFieldEnumInspector
     private function enumNamespaces(string $modelNamespace): array
     {
         $namespaces = [$modelNamespace];
-
         $segments = explode('\\', $modelNamespace);
 
         foreach ($segments as $index => $segment) {
@@ -82,16 +83,22 @@ class ModelFieldEnumInspector
                 continue;
             }
 
-            $enumSegment = strtolower($segment) === 'model' ? 'Enum' : 'Enums';
-            $segments[$index] = $enumSegment;
-            $namespaces[] = implode('\\', $segments);
-            $segments[$index] = $segment;
+            // Support both App\Models\X and domain-oriented layouts such as
+            // App\Domain\Inventory\Models\X.
+            $prefix = array_slice($segments, 0, $index);
+            $suffix = array_slice($segments, $index + 1);
+
+            foreach (['Enums', 'Enum'] as $enumSegment) {
+                $namespaces[] = implode('\\', [...$prefix, $enumSegment, ...$suffix]);
+                $namespaces[] = implode('\\', [...$prefix, $enumSegment]);
+            }
         }
 
-        $namespaces[] = trim($modelNamespace.'\\Enums', '\\');
-        $namespaces[] = trim($modelNamespace.'\\Enum', '\\');
+        foreach (['Enums', 'Enum'] as $enumSegment) {
+            $namespaces[] = trim($modelNamespace.'\\'.$enumSegment, '\\');
+        }
 
-        return array_values(array_unique($namespaces));
+        return array_values(array_unique(array_filter($namespaces, static fn (string $namespace): bool => $namespace !== '')));
     }
 
     /**
