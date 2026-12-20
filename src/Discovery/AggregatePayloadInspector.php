@@ -57,6 +57,7 @@ class AggregatePayloadInspector
 
         return null;
     }
+
     /**
      * A recursive belongs-to relation is not a catalog dependency when its
      * foreign key is nullable. The Laravel factory remains responsible for
