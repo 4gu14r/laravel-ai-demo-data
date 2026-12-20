@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Generation;
 
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use InvalidArgumentException;
@@ -267,6 +268,16 @@ class ApplicationOperationSafetyInspector
 
             if ($this->isForbiddenTarget($targetClass, $targetMethod)) {
                 throw new InvalidArgumentException("The call chain for {$symbol} contains a blocked side effect {$target}().");
+            }
+
+            if ($this->isModelClass($targetClass, $models)) {
+                $scopeSymbol = $this->resolveModelScopeSymbol($targetClass, $targetMethod, $models, $symbols);
+
+                if ($scopeSymbol !== null) {
+                    $this->inspectMethod($scopeSymbol, $graph, $models, $observers, $checked, $visited, $depth + 1);
+
+                    continue;
+                }
             }
 
             if (str_starts_with($targetClass, 'App\\')) {
@@ -634,6 +645,130 @@ class ApplicationOperationSafetyInspector
     private function isModelClass(string $class, array $models): bool
     {
         return isset($models[$class]);
+    }
+
+    /**
+     * Resolve Laravel's dynamic local-scope dispatch to the actual application
+     * method. The method is still inspected as ordinary application code.
+     *
+     * Supports both the legacy scopeFoo() convention and #[Scope] methods,
+     * including inherited methods when their declaring source is in the graph.
+     *
+     * @param array<string, array<string, mixed>> $models
+     * @param array<string, mixed> $symbols
+     */
+    private function resolveModelScopeSymbol(
+        string $modelClass,
+        string $scopeName,
+        array $models,
+        array $symbols,
+    ): ?string {
+        if (! isset($models[$modelClass])
+            || ! class_exists($modelClass)
+            || ! is_subclass_of($modelClass, Model::class)) {
+            return null;
+        }
+
+        $scopeMethod = null;
+
+        // Laravel 12+ attribute-based local scopes use the query method name
+        // itself and mark it with Illuminate's Scope attribute.
+        if (method_exists($modelClass, $scopeName)) {
+            $candidate = new ReflectionMethod($modelClass, $scopeName);
+
+            if ($candidate->getAttributes(Scope::class) !== []) {
+                $scopeMethod = $candidate;
+            }
+        }
+
+        // Older Laravel applications conventionally define scopeFilter() for
+        // a dynamic filter() query. Never infer this from a name alone: require
+        // a real, non-private reflected method and a matching AST symbol.
+        if ($scopeMethod === null) {
+            $legacyMethod = 'scope'.ucfirst($scopeName);
+
+            if (method_exists($modelClass, $legacyMethod)) {
+                $candidate = new ReflectionMethod($modelClass, $legacyMethod);
+
+                if (! $candidate->isPrivate()) {
+                    $scopeMethod = $candidate;
+                }
+            }
+        }
+
+        if ($scopeMethod === null) {
+            return null;
+        }
+
+        $methodName = $scopeMethod->getName();
+        $visited = [];
+        $sourceSymbol = $this->findApplicationMethodSymbol(
+            $scopeMethod->getDeclaringClass()->getName(),
+            $methodName,
+            $symbols,
+            $visited,
+        );
+
+        if ($sourceSymbol === null) {
+            $visited = [];
+            $sourceSymbol = $this->findApplicationMethodSymbol(
+                $modelClass,
+                $methodName,
+                $symbols,
+                $visited,
+            );
+        }
+
+        return $sourceSymbol;
+    }
+
+    /**
+     * Locate a method in application source symbols, following discovered
+     * traits and application parent classes. This covers scopes composed into
+     * models without trusting framework or vendor implementations.
+     *
+     * @param array<string, mixed> $symbols
+     * @param array<string, bool> $visited
+     */
+    private function findApplicationMethodSymbol(
+        string $class,
+        string $method,
+        array $symbols,
+        array &$visited,
+    ): ?string {
+        if (isset($visited[$class])) {
+            return null;
+        }
+
+        $visited[$class] = true;
+        $symbol = $symbols[$class] ?? null;
+
+        if (! is_array($symbol)) {
+            return null;
+        }
+
+        $sourceFile = str_replace('\\', '/', (string) ($symbol['file'] ?? ''));
+        if (isset($symbol['methods'][$method]) && str_starts_with($sourceFile, 'app/')) {
+            return $class.'::'.$method;
+        }
+
+        foreach (($symbol['traits'] ?? []) as $trait) {
+            if (! is_string($trait)) {
+                continue;
+            }
+
+            $found = $this->findApplicationMethodSymbol($trait, $method, $symbols, $visited);
+            if ($found !== null) {
+                return $found;
+            }
+        }
+
+        $parent = $symbol['extends'] ?? null;
+        if (is_string($parent)) {
+            return $this->findApplicationMethodSymbol($parent, $method, $symbols, $visited);
+        }
+
+        return null;
     }
 
     /**
