@@ -39,6 +39,7 @@ class ProjectProfileAnalyzerTest extends TestCase
         $schema->create('ai_project_categories', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
+            $table->foreignId('parent_id')->nullable()->constrained('ai_project_categories');
         });
 
         $schema->create('ai_project_products', function (Blueprint $table): void {
@@ -109,6 +110,19 @@ class ProjectProfileAnalyzerTest extends TestCase
                 unlink($output);
             }
         }
+    }
+
+    public function test_it_rejects_self_referential_relationships_from_gemini(): void
+    {
+        $recommendation = $this->validRecommendation();
+        $recommendation['models'][0]['relationships'] = [ProjectCategory::class.'::parent'];
+
+        $this->fakeGemini($recommendation);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('unknown or duplicate relationship');
+
+        app(ProjectProfileAnalyzer::class)->configure($this->discover());
     }
 
     public function test_it_rejects_models_outside_the_discovered_allowlist(): void
