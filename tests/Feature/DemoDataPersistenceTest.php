@@ -145,9 +145,10 @@ class DemoDataPersistenceTest extends TestCase
         app(DemoDataCleanupService::class)->cleanup($run);
 
         $this->assertSame('cleaned', $run->fresh()->status);
-        $cleanedAt = $run->fresh()->cleaned_at;
+        $staleRun = $run->fresh();
+        $cleanedAt = $staleRun->cleaned_at;
 
-        $again = app(DemoDataCleanupService::class)->cleanup($run);
+        $again = app(DemoDataCleanupService::class)->cleanup($staleRun);
 
         $this->assertSame('cleaned', $again->status);
         $this->assertEquals($cleanedAt, $again->cleaned_at);
