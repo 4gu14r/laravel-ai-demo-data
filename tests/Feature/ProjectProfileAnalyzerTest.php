@@ -214,6 +214,14 @@ PHP);
                     && ! str_contains($prompt, 'source_root')
                     && ! str_contains($prompt, $this->currentTestRoot());
             });
+
+            $invalidRecommendation = $recommendation;
+            $invalidRecommendation['domain_understanding']['operations'][0]['entrypoint_evidence_id'] = 'ev_not_discovered';
+            $this->fakeGemini($invalidRecommendation);
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('valid discovered entry point and evidence references');
+
+            app(ProjectProfileAnalyzer::class)->configure($discovery);
         } finally {
             File::deleteDirectory($root);
         }
