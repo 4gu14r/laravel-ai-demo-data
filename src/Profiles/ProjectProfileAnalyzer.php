@@ -53,7 +53,29 @@ class ProjectProfileAnalyzer
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
         ];
 
-        $sourceEvidence = $this->codeEvidence->collect((array) ($workflow['code_graph'] ?? []));
+        $safeEnumTokens = [];
+        foreach ((array) ($discovery['models'] ?? []) as $modelMetadata) {
+            foreach ((array) ($modelMetadata['factory']['attributes'] ?? []) as $attribute) {
+                foreach ((array) ($attribute['allowed_values'] ?? []) as $allowedValue) {
+                    if (is_string($allowedValue)) {
+                        $safeEnumTokens[] = $allowedValue;
+                    }
+                }
+            }
+
+            foreach ((array) ($modelMetadata['columns'] ?? []) as $column) {
+                foreach ((array) ($column['allowed_values'] ?? []) as $allowedValue) {
+                    if (is_string($allowedValue)) {
+                        $safeEnumTokens[] = $allowedValue;
+                    }
+                }
+            }
+        }
+
+        $sourceEvidence = $this->codeEvidence->collect(
+            (array) ($workflow['code_graph'] ?? []),
+            array_values(array_unique($safeEnumTokens)),
+        );
         $structure['_application_code_evidence'] = [
             'scanned_methods' => $sourceEvidence['scanned_methods'],
             'included_methods' => $sourceEvidence['included_methods'],
