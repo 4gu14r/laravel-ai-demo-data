@@ -52,6 +52,29 @@ class DomainScenarioPlannerTest extends TestCase
             'aggregate_children' => [
                 'App\\Models\\TransitionItem' => ['parents' => []],
             ],
+        ], [
+            [
+                'id' => 'ev_product_create',
+                'parameters' => [[
+                    'name' => 'attributes',
+                    'type' => 'array',
+                    'has_default' => false,
+                    'variadic' => false,
+                    'by_reference' => false,
+                ]],
+            ],
+        ], [
+            'App\\Models\\Product' => [
+                'count' => 5,
+                'discovered_relationships' => [[
+                    'name' => 'category',
+                    'type' => 'belongs_to',
+                    'related_model' => 'App\\Models\\Category',
+                ]],
+                'relationships' => [
+                    'category' => ['strategy' => 'generated', 'required' => true],
+                ],
+            ],
         ]);
 
         $this->assertSame('validated', $plan['status']);
@@ -63,6 +86,11 @@ class DomainScenarioPlannerTest extends TestCase
         $this->assertSame(['Receive purchase'], $plan['steps'][2]['depends_on']);
         $this->assertSame('derived', $plan['model_roles']['App\\Models\\Stock']['generation_mode']);
         $this->assertContains('Receive purchase', $plan['model_roles']['App\\Models\\Stock']['modified_by']);
+        $this->assertSame(5, $plan['model_roles']['App\\Models\\Product']['configured_count']);
+        $this->assertSame('attributes', $plan['steps'][0]['input_schema'][0]['name']);
+        $this->assertSame('array', $plan['steps'][0]['input_schema'][0]['type']);
+        $this->assertSame('Category', class_basename($plan['model_roles']['App\\Models\\Product']['relationships'][0]['related_model']));
+        $this->assertSame('generated', $plan['model_roles']['App\\Models\\Product']['relationships'][0]['strategy']);
     }
 
     public function test_it_rejects_a_scenario_that_omits_a_required_prerequisite(): void
