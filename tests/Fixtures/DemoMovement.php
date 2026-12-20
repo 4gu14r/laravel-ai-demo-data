@@ -13,8 +13,19 @@ enum DemoMovementType: string
 {
     case PURCHASE = 'PURCHASE';
     case SALE = 'SALE';
+    case RETURN = 'RETURN';
+    case TRANSFER = 'TRANSFER';
     case ADJUSTMENT = 'ADJUSTMENT';
     case HISTORICAL = 'HISTORICAL';
+
+    public static function selectableValues(): array
+    {
+        return [
+            self::PURCHASE->value,
+            self::SALE->value,
+            self::ADJUSTMENT->value,
+        ];
+    }
 }
 
 class DemoMovement extends Model
@@ -86,6 +97,34 @@ class DemoConstrainedMovementFactory extends Factory
         return [
             'reference' => fake()->bothify('MOV-####'),
             'type' => 'PURCHASE',
+        ];
+    }
+}
+
+class DemoSelectableMovement extends Model
+{
+    use HasFactory;
+
+    protected $connection = 'sqlite';
+    protected $table = 'demo_selectable_movements';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return DemoSelectableMovementFactory::new();
+    }
+}
+
+class DemoSelectableMovementFactory extends Factory
+{
+    protected $model = DemoSelectableMovement::class;
+
+    public function definition(): array
+    {
+        return [
+            'reference' => fake()->bothify('MOV-####'),
+            'type' => fake()->randomElement(DemoMovementType::selectableValues()),
         ];
     }
 }
