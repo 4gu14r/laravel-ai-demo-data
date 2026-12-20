@@ -125,7 +125,6 @@ class ProjectProfileAnalyzerTest extends TestCase
         app(ProjectProfileAnalyzer::class)->configure($this->discover());
     }
 
-
     public function test_it_forces_observer_derived_models_to_be_disabled_even_when_gemini_selects_them(): void
     {
         $this->fakeGemini($this->validRecommendation());
