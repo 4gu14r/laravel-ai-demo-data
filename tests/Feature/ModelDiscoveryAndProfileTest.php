@@ -98,7 +98,10 @@ class ModelDiscoveryAndProfileTest extends TestCase
 
         $this->assertTrue($factory['available'], $factory['error'] ?? 'Factory inspection failed.');
         $this->assertSame(ConventionDemoWorkflow::class, $factory['workflow_class']);
-        $this->assertSame(['open', 'closed'], $factory['attributes']['status']['allowed_values']);
+        $this->assertSame([
+            ConventionDemoStatus::OPEN->value,
+            ConventionDemoStatus::CLOSED->value,
+        ], $factory['attributes']['status']['allowed_values']);
         $this->assertArrayNotHasKey('subtotal', $factory['attributes']);
         $this->assertSame('marked as an application-calculated field by its factory', $factory['skipped_attributes']['subtotal']);
         $this->assertArrayHasKey('lines', $factory['payload_schema']);
