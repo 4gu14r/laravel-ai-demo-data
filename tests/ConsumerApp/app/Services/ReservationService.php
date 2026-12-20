@@ -20,6 +20,10 @@ class ReservationService
 
     public function confirm(Reservation $reservation): Reservation
     {
+        if (config('app.fail_reservation_confirmation', false)) {
+            throw new \RuntimeException('Synthetic reservation confirmation failure.');
+        }
+
         $reservation->update(['status' => 'confirmed']);
 
         return $reservation;
