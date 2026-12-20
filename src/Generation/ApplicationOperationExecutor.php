@@ -256,6 +256,10 @@ class ApplicationOperationExecutor
                         $arguments[$name] = $generated[$name];
                     } elseif (array_key_exists($name, $base)) {
                         $arguments[$name] = $base[$name];
+                    } elseif (! (bool) ($parameter['has_default'] ?? false)
+                        && (str_starts_with((string) ($parameter['type'] ?? ''), '?')
+                            || str_contains((string) ($parameter['type'] ?? ''), '|null'))) {
+                        $arguments[$name] = null;
                     }
                 }
 
@@ -371,7 +375,13 @@ class ApplicationOperationExecutor
                         ));
 
                         if ($candidates === []) {
-                            if (($methodParameters[$name] ?? null)?->isOptional()) {
+                            $parameter = $methodParameters[$name] ?? null;
+                            if ($parameter?->isOptional()) {
+                                continue;
+                            }
+
+                            if ($parameter?->allowsNull()) {
+                                $resolved[$name] = null;
                                 continue;
                             }
 
