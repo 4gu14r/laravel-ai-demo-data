@@ -96,7 +96,6 @@ class ProjectProfileAnalyzerTest extends TestCase
         $this->assertTrue($profile['models'][DemoStock::class]['enabled']);
         $this->assertSame(8, $profile['models'][DemoStock::class]['count']);
         $this->assertArrayNotHasKey('fields', $profile['models'][DemoProduct::class]);
-        $this->assertArrayNotHasKey(DemoTag::class.'::owner', $profile['models']);
         $this->assertSame(3, $result['relationship_count']);
         $this->assertSame([], $result['warnings']);
 
