@@ -6,7 +6,6 @@ namespace Aguiar\LaravelAiDemoData\Discovery;
 
 use BackedEnum;
 use Illuminate\Database\Eloquent\Factories\Factory;
-use ReflectionClass;
 use ReflectionMethod;
 
 class FactoryAllowedValuesInspector
@@ -29,13 +28,13 @@ class FactoryAllowedValuesInspector
         }
 
         $source = $this->withoutComments($source);
-        $factoryReflection = new ReflectionClass($factory);
+        $definitionClass = $definitionMethod->getDeclaringClass();
         $imports = $this->imports((string) $definitionMethod->getFileName());
         $allowed = [];
 
         preg_match_all(
             <<<'REGEX'
-                ~(['"])([A-Za-z_][A-Za-z0-9_]*)\1\s*=>\s*(?:fake\(\)|\$this->faker)\s*->\s*randomElement\(\s*(\\\\?[A-Za-z_][A-Za-z0-9_\\\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\)~s
+                ~(['"])([A-Za-z_][A-Za-z0-9_]*)\1\s*=>\s*(?:fake\(\)|\$this->faker)\s*->\s*randomElement\(\s*(\\?[A-Za-z_][A-Za-z0-9_\\]*)::([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\)~s
             REGEX,
             $source,
             $matches,
@@ -44,7 +43,7 @@ class FactoryAllowedValuesInspector
 
         foreach ($matches as $match) {
             $field = $match[2];
-            $enumClass = $this->resolveClass($match[3], $factoryReflection->getNamespaceName(), $imports);
+            $enumClass = $this->resolveClass($match[3], $definitionClass->getNamespaceName(), $imports);
             $method = $match[4];
 
             if (! enum_exists($enumClass) || ! is_subclass_of($enumClass, BackedEnum::class)) {
@@ -115,7 +114,7 @@ class FactoryAllowedValuesInspector
             $values[] = $value;
         }
 
-        return array_values(array_unique($values, SORT_REGULAR));
+        return $this->uniqueStrict($values);
     }
 
     /**
@@ -286,6 +285,23 @@ class FactoryAllowedValuesInspector
         }
 
         return $imports;
+    }
+
+    /**
+     * @param array<int, string|int> $values
+     * @return array<int, string|int>
+     */
+    private function uniqueStrict(array $values): array
+    {
+        $unique = [];
+
+        foreach ($values as $value) {
+            if (! in_array($value, $unique, true)) {
+                $unique[] = $value;
+            }
+        }
+
+        return $unique;
     }
 
     /**
