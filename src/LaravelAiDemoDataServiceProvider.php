@@ -24,6 +24,7 @@ use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataCleanupService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataRunContext;
+use Aguiar\LaravelAiDemoData\Profiles\DomainScenarioPlanner;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
 use Aguiar\LaravelAiDemoData\Providers\AiProviderResolver;
@@ -54,6 +55,7 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(ApplicationCodeEvidenceCollector::class);
         $this->app->singleton(ApplicationWorkflowDiscovery::class);
         $this->app->singleton(ProfileManager::class);
+        $this->app->singleton(DomainScenarioPlanner::class);
         $this->app->singleton(ProjectProfileAnalyzer::class);
         $this->app->singleton(DataGenerationService::class);
         $this->app->singleton(DemoDataPersister::class);

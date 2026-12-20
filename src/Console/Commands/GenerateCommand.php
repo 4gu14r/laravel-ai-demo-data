@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Console\Commands;
 use Aguiar\LaravelAiDemoData\Exceptions\DuplicateDemoDataRunException;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
 use Aguiar\LaravelAiDemoData\Generation\DemoDataPersister;
+use Aguiar\LaravelAiDemoData\Profiles\DomainScenarioPlanner;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -25,9 +26,18 @@ class GenerateCommand extends Command
     public function handle(
         DataGenerationService $generator,
         DemoDataPersister $persister,
+        DomainScenarioPlanner $scenarioPlanner,
     ): int {
         try {
             $profile = $this->loadProfile();
+            $workflowAnalysis = (array) ($profile['workflow_analysis'] ?? []);
+            $operations = (array) ($workflowAnalysis['domain_understanding']['operations'] ?? []);
+            $storedScenario = $workflowAnalysis['scenario_plan'] ?? null;
+            if (is_array($storedScenario) && $operations !== []) {
+                $scenario = $scenarioPlanner->validateStoredPlan($operations, $workflowAnalysis, $storedScenario, (array) ($profile['models'] ?? []));
+            } else {
+                $scenario = null;
+            }
             $profile = $this->filterProfile($profile);
 
             $options = [
@@ -39,6 +49,20 @@ class GenerateCommand extends Command
             $persister->assertEnvironmentAllowed($options);
 
             if ($this->option('dry-run')) {
+                if (is_array($scenario) && ($scenario['status'] ?? null) === 'validated' && trim((string) $this->option('only')) === '') {
+                    $this->newLine();
+                    $this->components->info('Validated business scenario: '.$scenario['scenario_name']);
+                    $this->line($scenario['goal']);
+                    foreach ($scenario['steps'] as $step) {
+                        $dependencyText = ($step['depends_on'] ?? []) === [] ? 'no operation prerequisites' : 'after '.implode(', ', $step['depends_on']);
+                        $this->line('  '.$step['sequence'].'. '.$step['operation'].' — '.class_basename($step['entrypoint']['class']).'::'.$step['entrypoint']['method'].' ('.$dependencyText.')');
+                    }
+                    $this->comment('This is a validated plan only. No discovered application operation is executed by the dry run.');
+                    $this->newLine();
+                } elseif (is_array($scenario) && ($scenario['status'] ?? null) === 'validated') {
+                    $this->comment('The full business scenario was validated, but --only restricts this dry run to selected models; the full scenario is not displayed as the generation scope.');
+                }
+
                 $plan = $generator->generateProfile($profile, $options);
                 $total = 0;
 

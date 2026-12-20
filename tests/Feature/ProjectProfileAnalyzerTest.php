@@ -184,9 +184,17 @@ PHP);
                     'modifies_models' => [],
                     'side_effects' => [],
                     'invariants' => ['The operation uses the discovered product model.'],
+                    'state_transitions' => [],
                 ]],
             ];
-            $this->fakeGemini($recommendation);
+            $this->fakeGemini($recommendation, [
+                'scenario_name' => 'Create the product catalog',
+                'goal' => 'Create a fictitious product through the discovered product service.',
+                'steps' => [[
+                    'operation' => 'Create product',
+                    'rationale' => 'The application exposes one verified product creation operation.',
+                ]],
+            ]);
 
             $discovery = $this->discover();
             $discovery['workflow'] = [
@@ -204,6 +212,9 @@ PHP);
             $this->assertSame('createProduct', $operation['entrypoint']['method']);
             $this->assertSame($evidenceId, $operation['entrypoint']['evidence_id']);
             $this->assertSame(1, $result['workflow_operation_count']);
+            $this->assertSame(1, $result['workflow_step_count']);
+            $this->assertSame('validated', $result['profile']['workflow_analysis']['scenario_plan']['status']);
+            $this->assertSame('Create product', $result['profile']['workflow_analysis']['scenario_plan']['steps'][0]['operation']);
             $this->assertSame($evidenceId, $result['profile']['workflow_analysis']['source_evidence'][0]['id']);
 
             Http::assertSent(function (Request $request): bool {
@@ -496,26 +507,38 @@ PHP);
 
     /**
      * @param array<string, mixed> $recommendation
+     * @param array<string, mixed>|null $scenario
      */
-    private function fakeGemini(array $recommendation): void
+    private function fakeGemini(array $recommendation, ?array $scenario = null): void
     {
         config()->set('demo-data.gemini.api_key', 'test-gemini-key');
         config()->set('demo-data.gemini.model', 'gemini-3.8-flash');
         config()->set('demo-data.generation.max_retries', 0);
         config()->set('demo-data.generation.cache', false);
 
+        $response = static fn (array $data): array => [
+            'modelVersion' => 'gemini-3.8-flash',
+            'candidates' => [[
+                'finishReason' => 'STOP',
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode($data, JSON_THROW_ON_ERROR),
+                    ]],
+                ],
+            ]],
+        ];
+
+        if ($scenario !== null) {
+            $sequence = Http::sequence()
+                ->push($response($recommendation))
+                ->push($response($scenario));
+            Http::fake(['generativelanguage.googleapis.com/*' => $sequence]);
+
+            return;
+        }
+
         Http::fake([
-            'generativelanguage.googleapis.com/*' => Http::response([
-                'modelVersion' => 'gemini-3.8-flash',
-                'candidates' => [[
-                    'finishReason' => 'STOP',
-                    'content' => [
-                        'parts' => [[
-                            'text' => json_encode($recommendation, JSON_THROW_ON_ERROR),
-                        ]],
-                    ],
-                ]],
-            ]),
+            'generativelanguage.googleapis.com/*' => Http::response($response($recommendation)),
         ]);
     }
 }

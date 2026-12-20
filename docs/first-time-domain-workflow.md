@@ -71,7 +71,8 @@ The command:
 6. Sends structural metadata plus this sanitized evidence to Gemini so it can infer the project context and propose business operations tied to discovered methods and model classes.
 7. Validates every evidence ID, entry point, model reference, and relationship. Unsupported references are rejected before the profile is written.
 8. The package forcibly excludes observer-derived and aggregate-owned models from direct generation, regardless of the AI recommendation. It repeats the static observer scan before each generation run, so older saved profiles receive the same protection.
-9. Writes the profile to config/demo-data-profile.php, including evidence references and validated domain-operation summaries.
+9. Asks Gemini to select a coherent scenario from the verified operations; the package validates prerequisites, rejects cycles or missing operations, and derives typed method inputs and expected model effects from source evidence.
+10. Writes the profile to config/demo-data-profile.php, including evidence references, validated domain operations, and the scenario plan.
 
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
@@ -83,7 +84,7 @@ Before sending excerpts, the package removes PHP comments and free-form string l
 
 This sanitizer is defense in depth, not a formal guarantee that arbitrary source code contains no sensitive value. Avoid hard-coded secrets in application source, review the selected evidence and your provider's data policies, and do not run analysis against code that you are not permitted to share. The command remains read-only: it does not create, update, or delete application records.
 
-Gemini's domain interpretation is saved under `workflow_analysis.domain_understanding`. Each accepted operation must identify an entry-point evidence ID and may reference only discovered evidence and models. In this stage, these operations are analyzed and stored; automatic execution through the discovered business services is a separate stage of the workflow engine and is not yet enabled.
+Gemini's domain interpretation is saved under `workflow_analysis.domain_understanding`. Each accepted operation must identify an entry-point evidence ID and may reference only discovered evidence and models. A second planning pass creates `workflow_analysis.scenario_plan`; the package independently validates every operation, checks dependency cycles and missing prerequisites, and reorders steps so prerequisites always come first. The plan includes method input signatures, configured relationship requirements/cardinality, expected created/modified models, side effects, invariants, and evidence references. Planning is read-only: discovered business methods are not executed.
 
 ### How workflow-aware selection works
 
@@ -115,7 +116,7 @@ Then request a preview:
 php artisan demo-data:generate --dry-run
 ~~~
 
-The dry run asks Gemini to generate values and validates the response without saving business records. It still contacts Google and may consume API quota.
+The dry run first revalidates and displays the saved business scenario, including its ordered operation steps and prerequisites, then asks Gemini to generate Factory-compatible values. It validates the response without saving business records. No discovered application service/action is executed by this dry run. Generation still contacts Google and may consume API quota.
 
 Open \`config/demo-data-profile.php\` to review the inferred model selection and counts. The profile is intentionally conservative, but check that it matches the purpose of your local dataset before writing records.
 
