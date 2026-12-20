@@ -102,7 +102,6 @@ class DataGenerationServiceTest extends TestCase
             $table->string('label', 3);
         });
 
-
         config()->set('demo-data.gemini.api_key', 'test-key');
         config()->set('demo-data.generation.cache', false);
         config()->set('demo-data.generation.batch_size', 2);
