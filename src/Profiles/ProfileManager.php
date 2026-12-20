@@ -175,8 +175,8 @@ class ProfileManager
             }
 
             $generationMode = $settings['generation_mode'] ?? 'direct';
-            if (! is_string($generationMode) || ! in_array($generationMode, ['direct', 'derived', 'skip'], true)) {
-                $errors[] = "{$class}: generation_mode must be direct, derived, or skip.";
+            if (! is_string($generationMode) || ! in_array($generationMode, ['direct', 'derived'], true)) {
+                $errors[] = "{$class}: generation_mode must be direct or derived.";
                 $generationMode = 'direct';
             }
 
