@@ -162,4 +162,3 @@ class DemoCaseMovementFactory extends Factory
         ];
     }
 }
-
