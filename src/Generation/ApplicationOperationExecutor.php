@@ -406,7 +406,7 @@ class ApplicationOperationExecutor
                 }
 
                 $result = $reflection->invokeArgs($instance, $resolved);
-                if ($result instanceof Model && $result->exists) {
+                if ($result instanceof Model && $result->exists && $result->wasRecentlyCreated) {
                     $context->track($result);
                 }
 
