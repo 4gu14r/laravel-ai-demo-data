@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Fixtures;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 enum ConventionDemoStatus: string
 {
@@ -28,6 +29,11 @@ class ConventionDemoRecord extends Model
         'status' => ConventionDemoStatus::class,
     ];
 
+    public function lines(): HasMany
+    {
+        return $this->hasMany(ConventionDemoLine::class, 'record_id');
+    }
+
     protected static function newFactory(): Factory
     {
         return ConventionDemoRecordFactory::new();
@@ -36,10 +42,31 @@ class ConventionDemoRecord extends Model
 
 class ConventionDemoLine extends Model
 {
+    use HasFactory;
+
     protected $connection = 'sqlite';
     protected $table = 'demo_convention_lines';
     public $timestamps = false;
     protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return ConventionDemoLineFactory::new();
+    }
+}
+
+class ConventionDemoLineFactory extends Factory
+{
+    protected $model = ConventionDemoLine::class;
+
+    public function definition(): array
+    {
+        return [
+            'record_id' => 1,
+            'sku' => fake()->bothify('SKU-###'),
+            'quantity' => fake()->numberBetween(1, 5),
+        ];
+    }
 }
 
 class ConventionDemoRecordFactory extends Factory
