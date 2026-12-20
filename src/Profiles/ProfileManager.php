@@ -180,6 +180,14 @@ class ProfileManager
                 $generationMode = 'direct';
             }
 
+            $derivedEvidence = $profile['workflow_analysis']['derived_models'][$class] ?? null;
+            $isDiscoveredAsDerived = is_array($derivedEvidence);
+
+            if ($isDiscoveredAsDerived
+                && ($generationMode !== 'derived' || $enabled || $count !== 0)) {
+                $errors[] = "{$class}: workflow analysis marks this model as observer-derived; it must remain generation_mode=derived, enabled=false, and count=0.";
+            }
+
             if ($generationMode !== 'direct' && ($enabled || $count !== 0)) {
                 $errors[] = "{$class}: {$generationMode} models must have enabled=false and count=0; they cannot be generated directly.";
             }
