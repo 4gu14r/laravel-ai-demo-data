@@ -512,9 +512,14 @@ class ProjectProfileAnalyzer
             $preconditions = $this->validatedTextList($operation['preconditions'] ?? null, "preconditions for {$name}");
             $sideEffects = $this->validatedTextList($operation['side_effects'] ?? null, "side effects for {$name}");
             $invariants = $this->validatedTextList($operation['invariants'] ?? null, "invariants for {$name}");
-            $stateTransitions = $this->validatedStateTransitions($operation['state_transitions'] ?? null, $modelClasses, $validatedEvidenceIds, $name);
             $produces = $this->validatedModelList($operation['produces_models'] ?? null, $modelClasses, "produced models for {$name}");
             $modifies = $this->validatedModelList($operation['modifies_models'] ?? null, $modelClasses, "modified models for {$name}");
+            $stateTransitions = $this->validatedStateTransitions(
+                $operation['state_transitions'] ?? null,
+                array_values(array_unique(array_merge($produces, $modifies))),
+                $validatedEvidenceIds,
+                $name,
+            );
 
             $names[mb_strtolower(trim($name))] = trim($name);
             $operations[] = [
