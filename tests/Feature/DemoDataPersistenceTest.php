@@ -145,6 +145,13 @@ class DemoDataPersistenceTest extends TestCase
         app(DemoDataCleanupService::class)->cleanup($run);
 
         $this->assertSame('cleaned', $run->fresh()->status);
+        $cleanedAt = $run->fresh()->cleaned_at;
+
+        $again = app(DemoDataCleanupService::class)->cleanup($run);
+
+        $this->assertSame('cleaned', $again->status);
+        $this->assertEquals($cleanedAt, $again->cleaned_at);
+        $this->assertSame(5, $again->items()->count());
         $this->assertDatabaseHas('demo_categories', ['id' => $existingCategory->id, 'name' => 'Existing category'], 'sqlite');
         $this->assertDatabaseHas('demo_products', ['id' => $existingProduct->id, 'name' => 'Existing product'], 'sqlite');
         $this->assertSame(1, DemoCategory::query()->count());
