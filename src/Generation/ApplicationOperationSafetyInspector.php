@@ -51,6 +51,13 @@ class ApplicationOperationSafetyInspector
         'Carbon\\Carbon',
         'DateTime',
         'DateTimeImmutable',
+        'Throwable',
+        'Exception',
+        'RuntimeException',
+        'LogicException',
+        'InvalidArgumentException',
+        'DomainException',
+        'Error',
     ];
 
     /**
