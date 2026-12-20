@@ -23,12 +23,13 @@ class DemoDataCleanupService
     public function cleanup(DemoDataRun|int $run, array $options = []): DemoDataRun
     {
         $run = $run instanceof DemoDataRun ? $run : DemoDataRun::query()->findOrFail($run);
+        $run->refresh();
         $connectionName = $run->getConnectionName() ?: DB::getDefaultConnection();
         $this->assertEnvironmentAllowed($options);
         $this->assertTrackingTablesExist($connectionName);
 
         if ($run->status === 'cleaned') {
-            throw new UnsafeCleanupException("Demo-data run {$run->getKey()} has already been cleaned.");
+            return $run->load(['items', 'relations']);
         }
 
         if ($run->status !== 'completed') {
@@ -79,26 +80,53 @@ class DemoDataCleanupService
                 $relation->detach($tracked->related_id);
             }
 
-            // Items are recorded in dependency order; delete in reverse order.
-            foreach ($run->items()->orderByDesc('id')->get() as $item) {
-                $modelClass = $item->model_class;
-                $this->assertModelClass($modelClass);
+            // Observer-created rows may be tracked before or after their source
+            // model, so insertion order is not a reliable deletion order. Repeatedly
+            // delete only rows that have no remaining run-tracked FK dependents.
+            $remainingItems = $run->items()->orderByDesc('id')->get()->keyBy('id');
 
-                $model = (new $modelClass())->setConnection($connectionName)
-                    ->newQueryWithoutScopes()
-                    ->find($item->model_id);
+            while ($remainingItems->isNotEmpty()) {
+                $madeProgress = false;
 
-                if (! $model) {
-                    continue;
+                foreach ($remainingItems as $itemId => $item) {
+                    $modelClass = $item->model_class;
+                    $this->assertModelClass($modelClass);
+
+                    $model = (new $modelClass())->setConnection($connectionName)
+                        ->newQueryWithoutScopes()
+                        ->find($item->model_id);
+
+                    if (! $model) {
+                        unset($remainingItems[$itemId]);
+                        $madeProgress = true;
+                        continue;
+                    }
+
+                    if ($this->hasTrackedForeignKeyDependents($model, $item, $remainingItems, $connectionName)) {
+                        continue;
+                    }
+
+                    $this->cleanupLegacyDerivedRowsReferencing($model, $run, $connectionName);
+                    $this->assertNoExternalForeignKeyReferences($model);
+
+                    if (in_array(SoftDeletes::class, class_uses_recursive($modelClass), true)) {
+                        $model->forceDelete();
+                    } else {
+                        $model->delete();
+                    }
+
+                    unset($remainingItems[$itemId]);
+                    $madeProgress = true;
                 }
 
-                $this->cleanupLegacyDerivedRowsReferencing($model, $run, $connectionName);
-                $this->assertNoExternalForeignKeyReferences($model);
+                if (! $madeProgress) {
+                    $pending = $remainingItems
+                        ->map(fn ($item): string => $item->model_class.'#'.$item->model_id)
+                        ->implode(', ');
 
-                if (in_array(SoftDeletes::class, class_uses_recursive($modelClass), true)) {
-                    $model->forceDelete();
-                } else {
-                    $model->delete();
+                    throw new UnsafeCleanupException(
+                        "Cleanup could not determine a safe child-before-parent deletion order for the remaining run records: {$pending}. No further records were deleted.",
+                    );
                 }
             }
 
@@ -109,6 +137,90 @@ class DemoDataCleanupService
         }, 3);
 
         return $run->fresh(['items', 'relations']);
+    }
+
+    /**
+     * Return true when another still-existing record tracked by this run has a
+     * real foreign key pointing at the model being considered for deletion.
+     *
+     * This makes cleanup independent of Eloquent observer/event registration
+     * order while preserving the external-reference safety check.
+     *
+     * @param \Illuminate\Database\Eloquent\Collection<int, \Aguiar\LaravelAiDemoData\Models\DemoDataRunItem> $remainingItems
+     */
+    private function hasTrackedForeignKeyDependents(
+        Model $target,
+        object $targetItem,
+        $remainingItems,
+        string $connectionName,
+    ): bool {
+        $connection = DB::connection($connectionName);
+        $schema = $connection->getSchemaBuilder();
+
+        if (! method_exists($schema, 'getTables') || ! method_exists($schema, 'getForeignKeys')) {
+            throw new UnsafeCleanupException(
+                'This database driver does not expose foreign-key metadata required for dependency-safe cleanup. No records were deleted.',
+            );
+        }
+
+        $targetTable = $target->getTable();
+        $targetKey = $target->getKeyName();
+        $targetId = (string) $target->getKey();
+
+        foreach ($schema->getTables() as $tableMetadata) {
+            $table = (string) ($tableMetadata['name'] ?? '');
+            if ($table === '') {
+                continue;
+            }
+
+            foreach ($schema->getForeignKeys($table) as $foreignKey) {
+                $foreignTable = (string) ($foreignKey['foreign_table'] ?? '');
+                if (str_contains($foreignTable, '.')) {
+                    $foreignTable = substr($foreignTable, strrpos($foreignTable, '.') + 1);
+                }
+
+                if ($foreignTable !== $targetTable) {
+                    continue;
+                }
+
+                $columns = $foreignKey['columns'] ?? [];
+                $foreignColumns = $foreignKey['foreign_columns'] ?? [];
+
+                if (count($columns) !== 1
+                    || count($foreignColumns) !== 1
+                    || $foreignColumns[0] !== $targetKey) {
+                    throw new UnsafeCleanupException(
+                        "Cleanup cannot safely order the composite foreign key from '{$table}' to '{$targetTable}'. No records were deleted.",
+                    );
+                }
+
+                foreach ($remainingItems as $remainingItem) {
+                    if ($remainingItem->model_class === $targetItem->model_class
+                        && (string) $remainingItem->model_id === (string) $targetItem->model_id) {
+                        continue;
+                    }
+
+                    $childClass = $remainingItem->model_class;
+                    $this->assertModelClass($childClass);
+                    $child = (new $childClass())->setConnection($connectionName);
+
+                    if ($child->getTable() !== $table) {
+                        continue;
+                    }
+
+                    $exists = $connection->table($table)
+                        ->where($columns[0], $targetId)
+                        ->where($child->getKeyName(), $remainingItem->model_id)
+                        ->exists();
+
+                    if ($exists) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
