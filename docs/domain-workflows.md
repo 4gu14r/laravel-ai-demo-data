@@ -69,6 +69,8 @@ The default nested line range is one to five items. These limits and the price s
 
 Equivalent environment variables are `DEMO_DATA_AGGREGATE_MIN_ITEMS`, `DEMO_DATA_AGGREGATE_MAX_ITEMS`, and `DEMO_DATA_AGGREGATE_PRICE_SANITY_RATIO`.
 
+Catalog string keys used to link generated aggregate children must be non-empty and unique across the complete catalog generation. The generator validates these keys before creating aggregate records and retries an invalid catalog response with local validation feedback. The retry budget is bounded by `aggregate_reference_retries` (default `2`), configurable with `DEMO_DATA_AGGREGATE_REFERENCE_RETRIES`.
+
 The aggregate validator runs before the persistence transaction. A failed reference, invalid subtotal input, incoherent price, or impossible generated stock sequence stops the run before domain records are written. The same validation is used by the dry-run generation path.
 
 ## 3. When a Factory is not enough
