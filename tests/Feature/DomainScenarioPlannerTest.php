@@ -115,7 +115,7 @@ class DomainScenarioPlannerTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('unknown, duplicate, or invalid domain operation');
 
-        app(DomainScenarioPlanner::class)->plan($this->operations());
+        app(DomainScenarioPlanner::class)->plan($this->operations(), [], $this->sourceEvidence());
     }
 
     public function test_it_rejects_circular_dependencies_before_calling_gemini(): void
