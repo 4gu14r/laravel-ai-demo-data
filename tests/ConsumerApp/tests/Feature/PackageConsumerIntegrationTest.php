@@ -34,7 +34,10 @@ class PackageConsumerIntegrationTest extends TestCase
 
                 foreach ($properties as $name => $definition) {
                     if (is_array($definition['enum'] ?? null) && $definition['enum'] !== []) {
-                        $record[$name] = $definition['enum'][0];
+                        $values = $definition['enum'];
+                        $record[$name] = $name === 'direction'
+                            ? $values[count($values) - 1]
+                            : $values[0];
                         continue;
                     }
 
@@ -77,6 +80,8 @@ class PackageConsumerIntegrationTest extends TestCase
 
         $factory = app(FactoryDefinitionInspector::class)->inspect(Product::class);
         $this->assertSame(['GOODS', 'SERVICES'], $factory['attributes']['type']['allowed_values'] ?? []);
+        $this->assertSame(['IN', 'OUT'], $factory['attributes']['direction']['allowed_values'] ?? []);
+        $this->assertSame(3, $factory['attributes']['direction']['max_length'] ?? null);
 
         $this->artisan('demo-data:install', ['--no-interaction' => true])
             ->assertSuccessful();
@@ -148,11 +153,16 @@ class PackageConsumerIntegrationTest extends TestCase
             ['GOODS'],
             Product::query()->distinct()->orderBy('type')->pluck('type')->all(),
         );
+        $this->assertSame(
+            ['OUT'],
+            Product::query()->distinct()->orderBy('direction')->pluck('direction')->all(),
+        );
 
         Http::assertSent(function (Request $request): bool {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
 
-            return ($properties['type']['enum'] ?? null) === ['GOODS', 'SERVICES'];
+            return ($properties['type']['enum'] ?? null) === ['GOODS', 'SERVICES']
+                && ($properties['direction']['enum'] ?? null) === ['IN', 'OUT'];
         });
 
         foreach (Product::query()->get() as $product) {
