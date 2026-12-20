@@ -32,6 +32,7 @@ class AppServiceProvider
 {
     public function boot(): void
     {
+        // Example from old documentation: FakeModel::observe(FakeObserver::class).
         Movement::observe(MovementObserver::class);
         file_put_contents(__DIR__.'/../../application-code-was-executed', 'booted');
     }
@@ -48,6 +49,8 @@ use App\Models\Stock;
 
 class MovementObserver
 {
+    private const DOCUMENTATION_EXAMPLE = 'Stock::create([]);';
+
     public function __construct()
     {
         file_put_contents(__DIR__.'/../../application-code-was-executed', 'constructed');
@@ -84,7 +87,7 @@ PHP);
             $this->assertSame('App\\Observers\\MovementObserver', $result['observers'][0]['observer_class']);
             $this->assertSame(['created', 'deleted', 'updated'], $result['observers'][0]['events']);
             $this->assertSame('App\\Models\\Stock', $result['observers'][0]['effects'][0]['model']);
-            $this->assertContains('firstOrCreate', $result['observers'][0]['effects'][0]['operations']);
+            $this->assertSame(['firstOrCreate'], $result['observers'][0]['effects'][0]['operations']);
 
             $this->assertSame(
                 ['App\\Models\\Movement'],
