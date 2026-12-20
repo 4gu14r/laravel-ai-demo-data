@@ -30,7 +30,6 @@ class GenerateCommand extends Command
     ): int {
         try {
             $profile = $this->loadProfile();
-            $profile = $this->filterProfile($profile);
             $workflowAnalysis = (array) ($profile['workflow_analysis'] ?? []);
             $operations = (array) ($workflowAnalysis['domain_understanding']['operations'] ?? []);
             $storedScenario = $workflowAnalysis['scenario_plan'] ?? null;
@@ -39,6 +38,7 @@ class GenerateCommand extends Command
             } else {
                 $scenario = null;
             }
+            $profile = $this->filterProfile($profile);
 
             $options = [
                 'force' => (bool) $this->option('force'),
@@ -49,7 +49,7 @@ class GenerateCommand extends Command
             $persister->assertEnvironmentAllowed($options);
 
             if ($this->option('dry-run')) {
-                if (is_array($scenario) && ($scenario['status'] ?? null) === 'validated') {
+                if (is_array($scenario) && ($scenario['status'] ?? null) === 'validated' && trim((string) $this->option('only')) === '') {
                     $this->newLine();
                     $this->components->info('Validated business scenario: '.$scenario['scenario_name']);
                     $this->line($scenario['goal']);
@@ -59,6 +59,8 @@ class GenerateCommand extends Command
                     }
                     $this->comment('This is a validated plan only. No discovered application operation is executed by the dry run.');
                     $this->newLine();
+                } elseif (is_array($scenario) && ($scenario['status'] ?? null) === 'validated') {
+                    $this->comment('The full business scenario was validated, but --only restricts this dry run to selected models; the full scenario is not displayed as the generation scope.');
                 }
 
                 $plan = $generator->generateProfile($profile, $options);
