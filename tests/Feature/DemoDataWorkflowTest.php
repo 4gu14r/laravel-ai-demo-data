@@ -91,13 +91,6 @@ class DemoDataWorkflowTest extends TestCase
         config()->set('demo-data.generation.max_retries', 0);
     }
 
-
-    public function test_interface_free_workflow_convention_validates_runtime_parameter_types(): void
-    {
-        $this->assertTrue(DemoDataWorkflowInspector::supports(ConventionDemoWorkflow::class));
-        $this->assertFalse(DemoDataWorkflowInspector::supports(\\Aguiar\\LaravelAiDemoData\\Tests\\Fixtures\\ConventionDemoInvalidWorkflow::class));
-    }
-
     public function test_interface_free_workflow_convention_validates_runtime_parameter_types(): void
     {
         $this->assertTrue(DemoDataWorkflowInspector::supports(ConventionDemoWorkflow::class));
