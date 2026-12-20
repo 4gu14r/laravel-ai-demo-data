@@ -196,8 +196,9 @@ class FactoryDefinitionInspector
 
             if ($hasPayloadSchema || $hasWorkflowDeclaration) {
                 if (! $hasPayloadSchema || ! $hasWorkflowDeclaration) {
+                    $factoryClass = $factory::class;
                     throw new InvalidArgumentException(
-                        "The factory {$factory::class} must expose both demoDataPayloadSchema() and demoDataWorkflow().",
+                        "The factory {$factoryClass} must expose both demoDataPayloadSchema() and demoDataWorkflow().",
                     );
                 }
 
