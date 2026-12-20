@@ -436,6 +436,70 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame('completed', $run->fresh()->status);
     }
 
+    public function test_it_refuses_legacy_cleanup_when_run_timestamp_evidence_is_incomplete(): void
+    {
+        $now = now();
+
+        $product = AggregateProduct::query()->create([
+            'name' => 'Missing run timestamp product',
+            'sale_price' => 50,
+        ]);
+
+        $stock = new AggregateStock();
+        $stock->product_id = $product->getKey();
+        $stock->quantity = 7;
+        $stock->created_at = $now;
+        $stock->updated_at = $now;
+        $stock->save();
+
+        $run = DemoDataRun::query()->create([
+            'profile_name' => 'legacy-cleanup-without-timestamps',
+            'provider' => 'gemini',
+            'environment' => 'testing',
+            'status' => 'completed',
+            'metadata' => [
+                'workflow_analysis' => [
+                    'derived_models' => [
+                        AggregateStock::class => [
+                            'sources' => [AggregateOrderLine::class],
+                            'reason' => 'Stock is maintained by the application order-line observer.',
+                        ],
+                    ],
+                ],
+            ],
+            'started_at' => null,
+            'completed_at' => $now,
+        ]);
+
+        DemoDataRunItem::query()->create([
+            'run_id' => $run->getKey(),
+            'model_class' => AggregateProduct::class,
+            'model_id' => (string) $product->getKey(),
+        ]);
+        // The source class is represented in this run, but the historical source
+        // row is already absent. Missing run timestamps still prevent auto-cleanup.
+        DemoDataRunItem::query()->create([
+            'run_id' => $run->getKey(),
+            'model_class' => AggregateOrderLine::class,
+            'model_id' => '999999',
+        ]);
+
+        try {
+            app(DemoDataCleanupService::class)->cleanup($run);
+            $this->fail('Cleanup should refuse automatic deletion without a complete run time window.');
+        } catch (UnsafeCleanupException $exception) {
+            $this->assertStringContainsString('aggregate_stocks', $exception->getMessage());
+        }
+
+        $this->assertDatabaseHas('aggregate_products', ['id' => $product->getKey()]);
+        $this->assertDatabaseHas('aggregate_stocks', [
+            'id' => $stock->getKey(),
+            'product_id' => $product->getKey(),
+            'quantity' => 7,
+        ]);
+        $this->assertSame('completed', $run->fresh()->status);
+    }
+
     public function test_it_rejects_an_aggregate_item_that_references_a_nonexistent_catalog_record(): void
     {
         Http::fake(function (Request $request) {
