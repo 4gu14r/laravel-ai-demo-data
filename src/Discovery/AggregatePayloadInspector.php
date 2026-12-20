@@ -58,6 +58,29 @@ class AggregatePayloadInspector
         return null;
     }
     /**
+     * A recursive belongs-to relation is not a catalog dependency when its
+     * foreign key is nullable. The Laravel factory remains responsible for
+     * its default value (normally null).
+     */
+    private function isNullableForeignKey(string $modelClass, string $foreignKey): bool
+    {
+        $model = new $modelClass();
+        $schema = $model->getConnection()->getSchemaBuilder();
+
+        if (! method_exists($schema, 'getColumns')) {
+            return false;
+        }
+
+        foreach ($schema->getColumns($model->getTable()) as $column) {
+            if (($column['name'] ?? null) === $foreignKey) {
+                return (bool) ($column['nullable'] ?? false);
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $profile
      * @param array<string, mixed>|null $parentFactory
      * @return array{
@@ -176,6 +199,18 @@ class AggregatePayloadInspector
                 $relatedClass = $childRelationship['related_model'];
                 if ($relatedClass === $parentClass || ($childRelationship['foreign_key'] ?? null) === ($relationship['foreign_key'] ?? null)) {
                     continue;
+                }
+
+                if ($relatedClass === $childClass) {
+                    $foreignKey = $childRelationship['foreign_key'] ?? null;
+
+                    if (is_string($foreignKey) && $this->isNullableForeignKey($childClass, $foreignKey)) {
+                        continue;
+                    }
+
+                    throw new InvalidArgumentException(
+                        "Cannot generate {$parentClass}::{$name} automatically because {$childClass}::{$childRelationName} is a required self-referential relationship without a safe generated reference. Make its foreign key nullable or use an application-owned workflow.",
+                    );
                 }
 
                 $reference = $this->referenceDefinition($profile, $relatedClass);
