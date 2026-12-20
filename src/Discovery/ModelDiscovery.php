@@ -120,6 +120,7 @@ class ModelDiscovery
                         'description' => $definition['description'] !== ''
                             ? $definition['description']
                             : "Gemini will infer the meaning of {$field} from the model and factory metadata.",
+                        ...(! empty($definition['allowed_values']) ? ['allowed_values' => $definition['allowed_values']] : []),
                     ];
                 }
 
