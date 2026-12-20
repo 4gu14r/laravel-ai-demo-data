@@ -159,6 +159,7 @@ class ProjectProfileAnalyzer
                 'file' => $item['file'],
                 'start_line' => $item['start_line'],
                 'end_line' => $item['end_line'],
+                'source_hash' => $item['source_hash'] ?? null,
                 'parameters' => $item['parameters'] ?? [],
                 'return_type' => $item['return_type'] ?? null,
                 'calls' => $item['calls'] ?? [],
