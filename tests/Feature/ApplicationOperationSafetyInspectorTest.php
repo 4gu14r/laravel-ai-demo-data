@@ -95,6 +95,53 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         $this->assertContains('App\\Observers\\ProductObserver::created', $result['checked_methods']);
     }
 
+    public function test_it_inspects_overridden_model_methods_instead_of_trusting_eloquent_allowlists(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Models\\Product::create',
+                            'method' => 'create',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            'App\\Models\\Product' => [
+                'file' => 'app/Models/Product.php',
+                'methods' => [
+                    'create' => [
+                        'visibility' => 'public',
+                        'static' => true,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Support\\Facades\\Mail::send',
+                            'method' => 'send',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('blocked side effect');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+    }
+
     public function test_it_blocks_external_mail_and_payment_side_effects(): void
     {
         foreach ([
