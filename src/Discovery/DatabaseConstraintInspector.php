@@ -6,13 +6,14 @@ namespace Aguiar\LaravelAiDemoData\Discovery;
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
+use InvalidArgumentException;
 use Throwable;
 
 /**
  * Read finite value restrictions from the active database schema.
  *
- * Only recognizable finite constraints are returned. Arbitrary CHECK
- * expressions such as ranges and multi-column business rules are not guessed.
+ * Only standalone, single-column finite constraints are inferred. Composite
+ * and logical CHECK expressions are deliberately ignored rather than guessed.
  */
 class DatabaseConstraintInspector
 {
@@ -32,6 +33,10 @@ class DatabaseConstraintInspector
                 'sqlsrv' => $this->sqlServer($connection, $table),
                 default => [],
             };
+        } catch (InvalidArgumentException $exception) {
+            // An empty intersection means the schema declares contradictory
+            // finite constraints. Do not silently fall back to free-form AI.
+            throw $exception;
         } catch (Throwable) {
             // Explicit Factory constraints and PHP enum casts remain available
             // as deterministic fallbacks when schema introspection is unavailable.
@@ -51,11 +56,10 @@ class DatabaseConstraintInspector
                 SELECT attribute.attname AS column_name, enum.enumlabel AS allowed_value
                 FROM pg_attribute AS attribute
                 INNER JOIN pg_class AS relation ON relation.oid = attribute.attrelid
-                INNER JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
                 INNER JOIN pg_type AS data_type ON data_type.oid = attribute.atttypid
                 INNER JOIN pg_enum AS enum ON enum.enumtypid = data_type.oid
                 WHERE relation.relname = ?
-                  AND namespace.nspname = ANY (current_schemas(false))
+                  AND pg_table_is_visible(relation.oid)
                   AND attribute.attnum > 0
                   AND NOT attribute.attisdropped
                 ORDER BY attribute.attnum, enum.enumsortorder
@@ -74,14 +78,14 @@ class DatabaseConstraintInspector
                        pg_get_constraintdef(constraint_row.oid) AS definition
                 FROM pg_constraint AS constraint_row
                 INNER JOIN pg_class AS relation ON relation.oid = constraint_row.conrelid
-                INNER JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
                 INNER JOIN unnest(constraint_row.conkey) AS constrained_column(attnum) ON TRUE
                 INNER JOIN pg_attribute AS attribute
                     ON attribute.attrelid = relation.oid
                    AND attribute.attnum = constrained_column.attnum
                 WHERE constraint_row.contype = 'c'
                   AND relation.relname = ?
-                  AND namespace.nspname = ANY (current_schemas(false))
+                  AND pg_table_is_visible(relation.oid)
+                  AND cardinality(constraint_row.conkey) = 1
             SQL,
             [$table],
         );
@@ -91,7 +95,7 @@ class DatabaseConstraintInspector
             $values = $this->valuesFromCheck((string) $row->definition, $column);
 
             if ($values !== null) {
-                $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values);
+                $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values, $column);
             }
         }
 
@@ -116,7 +120,7 @@ class DatabaseConstraintInspector
                 $values = $this->valuesFromCheck($expression, $column);
 
                 if ($values !== null) {
-                    $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values);
+                    $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values, $column);
                 }
             }
         }
@@ -143,11 +147,16 @@ class DatabaseConstraintInspector
         );
 
         foreach ($enumRows as $row) {
-            $column = (string) $row->column_name;
-            $values = $this->sqlStringLiterals((string) $row->column_type);
+            $columnType = (string) $row->column_type;
 
-            if ($values !== []) {
-                $allowed[$column] = $values;
+            if (preg_match('/^enum\s*\((.*)\)$/is', $columnType, $match) !== 1) {
+                continue;
+            }
+
+            $values = $this->scalarList($match[1]);
+
+            if ($values !== null) {
+                $allowed[(string) $row->column_name] = $values;
             }
         }
 
@@ -172,7 +181,7 @@ class DatabaseConstraintInspector
                 $values = $this->valuesFromCheck($expression, $column);
 
                 if ($values !== null) {
-                    $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values);
+                    $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values, $column);
                 }
             }
         }
@@ -205,7 +214,7 @@ class DatabaseConstraintInspector
                 $values = $this->valuesFromCheck($expression, $column);
 
                 if ($values !== null) {
-                    $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values);
+                    $allowed[$column] = $this->intersect($allowed[$column] ?? null, $values, $column);
                 }
             }
         }
@@ -221,7 +230,8 @@ class DatabaseConstraintInspector
         $expressions = [];
         $offset = 0;
 
-        while (($position = stripos($definition, 'CHECK', $offset)) !== false) {
+        while (preg_match('/\bCHECK\s*\(/i', $definition, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $position = $match[0][1];
             $open = strpos($definition, '(', $position + 5);
 
             if ($open === false) {
@@ -278,7 +288,7 @@ class DatabaseConstraintInspector
     private function columnNames(string $expression): array
     {
         preg_match_all(
-            '/(?:["\x60\[])([A-Za-z_][A-Za-z0-9_]*)["\x60\]]|(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])/',
+            '/(?:"([A-Za-z_][A-Za-z0-9_]*)"|\x60([A-Za-z_][A-Za-z0-9_]*)\x60|\[([A-Za-z_][A-Za-z0-9_]*)\]|(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_]))/',
             $expression,
             $matches,
         );
@@ -290,7 +300,7 @@ class DatabaseConstraintInspector
         ];
         $columns = [];
 
-        foreach (array_merge($matches[1] ?? [], $matches[2] ?? []) as $name) {
+        foreach (array_merge($matches[1] ?? [], $matches[2] ?? [], $matches[3] ?? [], $matches[4] ?? []) as $name) {
             if ($name === '' || in_array(strtoupper($name), $reserved, true)) {
                 continue;
             }
@@ -303,81 +313,225 @@ class DatabaseConstraintInspector
 
     /**
      * Extract a finite IN (...) or PostgreSQL = ANY (ARRAY[...]) list for one
-     * exact column. Other CHECK expression shapes are intentionally ignored.
+     * exact column. The complete CHECK expression must be a single comparison.
      *
      * @return array<int, string|int|float|bool>|null
      */
     private function valuesFromCheck(string $expression, string $column): ?array
     {
+        $expression = trim($expression);
+
+        if (preg_match('/^CHECK\s*\((.*)\)\s*$/is', $expression, $checkMatch) === 1) {
+            $expression = $checkMatch[1];
+        }
+
+        $expression = $this->stripOuterParentheses($expression);
         $quotedColumn = preg_quote($column, '/');
         $identifier = '(?:"'.$quotedColumn.'"|\x60'.$quotedColumn.'\x60|\['.$quotedColumn.'\]|'.$quotedColumn.')';
+        $leftOperand = '\(?\s*'.$identifier.'\s*\)?';
+        $cast = '(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z_][A-Za-z0-9_]*)?(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\[\])?)?';
 
         if (preg_match(
-            '/'.$identifier.'\s*(?:::\s*[A-Za-z_][A-Za-z0-9_ ]*)?\s+NOT\s+IN\s*\(/i',
-            $expression,
-        ) === 1) {
-            return null;
-        }
-
-        $list = null;
-
-        if (preg_match(
-            '/'.$identifier.'\s*(?:::\s*[A-Za-z_][A-Za-z0-9_ ]*)?\s+IN\s*\(([^()]*)\)/i',
+            '/^\s*'.$leftOperand.$cast.'\s+IN\s*\((.*)\)\s*$/is',
             $expression,
             $match,
         ) === 1) {
-            $list = $match[1];
-        } elseif (preg_match(
-            '/\(?\s*'.$identifier.'\s*\)?\s*(?:::\s*[A-Za-z_][A-Za-z0-9_ ]*)?\s*=\s*ANY\s*\(\s*\(?\s*ARRAY\s*\[([^\]]+)\]/i',
-            $expression,
-            $match,
-        ) === 1) {
-            $list = $match[1];
+            return $this->scalarList($match[1]);
         }
 
-        if ($list === null) {
+        if (preg_match(
+            '/^\s*'.$leftOperand.$cast.'\s*=\s*ANY\s*\((.*)\)\s*$/is',
+            $expression,
+            $match,
+        ) !== 1) {
             return null;
         }
 
-        $values = $this->sqlStringLiterals($list);
+        $arrayExpression = $this->stripOuterParentheses($match[1]);
 
-        if ($values !== []) {
-            return $values;
+        if (preg_match(
+            '/^\s*\(?\s*ARRAY\s*\[(.*)\]\s*\)?'.$cast.'\s*$/is',
+            $arrayExpression,
+            $arrayMatch,
+        ) !== 1) {
+            return null;
         }
 
-        $tokens = array_map('trim', explode(',', $list));
-        $scalars = [];
+        return $this->scalarList($arrayMatch[1]);
+    }
+
+    private function stripOuterParentheses(string $expression): string
+    {
+        $expression = trim($expression);
+
+        while (strlen($expression) >= 2
+            && $expression[0] === '('
+            && $expression[strlen($expression) - 1] === ')') {
+            $depth = 0;
+            $quote = null;
+            $wrapped = true;
+            $length = strlen($expression);
+
+            for ($index = 0; $index < $length; $index++) {
+                $character = $expression[$index];
+
+                if ($quote !== null) {
+                    if ($character === $quote) {
+                        if (($expression[$index + 1] ?? null) === $quote) {
+                            $index++;
+                            continue;
+                        }
+
+                        $quote = null;
+                    }
+
+                    continue;
+                }
+
+                if ($character === "'" || $character === '"' || ord($character) === 96) {
+                    $quote = $character;
+                    continue;
+                }
+
+                if ($character === '(') {
+                    $depth++;
+                } elseif ($character === ')') {
+                    $depth--;
+
+                    if ($depth === 0 && $index < $length - 1) {
+                        $wrapped = false;
+                        break;
+                    }
+                }
+            }
+
+            if (! $wrapped || $depth !== 0 || $quote !== null) {
+                break;
+            }
+
+            $expression = trim(substr($expression, 1, -1));
+        }
+
+        return $expression;
+    }
+
+    /**
+     * Parse a comma-separated list containing only SQL scalar literals.
+     *
+     * @return array<int, string|int|float|bool>|null
+     */
+    private function scalarList(string $expression): ?array
+    {
+        $tokens = $this->splitSqlList($expression);
+
+        if ($tokens === []) {
+            return null;
+        }
+
+        $values = [];
 
         foreach ($tokens as $token) {
-            $token = preg_replace('/::[A-Za-z_][A-Za-z0-9_ ]*$/', '', $token) ?? $token;
+            $value = $this->scalarValue($token);
 
-            if (preg_match('/^-?\d+$/', $token) === 1) {
-                $scalars[] = (int) $token;
-            } elseif (preg_match('/^-?\d+\.\d+$/', $token) === 1) {
-                $scalars[] = (float) $token;
-            } elseif (in_array(strtoupper($token), ['TRUE', 'FALSE'], true)) {
-                $scalars[] = strtoupper($token) === 'TRUE';
-            } else {
+            if ($value === null) {
                 return null;
+            }
+
+            if (! in_array($value, $values, true)) {
+                $values[] = $value;
             }
         }
 
-        return $scalars !== [] ? array_values(array_unique($scalars, SORT_REGULAR)) : null;
+        return $values !== [] ? $values : null;
     }
 
     /**
      * @return array<int, string>
      */
-    private function sqlStringLiterals(string $expression): array
+    private function splitSqlList(string $expression): array
     {
-        preg_match_all("/'((?:''|[^'])*)'/", $expression, $matches);
+        $tokens = [];
+        $current = '';
+        $quoted = false;
+        $depth = 0;
+        $length = strlen($expression);
 
-        $values = array_map(
-            static fn (string $value): string => str_replace("''", "'", $value),
-            $matches[1] ?? [],
-        );
+        for ($index = 0; $index < $length; $index++) {
+            $character = $expression[$index];
 
-        return array_values(array_unique($values));
+            if ($quoted) {
+                $current .= $character;
+
+                if ($character === "'") {
+                    if (($expression[$index + 1] ?? null) === "'") {
+                        $current .= $expression[++$index];
+                    } else {
+                        $quoted = false;
+                    }
+                }
+
+                continue;
+            }
+
+            if ($character === "'") {
+                $quoted = true;
+                $current .= $character;
+                continue;
+            }
+
+            if ($character === '(') {
+                $depth++;
+            } elseif ($character === ')') {
+                $depth--;
+
+                if ($depth < 0) {
+                    return [];
+                }
+            }
+
+            if ($character === ',' && $depth === 0) {
+                $tokens[] = trim($current);
+                $current = '';
+                continue;
+            }
+
+            $current .= $character;
+        }
+
+        if ($quoted || $depth !== 0) {
+            return [];
+        }
+
+        $tokens[] = trim($current);
+
+        return array_values(array_filter($tokens, static fn (string $token): bool => $token !== ''));
+    }
+
+    /**
+     * @return string|int|float|bool|null
+     */
+    private function scalarValue(string $token): string|int|float|bool|null
+    {
+        $token = trim($token);
+        $cast = '(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z_][A-Za-z0-9_]*)?(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\[\])?)?';
+
+        if (preg_match('~^\'((?:\'\'|[^\'])*)\''.$cast.'$~is', $token, $match) === 1) {
+            return str_replace("''", "'", $match[1]);
+        }
+
+        if (preg_match('/^(-?\d+)'.$cast.'$/i', $token, $match) === 1) {
+            return (int) $match[1];
+        }
+
+        if (preg_match('/^(-?\d+\.\d+)'.$cast.'$/i', $token, $match) === 1) {
+            return (float) $match[1];
+        }
+
+        if (preg_match('/^(TRUE|FALSE)'.$cast.'$/i', $token, $match) === 1) {
+            return strtoupper($match[1]) === 'TRUE';
+        }
+
+        return null;
     }
 
     /**
@@ -387,14 +541,20 @@ class DatabaseConstraintInspector
     private function normalize(array $allowed): array
     {
         foreach ($allowed as $column => $values) {
-            $values = array_values(array_unique($values, SORT_REGULAR));
+            $unique = [];
 
-            if ($values === []) {
+            foreach ($values as $value) {
+                if (! in_array($value, $unique, true)) {
+                    $unique[] = $value;
+                }
+            }
+
+            if ($unique === []) {
                 unset($allowed[$column]);
                 continue;
             }
 
-            $allowed[$column] = $values;
+            $allowed[$column] = $unique;
         }
 
         return $allowed;
@@ -405,15 +565,40 @@ class DatabaseConstraintInspector
      * @param array<int, string|int|float|bool> $next
      * @return array<int, string|int|float|bool>
      */
-    private function intersect(?array $current, array $next): array
+    private function intersect(?array $current, array $next, string $column): array
     {
         if ($current === null) {
-            return $next;
+            return $this->uniqueStrict($next);
         }
 
-        return array_values(array_filter(
+        $intersection = array_values(array_filter(
             $current,
             static fn (string|int|float|bool $value): bool => in_array($value, $next, true),
         ));
+
+        if ($intersection === []) {
+            throw new InvalidArgumentException(
+                "Conflicting finite database constraints were found for column '{$column}'.",
+            );
+        }
+
+        return $this->uniqueStrict($intersection);
+    }
+
+    /**
+     * @param array<int, string|int|float|bool> $values
+     * @return array<int, string|int|float|bool>
+     */
+    private function uniqueStrict(array $values): array
+    {
+        $unique = [];
+
+        foreach ($values as $value) {
+            if (! in_array($value, $unique, true)) {
+                $unique[] = $value;
+            }
+        }
+
+        return $unique;
     }
 }
