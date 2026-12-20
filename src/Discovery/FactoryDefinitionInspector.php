@@ -230,6 +230,7 @@ class FactoryDefinitionInspector
                 }
 
                 $allowedValues = $fieldRules[$name]['allowed_values'] ?? null;
+                $maximumLength = $fieldRules[$name]['max_length'] ?? null;
                 $attributes[$name] = [
                     'type' => $type,
                     'database_type' => (string) ($column['type_name'] ?? $column['type'] ?? 'unknown'),
