@@ -96,10 +96,23 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
             ],
         ]);
 
+        $operation = [
+            'name' => 'Create order',
+            'entrypoint' => [
+                'class' => 'App\\Services\\OrderService',
+                'method' => 'create',
+                'evidence_id' => 'ev_order_create',
+            ],
+        ];
+
         $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
-            $this->operation(),
+            $operation,
             $graph,
-            $this->sourceEvidence(),
+            [[
+                'id' => 'ev_order_create',
+                'symbol' => 'App\\Services\\OrderService::create',
+                'source_hash' => 'source-hash',
+            ]],
             [
                 'App\\Models\\Product' => [],
                 'App\\Models\\Order' => [
