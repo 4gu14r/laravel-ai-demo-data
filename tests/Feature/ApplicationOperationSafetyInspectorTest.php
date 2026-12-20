@@ -5,13 +5,31 @@ declare(strict_types=1);
 namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
-use Aguiar\LaravelAiDemoData\Tests\TestCase;
-use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCustomMethodProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoStock;
+use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use InvalidArgumentException;
 
 class ApplicationOperationSafetyInspectorTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Model discovery loads consumer models before safety inspection. Mirror
+        // that here so reflection can verify inherited Laravel implementations.
+        class_exists(DemoProduct::class);
+
+        if (! class_exists('App\\Models\\Product', false)) {
+            class_alias(DemoProduct::class, 'App\\Models\\Product');
+        }
+
+        if (! class_exists('App\\Models\\Stock', false)) {
+            class_alias(DemoStock::class, 'App\\Models\\Stock');
+        }
+    }
+
     public function test_it_allows_a_source_verified_factory_replacement_through_eloquent(): void
     {
         $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
