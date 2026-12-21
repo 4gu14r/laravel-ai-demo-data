@@ -129,6 +129,18 @@ class ProjectProfileAnalyzerTest extends TestCase
         });
     }
 
+    public function test_domain_identity_cannot_claim_high_confidence_without_source_evidence(): void
+    {
+        $recommendation = $this->validRecommendation();
+        $recommendation['project_understanding']['domain_identity']['confidence'] = 'high';
+        $this->fakeGemini($recommendation);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('cannot assign medium or high confidence');
+
+        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+    }
+
     public function test_domain_identity_is_grounded_in_selected_project_documentation(): void
     {
         $document = 'This platform is a beverage distributor management system for products, suppliers, purchases, sales, and stock.';
