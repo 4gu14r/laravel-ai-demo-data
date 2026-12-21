@@ -900,6 +900,206 @@ class DataGenerationService
     }
 
     /**
+     * Ensure every generated catalog contains the exact values required by
+     * locally verified conditional relationship rules. Failed coverage is
+     * retried through the existing fresh-response correction path.
+     *
+     * @param array<int, array<string, mixed>> $records
+     * @param array<string, array<int, array<string, mixed>>> $requirements
+     */
+    private function assertRequiredConditionValues(array $records, string $modelClass, array $requirements): void
+    {
+        foreach ($requirements as $field => $conditions) {
+            if (! is_string($field) || ! is_array($conditions)) {
+                continue;
+            }
+
+            foreach ($conditions as $condition) {
+                if (! is_array($condition)) {
+                    continue;
+                }
+
+                $matchingCount = 0;
+                foreach ($records as $record) {
+                    if ($this->conditionMatchesValue($record[$field] ?? null, $condition)) {
+                        $matchingCount++;
+                    }
+                }
+
+                if ($matchingCount === 0) {
+                    throw new AggregateCatalogReferenceException(
+                        "Generated {$modelClass} catalog has no record whose '{$field}' value satisfies the discovered conditional relationship. Required condition: "
+                        .json_encode($condition, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    );
+                }
+
+                if (($condition['require_non_matching'] ?? false) === true
+                    && $matchingCount === count($records)) {
+                    throw new AggregateCatalogReferenceException(
+                        "Generated {$modelClass} catalog contains only records matching '{$field}'. At least one non-matching catalog record is required so conditional relationships can be represented accurately.",
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Attach exact generated belongs-to catalog selections to parent payloads
+     * and retain the locally evaluated match result for second-phase aggregates.
+     *
+     * @param array<string, mixed> $profile
+     * @param array<string, array<int, array<string, mixed>>> $payloads
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function assignConditionalRelationshipCatalogs(array $profile, array $payloads): array
+    {
+        foreach ((array) data_get($profile, 'workflow_analysis.conditional_relationships', []) as $rule) {
+            if (! is_array($rule)
+                || ! is_string($rule['parent_model'] ?? null)
+                || ! is_string($rule['aggregate_relationship'] ?? null)
+                || ! is_array($rule['condition'] ?? null)) {
+                continue;
+            }
+
+            $parentClass = $rule['parent_model'];
+            $aggregateRelationship = substr($rule['aggregate_relationship'], strlen($parentClass.'::'));
+            if ($aggregateRelationship === '' || ! isset($payloads[$parentClass])) {
+                continue;
+            }
+
+            $condition = $rule['condition'];
+            $parentRecords = $payloads[$parentClass];
+            if ($parentRecords === []) {
+                continue;
+            }
+
+            $relationName = $condition['relation'] ?? null;
+            $conditionField = $condition['field'] ?? null;
+            $conditionContext = [
+                'aggregate_relationship' => $aggregateRelationship,
+                'condition_relation' => $relationName,
+                'condition_field' => $conditionField,
+                'operator' => $condition['operator'] ?? 'in',
+                'values' => $condition['values'] ?? [],
+                'normalizer' => $condition['normalizer'] ?? 'none',
+            ];
+
+            if (! is_string($conditionField) || $conditionField === '') {
+                throw new InvalidArgumentException("Conditional aggregate {$rule['aggregate_relationship']} has no valid condition field.");
+            }
+
+            if ($relationName === null) {
+                foreach ($parentRecords as $index => $parentRecord) {
+                    $actualValue = $parentRecord[$conditionField] ?? null;
+                    $matches = $this->conditionMatchesValue($actualValue, $condition);
+                    $payloads[$parentClass][$index]['__demo_data_conditional_context'][$aggregateRelationship] = [
+                        ...$conditionContext,
+                        'value' => $actualValue,
+                        'matches' => $matches,
+                    ];
+                }
+
+                continue;
+            }
+
+            if (! is_string($relationName)
+                || ! is_string($condition['related_model'] ?? null)) {
+                throw new InvalidArgumentException("Conditional aggregate {$rule['aggregate_relationship']} has an invalid belongs-to condition.");
+            }
+
+            $relatedClass = $condition['related_model'];
+            $relatedRecords = $payloads[$relatedClass] ?? [];
+            if ($relatedRecords === []) {
+                throw new InvalidArgumentException(
+                    "Conditional aggregate {$rule['aggregate_relationship']} requires generated {$relatedClass} catalog records before parent records can be assigned.",
+                );
+            }
+
+            $matchingRecords = [];
+            $nonMatchingRecords = [];
+            foreach ($relatedRecords as $relatedRecord) {
+                $matches = $this->conditionMatchesValue($relatedRecord[$conditionField] ?? null, $condition);
+                if ($matches) {
+                    $matchingRecords[] = $relatedRecord;
+                } else {
+                    $nonMatchingRecords[] = $relatedRecord;
+                }
+            }
+
+            if ($matchingRecords === []) {
+                throw new AggregateCatalogReferenceException(
+                    "The generated {$relatedClass} catalog does not contain a record satisfying the condition for {$rule['aggregate_relationship']}.",
+                );
+            }
+
+            if (count($parentRecords) > 1 && $nonMatchingRecords === []) {
+                throw new AggregateCatalogReferenceException(
+                    "The generated {$relatedClass} catalog contains no non-matching record for {$rule['aggregate_relationship']}. Generate both matching and non-matching catalog values.",
+                );
+            }
+
+            foreach ($parentRecords as $index => $parentRecord) {
+                $mustMatch = count($parentRecords) === 1 || $index === 0;
+                $selectedPool = $mustMatch ? $matchingRecords : $nonMatchingRecords;
+                $selectedRecord = $selectedPool[($index - ($mustMatch ? 0 : 1)) % count($selectedPool)];
+                $actualValue = $selectedRecord[$conditionField] ?? null;
+                $matches = $this->conditionMatchesValue($actualValue, $condition);
+
+                $payloads[$parentClass][$index]['__demo_data_conditional_relations'][$relationName] = [
+                    'related_model' => $relatedClass,
+                    'field' => $conditionField,
+                    'value' => $actualValue,
+                    'condition' => $condition,
+                ];
+                $payloads[$parentClass][$index]['__demo_data_conditional_context'][$aggregateRelationship] = [
+                    ...$conditionContext,
+                    'related_model' => $relatedClass,
+                    'value' => $actualValue,
+                    'matches' => $matches,
+                ];
+            }
+        }
+
+        return $payloads;
+    }
+
+    /**
+     * Evaluate only the small, explicitly supported scalar condition language.
+     * Unknown types and unsupported normalizers never match.
+     *
+     * @param array<string, mixed> $condition
+     */
+    private function conditionMatchesValue(mixed $actualValue, array $condition): bool
+    {
+        if (! is_scalar($actualValue)) {
+            return false;
+        }
+
+        $normalizer = (string) ($condition['normalizer'] ?? 'none');
+        $normalize = static function (string $value) use ($normalizer): string {
+            return match ($normalizer) {
+                'lower-trim' => mb_strtolower(trim($value)),
+                'ascii-lower-trim' => mb_strtolower(Str::ascii(trim($value))),
+                default => $value,
+            };
+        };
+
+        $actual = $normalize((string) $actualValue);
+        $allowedValues = array_values(array_filter(
+            (array) ($condition['values'] ?? []),
+            'is_scalar',
+        ));
+        $normalizedValues = array_map(static fn (mixed $value): string => $normalize((string) $value), $allowedValues);
+        $contains = in_array($actual, $normalizedValues, true);
+
+        return match ($condition['operator'] ?? 'in') {
+            'in', 'equals' => $contains,
+            'not_in', 'not_equals' => ! $contains,
+            default => false,
+        };
+    }
+
+    /**
      * Validate that generated catalog natural keys can safely identify every
      * record before aggregate child payloads are allowed to reference them.
      *
