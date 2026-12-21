@@ -201,6 +201,18 @@ class DemoDataPersister
                                     );
                                 }
 
+                                $instanceReference = $payload['__demo_data_instance_ref'] ?? null;
+                                $workflowRelationReferences = (array) ($payload['__demo_data_relationship_references'] ?? []);
+                                if ($workflowRelationReferences !== []) {
+                                    throw new InvalidArgumentException(
+                                        "Model {$modelClass} uses an explicit Factory workflow and also has generated belongs-to selections. Resolve those relationships inside the application workflow instead of relying on package-managed Factory persistence.",
+                                    );
+                                }
+
+                                $trackedBefore = array_map(
+                                    static fn (Model $tracked): string => (string) $tracked->getKey(),
+                                    $context->createdModels($modelClass),
+                                );
                                 unset(
                                     $payload['__demo_data_instance_ref'],
                                     $payload['__demo_data_relationship_references'],
@@ -209,6 +221,21 @@ class DemoDataPersister
                                 );
                                 $workflow->persist($payload, $context);
                                 $created = $this->mergeTrackedModels($created, $context);
+
+                                if (is_string($instanceReference) && $instanceReference !== '') {
+                                    $newWorkflowModels = array_values(array_filter(
+                                        $context->createdModels($modelClass),
+                                        static fn (Model $tracked): bool => ! in_array((string) $tracked->getKey(), $trackedBefore, true),
+                                    ));
+
+                                    if (count($newWorkflowModels) !== 1) {
+                                        throw new InvalidArgumentException(
+                                            "Explicit workflow for {$modelClass} must create exactly one tracked model per generated catalog entry so related models can reference it safely.",
+                                        );
+                                    }
+
+                                    $createdReferences[$modelClass][$instanceReference] = $newWorkflowModels[0];
+                                }
 
                                 continue;
                             }
