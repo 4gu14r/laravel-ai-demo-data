@@ -465,7 +465,7 @@ PHP);
         $this->assertSame(0, $result['workflow_operation_count']);
         $this->assertSame(0, $result['workflow_step_count']);
         $this->assertArrayHasKey('project_understanding', $result['profile']['workflow_analysis']);
-        Http::assertSentCount(1);
+        Http::assertSentCount(3);
         Http::assertSent(function (Request $request): bool {
             $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
 
@@ -765,6 +765,8 @@ PHP);
         config()->set('demo-data.gemini.api_key', 'test-gemini-key');
         config()->set('demo-data.gemini.model', 'gemini-3.8-flash');
         config()->set('demo-data.generation.max_retries', 0);
+        config()->set('demo-data.analysis.max_retries', 0);
+        config()->set('demo-data.analysis.model_batch_size', 4);
         config()->set('demo-data.generation.cache', false);
 
         $response = static fn (array $data): array => [
@@ -779,17 +781,63 @@ PHP);
             ]],
         ];
 
-        if ($scenario !== null) {
-            $sequence = Http::sequence()
-                ->push($response($recommendation))
-                ->push($response($scenario));
-            Http::fake(['generativelanguage.googleapis.com/*' => $sequence]);
-
-            return;
-        }
-
         Http::fake([
-            'generativelanguage.googleapis.com/*' => Http::response($response($recommendation)),
+            'generativelanguage.googleapis.com/*' => function (Request $request) use ($recommendation, $scenario, $response) {
+                $schema = (array) data_get($request->data(), 'generationConfig.responseSchema', []);
+                $properties = (array) ($schema['properties'] ?? []);
+
+                if (array_key_exists('scenario_name', $properties)) {
+                    return Http::response($response($scenario ?? []));
+                }
+
+                if (array_key_exists('project_understanding', $properties)) {
+                    $data = [
+                        'project_context' => $recommendation['project_context'],
+                        'project_understanding' => $recommendation['project_understanding'],
+                    ];
+                    if (array_key_exists('domain_understanding', $recommendation)) {
+                        $data['domain_understanding'] = $recommendation['domain_understanding'];
+                    }
+
+                    return Http::response($response($data));
+                }
+
+                if (array_key_exists('models', $properties)) {
+                    $allowed = (array) data_get($schema, 'properties.models.items.properties.class.enum', []);
+                    $hasUnknown = collect($recommendation['models'] ?? [])
+                        ->contains(static fn (array $model): bool => ! in_array($model['class'] ?? null, $allowed, true));
+                    $models = $hasUnknown
+                        ? (array) ($recommendation['models'] ?? [])
+                        : array_values(array_filter(
+                            (array) ($recommendation['models'] ?? []),
+                            static fn (array $model): bool => in_array($model['class'] ?? null, $allowed, true),
+                        ));
+
+                    return Http::response($response(['models' => $models]));
+                }
+
+                if (array_key_exists('relationships', $properties)) {
+                    $allowed = (array) data_get($schema, 'properties.relationships.items.enum', []);
+                    $allRelationships = [];
+                    foreach ((array) ($recommendation['models'] ?? []) as $model) {
+                        foreach ((array) ($model['relationships'] ?? []) as $key) {
+                            $allRelationships[] = $key;
+                        }
+                    }
+
+                    $hasUnknown = collect($allRelationships)
+                        ->contains(static fn (mixed $key): bool => ! in_array($key, $allowed, true));
+                    $relationships = $hasUnknown
+                        ? $allRelationships
+                        : array_values(array_filter(
+                            $allRelationships,
+                            static fn (mixed $key): bool => in_array($key, $allowed, true),
+                        ));
+
+                    return Http::response($response(['relationships' => $relationships]));
+                }
+
+                return Http::response($response($recommendation));
+            },
         ]);
-    }
-}
+    }}
