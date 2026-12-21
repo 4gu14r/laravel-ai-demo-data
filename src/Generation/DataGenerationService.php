@@ -378,6 +378,7 @@ class DataGenerationService
         }
 
         $aggregateOnly = (bool) ($options['aggregate_only'] ?? false);
+        $requiredConditionValues = (array) ($options['required_condition_values'] ?? []);
         $fields = $aggregateOnly ? [] : $factory['attributes'];
         $aggregate = $this->aggregates->inspect(
             $profile,
@@ -489,6 +490,7 @@ class DataGenerationService
                         'parent_reference_name' => (string) ($options['aggregate_only_parent_reference_name'] ?? ''),
                         'parent_records' => (array) ($options['aggregate_only_parent_records'] ?? []),
                     ] : null,
+                    $requiredConditionValues,
                 );
 
                 $providerOptions = array_merge($options, [
@@ -515,6 +517,7 @@ class DataGenerationService
                     $providerOptions['aggregate_only_parent_reference_values'],
                     $providerOptions['aggregate_only_parent_reference_name'],
                     $providerOptions['aggregate_only_parent_records'],
+                    $providerOptions['required_condition_values'],
                 );
 
                 $data = $this->getPayload(
@@ -543,7 +546,10 @@ class DataGenerationService
             try {
                 $this->validateUniqueCatalogReferences($generated, $modelClass, $uniqueReferenceFields);
 
-                return $this->validateAggregateBusinessRules($generated, $fields, $aggregate);
+                $validated = $this->validateAggregateBusinessRules($generated, $fields, $aggregate);
+                $this->assertRequiredConditionValues($validated, $modelClass, $requiredConditionValues);
+
+                return $validated;
             } catch (AggregateCatalogReferenceException $exception) {
                 if ($referenceAttempts >= $maximumReferenceRetries) {
                     throw $exception;
@@ -753,6 +759,7 @@ class DataGenerationService
         ?string $validationFeedback = null,
         bool $inventoryBalanceFeedback = false,
         ?array $aggregateOnlyContext = null,
+        array $requiredConditionValues = [],
     ): string {
         $instructions = [];
 
@@ -808,6 +815,19 @@ class DataGenerationService
                 'evidence_ids' => $rule['evidence_ids'] ?? [],
             ];
         }
+        $conditionalRules = [];
+        foreach ((array) ($profile['workflow_analysis']['conditional_relationships'] ?? []) as $rule) {
+            if (! is_array($rule)) {
+                continue;
+            }
+
+            $parentModel = $rule['parent_model'] ?? null;
+            $conditionModel = $rule['condition']['related_model'] ?? null;
+            if ($parentModel === $modelClass || $conditionModel === $modelClass) {
+                $conditionalRules[] = $rule;
+            }
+        }
+
         $table = $model->getTable();
         $factoryClass = (string) ($factory['factory_class'] ?? 'unknown');
         $directionInstructions = $this->buildAggregateDirectionInstructions($fields, $payloadSchema);
@@ -822,7 +842,7 @@ class DataGenerationService
             $aggregateOnlyInstructions = "\nSECOND-PHASE AGGREGATE-ONLY TASK: The parent {$modelClass} records already exist. Do not create or change parent model attributes. Return exactly one result for each existing parent, identify it with '{$parentReferenceField}', and generate only the aggregate child collections described by the schema.\n"
                 ."Existing parent catalog (the '{$parentReferenceName}' value is the exact identity): "
                 .json_encode($parentRecords, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-                ."\nFor each child belongs-to reference, choose only the exact allowed catalog value. Do not invent names, IDs, or references. A parent must never be selected as its own component.";
+                ."\nFor every conditional relationship context, obey its locally evaluated matches value: when true, generate at least one child for that relationship; when false, return an empty array. Do not reinterpret or override the supplied condition result. For each child belongs-to reference, choose only the exact allowed catalog value. Do not invent names, IDs, or references. A parent must never be selected as its own component.";
         }
 
         foreach ($uniqueReferenceFields as $referenceField) {
@@ -852,6 +872,12 @@ class DataGenerationService
                 : '')
             .($relevantRules !== []
                 ? "Relevant business rules discovered in application source (respect confidence and evidence references; do not generalize beyond the described models): ".json_encode($relevantRules, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n"
+                : '')
+            .($conditionalRules !== []
+                ? "Verified conditional aggregate rules involving this model (source evidence and model relationships were checked locally): ".json_encode($conditionalRules, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n"
+                : '')
+            .($requiredConditionValues !== []
+                ? "Required catalog condition coverage: ".json_encode($requiredConditionValues, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).". The complete generated catalog must include at least one record matching each condition, plus a non-matching record whenever require_non_matching is true. Use only the exact discovered values and the real field.\n"
                 : '')
             ."Model attributes inferred from its Laravel factory definition:\n".implode("\n", $instructions)
             .($payloadSchema !== []
