@@ -226,9 +226,9 @@ PHP);
         File::put($request, <<<'PHP'
 <?php
 
-namespace App\\Http\\Requests\\Product;
+namespace App\Http\Requests\Product;
 
-use Illuminate\\Foundation\\Http\\FormRequest;
+use Illuminate\Foundation\Http\FormRequest;
 
 class StoreProductRequest extends FormRequest
 {
@@ -238,9 +238,9 @@ PHP);
         File::put($controller, <<<'PHP'
 <?php
 
-namespace App\\Http\\Controllers;
+namespace App\Http\Controllers;
 
-use App\\Http\\Requests\\Product\\StoreProductRequest;
+use App\Http\Requests\Product\StoreProductRequest;
 
 class ProductController
 {
