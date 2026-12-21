@@ -879,6 +879,15 @@ class ProjectProfileAnalyzer
             }
         }
 
+        array_walk_recursive(
+            (array) data_get($discovery, 'static_configuration.files', []),
+            static function (mixed $value) use (&$knownConditionValues): void {
+                if (is_string($value) && trim($value) !== '' && mb_strlen($value) <= 80) {
+                    $knownConditionValues[$value] = true;
+                }
+            },
+        );
+
         $conditionalRules = [];
         $seenConditionalRelationships = [];
         if (count($raw['conditional_relationships']) > 30) {
