@@ -31,8 +31,8 @@ The scanner:
 - reads only explicit project source directories; it never walks `vendor/`, `storage/`, `.env`, or database records;
 - does not include, evaluate, autoload, instantiate, or execute consumer PHP during source discovery;
 - skips symlinks and invalid/unreadable files;
-- is capped at 2,500 PHP files, 512 KB per file, and 30 MB total source bytes;
-- uses the configured evidence caps (32 methods, 2,400 characters per method, 36,000 total characters by default);
+- is capped at 2,500 PHP files, 512 KB per file, 30 MB total source bytes, and 12 seconds for AST discovery;
+- caps evidence collection at 15,000 scanned methods or 8 seconds, then uses the configured Gemini evidence limits (32 excerpts, 2,400 characters per excerpt, 36,000 total characters by default);
 - redacts free-form strings, comments, and long numeric literals before code evidence is sent.
 
 Static analysis cannot guarantee understanding of arbitrary dynamic PHP, reflection, dynamically assembled class names, runtime-generated queries, or external side effects. Gemini's natural-language business-rule interpretation is evidence-referenced guidance, not executable proof. Unknown or ambiguous behavior must remain an uncertainty. The package must never claim such a rule is enforced unless a deterministic validator actually verifies it.
