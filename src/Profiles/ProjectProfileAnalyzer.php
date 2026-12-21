@@ -118,6 +118,12 @@ class ProjectProfileAnalyzer
             (array) ($workflow['code_graph'] ?? []),
             array_values(array_unique($safeEnumTokens)),
         );
+        $sourceEvidence['truncated'] = (bool) ($sourceEvidence['truncated'] ?? false)
+            || (bool) data_get($workflow, 'code_graph.scan_truncated', false);
+        $sourceEvidence['warnings'] = array_values(array_unique(array_merge(
+            (array) ($sourceEvidence['warnings'] ?? []),
+            (array) data_get($workflow, 'code_graph.warnings', []),
+        )));
 
         // Literal-only config arrays are also citable evidence. They remain
         // separate from method excerpts and are never loaded as executable PHP.
@@ -327,6 +333,7 @@ class ProjectProfileAnalyzer
             'code_graph' => [
                 'scanned_files' => (int) ($workflow['code_graph']['scanned_files'] ?? 0),
                 'parsed_files' => (int) ($workflow['code_graph']['parsed_files'] ?? 0),
+                'scan_truncated' => (bool) ($workflow['code_graph']['scan_truncated'] ?? false),
                 'symbol_count' => count($workflow['code_graph']['symbols'] ?? []),
                 'edge_count' => count($workflow['code_graph']['edges'] ?? []),
                 'warnings' => array_slice((array) ($workflow['code_graph']['warnings'] ?? []), 0, 50),
