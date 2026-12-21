@@ -972,8 +972,9 @@ class ProjectProfileAnalyzer
             }
         }
 
+        $staticConfigurationValues = (array) data_get($discovery, 'static_configuration.files', []);
         array_walk_recursive(
-            (array) data_get($discovery, 'static_configuration.files', []),
+            $staticConfigurationValues,
             static function (mixed $value) use (&$knownConditionValues): void {
                 if (is_string($value) && trim($value) !== '' && mb_strlen($value) <= 80) {
                     $knownConditionValues[$value] = true;
