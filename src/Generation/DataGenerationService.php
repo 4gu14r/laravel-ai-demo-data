@@ -654,6 +654,7 @@ class DataGenerationService
         array $knownReferenceValues = [],
         ?string $validationFeedback = null,
         bool $inventoryBalanceFeedback = false,
+        ?array $aggregateOnlyContext = null,
     ): string {
         $instructions = [];
 
@@ -694,6 +695,18 @@ class DataGenerationService
         $directionInstructions = $this->buildAggregateDirectionInstructions($fields, $payloadSchema);
         $referenceInstructions = [];
 
+        $aggregateOnlyInstructions = '';
+        if ($aggregateOnlyContext !== null) {
+            $parentReferenceField = (string) ($aggregateOnlyContext['parent_reference_field'] ?? '');
+            $parentReferenceName = (string) ($aggregateOnlyContext['parent_reference_name'] ?? '');
+            $parentRecords = (array) ($aggregateOnlyContext['parent_records'] ?? []);
+
+            $aggregateOnlyInstructions = "\nSECOND-PHASE AGGREGATE-ONLY TASK: The parent {$modelClass} records already exist. Do not create or change parent model attributes. Return exactly one result for each existing parent, identify it with '{$parentReferenceField}', and generate only the aggregate child collections described by the schema.\n"
+                ."Existing parent catalog (the '{$parentReferenceName}' value is the exact identity): "
+                .json_encode($parentRecords, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                ."\nFor each child belongs-to reference, choose only the exact allowed catalog value. Do not invent names, IDs, or references. A parent must never be selected as its own component.";
+        }
+
         foreach ($uniqueReferenceFields as $referenceField) {
             $instruction = "- {$referenceField}: every value must be a non-empty string and unique across the complete generated catalog, including all response batches.";
             $existingValues = $knownReferenceValues[$referenceField] ?? [];
@@ -731,7 +744,8 @@ class DataGenerationService
                 : '')
             .($validationFeedback !== null && ! $inventoryBalanceFeedback
                 ? "\nThe previous complete catalog generation was rejected by local reference validation: {$validationFeedback}\nRegenerate every requested catalog record. All required reference values must be non-empty and unique across the complete generation, including across batches. Do not repeat any rejected value."
-                : '');
+                : '')
+            .$aggregateOnlyInstructions;
     }
 
     /**
