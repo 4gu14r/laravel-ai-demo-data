@@ -59,6 +59,10 @@ class LiteralConfigurationDiscovery
             }
 
             $relative = 'config/'.basename($path);
+            $configName = strtolower(pathinfo($path, PATHINFO_FILENAME));
+            if (preg_match('/(product|catalog|inventory|stock|pack|supplier|category|combo|order|sale|purchase|warehouse|pricing|price|tax|shipping|unit|conversion|business|domain|checkout|fulfillment|movement|transaction|component|bundle|menu)/', $configName) !== 1) {
+                continue;
+            }
 
             try {
                 $source = file_get_contents($path);
