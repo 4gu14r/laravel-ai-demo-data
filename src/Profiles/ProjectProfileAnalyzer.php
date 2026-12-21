@@ -556,6 +556,19 @@ class ProjectProfileAnalyzer
     {
         $evidenceType = $evidenceIds === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $evidenceIds];
         $modelType = $modelClasses === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $modelClasses];
+        $aggregateRelationshipKeys = array_values(array_map(
+            static fn (array $item): string => $item['aggregate_relationship'],
+            $conditionalCatalog,
+        ));
+        $conditionRelationshipKeys = ['__parent__'];
+        foreach ($conditionalCatalog as $item) {
+            foreach ((array) ($item['condition_relationship'] ?? []) as $relation) {
+                if (is_string($relation)) {
+                    $conditionRelationshipKeys[] = $relation;
+                }
+            }
+        }
+        $conditionRelationshipKeys = array_values(array_unique($conditionRelationshipKeys));
 
         return [
             'type' => 'OBJECT',
@@ -600,16 +613,12 @@ class ProjectProfileAnalyzer
                         'type' => 'OBJECT',
                         'properties' => [
                             'parent_model' => $modelType,
-                            'aggregate_relationship' => [
-                                'type' => 'STRING',
-                                'enum' => array_values(array_column($conditionalCatalog, 'aggregate_relationship')),
-                            ],
+                            'aggregate_relationship' => $aggregateRelationshipKeys === []
+                                ? ['type' => 'STRING']
+                                : ['type' => 'STRING', 'enum' => $aggregateRelationshipKeys],
                             'condition_relation' => [
                                 'type' => 'STRING',
-                                'enum' => array_values(array_unique(array_merge(
-                                    ['__parent__'],
-                                    array_column($conditionalCatalog, 'condition_relationship'),
-                                ))),
+                                'enum' => $conditionRelationshipKeys,
                             ],
                             'condition_field' => ['type' => 'STRING'],
                             'operator' => ['type' => 'STRING', 'enum' => ['in', 'equals', 'not_in', 'not_equals']],
