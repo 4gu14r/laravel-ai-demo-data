@@ -9,8 +9,12 @@ use App\Models\Product;
 
 class ProductController
 {
+    public static bool $called = false;
+
     public function store(StoreProductRequest $request): Product
     {
+        self::$called = true;
+
         return Product::query()->create($request->validated());
     }
 }
