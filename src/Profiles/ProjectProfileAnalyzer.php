@@ -612,6 +612,7 @@ class ProjectProfileAnalyzer
             'static_configuration_sources' => array_values(array_filter((array) ($staticConfiguration['sources'] ?? []), 'is_string')),
             'analyzed_methods' => (int) ($sourceEvidence['scanned_methods'] ?? 0),
             'included_evidence' => count((array) ($sourceEvidence['evidence'] ?? [])),
+            'analysis_metrics' => $analysisMetrics,
         ];
     }
 
