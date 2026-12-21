@@ -658,6 +658,7 @@ PHP);
                 'summary' => 'A fictitious retail application.',
                 'business_rules' => [],
                 'model_guidance' => [],
+                'conditional_relationships' => [],
                 'uncertainties' => [],
             ],
             'models' => [
