@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Console\Commands;
 use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ProjectContextDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\LiteralConfigurationDiscovery;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
 use Illuminate\Console\Command;
@@ -26,6 +27,7 @@ class ConfigureCommand extends Command
     public function handle(
         ModelDiscovery $discovery,
         ProjectContextDiscovery $projectContext,
+        LiteralConfigurationDiscovery $literalConfigurations,
         ApplicationWorkflowDiscovery $workflows,
         ProjectProfileAnalyzer $analyzer,
         ProfileManager $profiles,
@@ -46,6 +48,7 @@ class ConfigureCommand extends Command
             }
 
             $discovered['project_context'] = $projectContext->discover();
+            $discovered['static_configuration'] = $literalConfigurations->discover();
 
             // This is a static source scan. It does not instantiate observers or
             // invoke providers, services, controllers, jobs, or model callbacks.
@@ -96,6 +99,11 @@ class ConfigureCommand extends Command
             $this->line('Models selected for direct generation: '.count($enabled));
             $this->line('Observer-derived models excluded from direct generation: '.count($derived));
             $this->line('Aggregate child models identified: '.count($aggregateChildren));
+            $this->line('Application PHP files scanned: '.(int) ($result['scanned_files'] ?? 0));
+            $this->line('Application PHP files parsed: '.(int) ($result['parsed_files'] ?? 0));
+            $this->line('Source methods analyzed: '.(int) ($result['analyzed_methods'] ?? 0));
+            $this->line('Sanitized source excerpts sent to Gemini: '.(int) ($result['included_evidence'] ?? 0));
+            $this->line('Static literal config files: '.count((array) data_get($discovered, 'static_configuration.sources', [])));
             $this->line('Relationships configured: '.$result['relationship_count']);
             if ((bool) config('demo-data.generation.domain_workflows', false)) {
                 $this->line('Source-grounded business operations identified: '.$result['workflow_operation_count']);
@@ -136,7 +144,7 @@ class ConfigureCommand extends Command
             if ((bool) config('demo-data.generation.domain_workflows', false)) {
                 $this->comment('Optional domain-workflow analysis was enabled. Gemini received bounded, sanitized application-method evidence; no application workflow was executed.');
             } else {
-                $this->comment('Factory-first mode is active. Controllers and services are not analyzed or executed; generated values will be persisted through Laravel factories.');
+                $this->comment('Factory-first mode is active. Relevant application PHP is analyzed statically and sent to Gemini as bounded, sanitized evidence. No Controller, Service, Action, Job, or other consumer operation is executed; records are persisted through Laravel factories.');
             }
             $this->comment('Review the generated profile, then run demo-data:validate-profile and demo-data:generate --dry-run.');
 
