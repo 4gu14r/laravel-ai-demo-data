@@ -231,6 +231,7 @@ PHP);
                     'depends_on' => [ProjectCategory::class],
                     'evidence_ids' => [$evidenceId],
                 ]],
+                'conditional_relationships' => [],
                 'uncertainties' => [],
             ];
             $recommendation['domain_understanding'] = [
