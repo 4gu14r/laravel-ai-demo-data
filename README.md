@@ -106,6 +106,7 @@ Replace 123 with the run ID displayed by your own command. Cleanup removes track
 - [Gemini generation and response cache](docs/providers.md)
 - [Factory-driven profiles and relationships](docs/profiles.md)
 - [Run history, safety, and cleanup](docs/safety-and-cleanup.md)
+- [Project-wide source analysis and safety limits](docs/project-source-analysis.md)
 - [Advanced application domain workflows](docs/domain-workflows.md)
 - [Laravel database seeding integration](docs/laravel-seeding.md)
 - [Release process](docs/release-process.md)
