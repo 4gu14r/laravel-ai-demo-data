@@ -60,7 +60,16 @@ class ApplicationCodeEvidenceCollector
             }
 
             $relativeFile = str_replace('\\', '/', (string) ($symbol['file'] ?? ''));
-            if (! str_starts_with($relativeFile, 'app/')) {
+            $allowedSourceDirectories = ['app/', 'routes/', 'bootstrap/', 'database/', 'tests/', 'config/'];
+            $isAllowedSource = false;
+            foreach ($allowedSourceDirectories as $prefix) {
+                if (str_starts_with($relativeFile, $prefix)) {
+                    $isAllowedSource = true;
+                    break;
+                }
+            }
+
+            if (! $isAllowedSource) {
                 continue;
             }
 
@@ -124,6 +133,7 @@ class ApplicationCodeEvidenceCollector
                     'class' => $class,
                     'method' => $methodName,
                     'file' => $relativeFile,
+                    'source_layer' => $this->sourceLayer($relativeFile),
                     'start_line' => $start,
                     'end_line' => $end,
                     'source_hash' => (string) ($method['source_hash'] ?? ''),
@@ -203,6 +213,23 @@ class ApplicationCodeEvidenceCollector
             $score -= 2;
         }
 
+        // Business-layer implementation is the strongest source. Migrations,
+        // factories, seeders, and tests provide supporting evidence but must not
+        // override the application code when their examples disagree.
+        if (str_starts_with($file, 'app/')) {
+            $score += 3;
+        } elseif (str_starts_with($file, 'database/factories/')) {
+            $score += 2;
+        } elseif (str_starts_with($file, 'database/seeders/')) {
+            $score += 1;
+        } elseif (str_starts_with($file, 'database/migrations/')) {
+            $score += 1;
+        } elseif (str_starts_with($file, 'tests/')) {
+            $score -= 1;
+        } elseif (str_starts_with($file, 'config/')) {
+            $score += 1;
+        }
+
         return $score;
     }
 
@@ -273,6 +300,28 @@ class ApplicationCodeEvidenceCollector
         }
 
         return trim(preg_replace('/[ \t]+\n/', "\n", $output) ?? $output);
+    }
+
+    private function sourceLayer(string $file): string
+    {
+        return match (true) {
+            str_starts_with($file, 'app/Models/') => 'models',
+            str_starts_with($file, 'app/Http/Requests/') => 'validation',
+            str_starts_with($file, 'app/Http/Controllers/') => 'controllers',
+            str_starts_with($file, 'app/Services/'),
+            str_starts_with($file, 'app/Actions/') => 'business_logic',
+            str_starts_with($file, 'app/Observers/') => 'observers',
+            str_starts_with($file, 'app/Events/'),
+            str_starts_with($file, 'app/Listeners/') => 'events',
+            str_starts_with($file, 'routes/') => 'routes',
+            str_starts_with($file, 'bootstrap/') => 'bootstrap',
+            str_starts_with($file, 'database/factories/') => 'factories',
+            str_starts_with($file, 'database/seeders/') => 'seeders',
+            str_starts_with($file, 'database/migrations/') => 'migrations',
+            str_starts_with($file, 'tests/') => 'tests',
+            str_starts_with($file, 'config/') => 'configuration',
+            default => 'application',
+        };
     }
 
     private function result(int $scanned, array $evidence, array $warnings, bool $truncated = false): array
