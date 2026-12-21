@@ -172,7 +172,13 @@ class AggregatePayloadInspector
      *     derived_fields: array<string, array<string, string>>
      * }
      */
-    public function inspect(array $profile, string $parentClass, ?array $parentFactory = null, array $relatedRecords = []): array
+    public function inspect(
+        array $profile,
+        string $parentClass,
+        ?array $parentFactory = null,
+        array $relatedRecords = [],
+        array $excludedRelationships = [],
+    ): array
     {
         $empty = [
             'payload_schema' => [],
@@ -216,6 +222,10 @@ class AggregatePayloadInspector
             }
 
             $name = $relationship['name'];
+            if (in_array($name, $excludedRelationships, true)) {
+                continue;
+            }
+
             $childClass = $relationship['related_model'];
             $childEvidence = $aggregateChildren[$childClass] ?? null;
             $childSettings = $profile['models'][$childClass] ?? null;
