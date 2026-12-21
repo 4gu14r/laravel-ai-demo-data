@@ -47,7 +47,11 @@ class ProjectProfileAnalyzer
             : ['observers' => [], 'derived_models' => [], 'aggregate_children' => []];
 
         $catalog = $this->relationshipCatalog($available);
+        $conditionalRelationshipCatalog = $this->conditionalRelationshipCatalog($discovery);
         $structure = $this->safeProjectStructure($available, $catalog);
+        if ($conditionalRelationshipCatalog !== []) {
+            $structure['_conditional_aggregate_catalog'] = $conditionalRelationshipCatalog;
+        }
         $staticConfiguration = is_array($discovery['static_configuration'] ?? null)
             ? $discovery['static_configuration']
             : ['files' => [], 'sources' => [], 'skipped' => []];
@@ -137,7 +141,7 @@ class ProjectProfileAnalyzer
             'type' => 'OBJECT',
             'properties' => [
                 'project_context' => ['type' => 'STRING'],
-                'project_understanding' => $this->projectUnderstandingSchema($evidenceIds, $allClasses),
+                'project_understanding' => $this->projectUnderstandingSchema($evidenceIds, $allClasses, $conditionalRelationshipCatalog),
                 'models' => [
                     'type' => 'ARRAY',
                     'items' => [
@@ -184,6 +188,8 @@ class ProjectProfileAnalyzer
             $response['project_understanding'] ?? null,
             $sourceEvidence,
             $allClasses,
+            $discovery,
+            $conditionalRelationshipCatalog,
         );
         $domainUnderstanding = $domainWorkflowsEnabled
             ? $this->validateDomainUnderstanding(
@@ -382,6 +388,64 @@ class ProjectProfileAnalyzer
     }
 
     /**
+     * Return only source-discovered parent-owned aggregates and their possible
+     * belongs-to condition relations. Gemini cannot invent either side.
+     *
+     * @param array<string, mixed> $discovery
+     * @return array<int, array<string, mixed>>
+     */
+    private function conditionalRelationshipCatalog(array $discovery): array
+    {
+        $models = (array) ($discovery['models'] ?? []);
+        $aggregateChildren = (array) data_get($discovery, 'workflow.aggregate_children', []);
+        $catalog = [];
+
+        foreach ($models as $parentClass => $metadata) {
+            if (! is_string($parentClass) || ! is_array($metadata)) {
+                continue;
+            }
+
+            foreach ((array) ($metadata['relationships'] ?? []) as $aggregate) {
+                if (! is_array($aggregate)
+                    || ! in_array($aggregate['type'] ?? null, ['has_one', 'has_many'], true)
+                    || ! is_string($aggregate['name'] ?? null)
+                    || ! is_string($aggregate['related_model'] ?? null)
+                    || ! isset($aggregateChildren[$aggregate['related_model']])) {
+                    continue;
+                }
+
+                $conditionRelations = ['__parent__'];
+                foreach ((array) ($metadata['relationships'] ?? []) as $candidate) {
+                    if (is_array($candidate)
+                        && ($candidate['type'] ?? null) === 'belongs_to'
+                        && is_string($candidate['name'] ?? null)
+                        && is_string($candidate['related_model'] ?? null)
+                        && isset($models[$candidate['related_model']])) {
+                        $conditionRelations[] = $parentClass.'::'.$candidate['name'];
+                    }
+                }
+
+                $catalog[] = [
+                    'parent_model' => $parentClass,
+                    'aggregate_relationship' => $parentClass.'::'.$aggregate['name'],
+                    'child_model' => $aggregate['related_model'],
+                    'condition_relationship' => array_values(array_unique($conditionRelations)),
+                ];
+            }
+        }
+
+        usort($catalog, static fn (array $a, array $b): int => [
+            $a['parent_model'],
+            $a['aggregate_relationship'],
+        ] <=> [
+            $b['parent_model'],
+            $b['aggregate_relationship'],
+        ]);
+
+        return $catalog;
+    }
+
+    /**
      * Remove factory values and all deterministically excluded fields before sending
      * project metadata to the AI provider.
      *
@@ -470,7 +534,8 @@ class ProjectProfileAnalyzer
             ."Use the project_context and per-model context to describe the inferred domain in concise language. Prefer Brazilian Portuguese business content when the application structure indicates a Brazilian business context.\n"
             ."Choose only relationships that are useful for coherent demo records, and only choose a relationship when both its source and target are enabled direct-generation models. Avoid redundant or circular relationships. Relationship keys must be copied exactly from the supplied catalog.\n"
             ."All generated records will be fictitious. Never ask for or generate real people, personal data, contact details, credentials, payment information, API keys, or account identifiers.\n"
-            ."For project_understanding, return a concise summary, evidence-backed business rules, per-model generation guidance, dependencies, and uncertainties. Every rule and model guidance item MUST cite one or more exact evidence IDs from _application_code_evidence. Keep rules descriptive; do not output executable code or invented validation logic. If the source is ambiguous, put the issue in uncertainties and do not present it as a confirmed rule.\n"
+            ."For project_understanding, return a concise summary, evidence-backed business rules, per-model generation guidance, dependencies, conditional_relationships, and uncertainties. Every rule and model guidance item MUST cite one or more exact evidence IDs from _application_code_evidence. Keep rules descriptive; do not output executable code or invented validation logic. If the source is ambiguous, put the issue in uncertainties and do not present it as a confirmed rule.\n"
+            ."Only return a conditional_relationship when the source evidence proves that a discovered aggregate relationship is created only when a parent or belongs-to related-model field satisfies an exact equality/membership condition. Copy aggregate_relationship and condition_relation from _conditional_aggregate_catalog, condition_field from the real discovered columns, values from discovered literal constants or strict enum values, and cite both the guard/creation evidence and literal-value evidence when available. Use confidence=high only when the complete condition is unambiguous; otherwise omit the structured rule and explain the uncertainty.\n"
             .$workflowInstructions
             ."This is analysis only: do not return PHP code, SQL, or executable instructions. Return only the JSON required by the response schema.\n\n"
             ."Factory-backed model allowlist:\n{$modelList}\n\n"
@@ -485,8 +550,9 @@ class ProjectProfileAnalyzer
      *
      * @param array<int, string> $evidenceIds
      * @param array<int, string> $modelClasses
+     * @param array<int, array<string, mixed>> $conditionalCatalog
      */
-    private function projectUnderstandingSchema(array $evidenceIds, array $modelClasses): array
+    private function projectUnderstandingSchema(array $evidenceIds, array $modelClasses, array $conditionalCatalog): array
     {
         $evidenceType = $evidenceIds === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $evidenceIds];
         $modelType = $modelClasses === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $modelClasses];
@@ -526,6 +592,43 @@ class ProjectProfileAnalyzer
                             'evidence_ids' => ['type' => 'ARRAY', 'items' => $evidenceType],
                         ],
                         'required' => ['class', 'purpose', 'generation_guidance', 'constraints', 'depends_on', 'evidence_ids'],
+                    ],
+                ],
+                'conditional_relationships' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'parent_model' => $modelType,
+                            'aggregate_relationship' => [
+                                'type' => 'STRING',
+                                'enum' => array_values(array_column($conditionalCatalog, 'aggregate_relationship')),
+                            ],
+                            'condition_relation' => [
+                                'type' => 'STRING',
+                                'enum' => array_values(array_unique(array_merge(
+                                    ['__parent__'],
+                                    array_column($conditionalCatalog, 'condition_relationship'),
+                                ))),
+                            ],
+                            'condition_field' => ['type' => 'STRING'],
+                            'operator' => ['type' => 'STRING', 'enum' => ['in', 'equals', 'not_in', 'not_equals']],
+                            'values' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'normalizer' => ['type' => 'STRING', 'enum' => ['none', 'lower-trim', 'ascii-lower-trim']],
+                            'evidence_ids' => ['type' => 'ARRAY', 'items' => $evidenceType],
+                            'confidence' => ['type' => 'STRING', 'enum' => ['high', 'medium', 'low']],
+                        ],
+                        'required' => [
+                            'parent_model',
+                            'aggregate_relationship',
+                            'condition_relation',
+                            'condition_field',
+                            'operator',
+                            'values',
+                            'normalizer',
+                            'evidence_ids',
+                            'confidence',
+                        ],
                     ],
                 ],
                 'uncertainties' => [
