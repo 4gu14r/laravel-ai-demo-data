@@ -42,7 +42,9 @@ use Throwable;
  */
 class ApplicationCodeAnalyzer
 {
-    private const SOURCE_DIRECTORIES = ['app', 'routes', 'bootstrap'];
+    private const SOURCE_DIRECTORIES = ['app', 'routes', 'bootstrap', 'database', 'tests', 'config'];
+
+    private const MAX_SOURCE_FILES = 2500;
 
     public function discover(?string $applicationRoot = null): array
     {
@@ -1001,7 +1003,8 @@ class ApplicationCodeAnalyzer
             }
 
             foreach (File::allFiles($path) as $file) {
-                if (strtolower($file->getExtension()) === 'php') {
+                if (strtolower($file->getExtension()) === 'php'
+                    && ! is_link($file->getPathname())) {
                     $files[] = $file->getPathname();
                 }
             }
@@ -1010,7 +1013,10 @@ class ApplicationCodeAnalyzer
         $files = array_values(array_unique($files));
         sort($files);
 
-        return $files;
+        // Keep source inspection bounded even in unusually large consumer
+        // applications. Vendor, storage, cache, and environment files are never
+        // traversed because only the explicit source directories above are used.
+        return array_slice($files, 0, self::MAX_SOURCE_FILES);
     }
 
     private function relativePath(string $root, string $file): string
