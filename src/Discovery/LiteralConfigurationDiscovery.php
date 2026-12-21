@@ -183,7 +183,7 @@ class LiteralConfigurationDiscovery
     private function literalKey(Node $node): string|int|null
     {
         if ($node instanceof String_) {
-            return preg_match(self::SENSITIVE_KEY_PATTERN, $node->value) === 1 ? null : $node->value;
+            return $node->value;
         }
 
         if ($node instanceof Int_) {
