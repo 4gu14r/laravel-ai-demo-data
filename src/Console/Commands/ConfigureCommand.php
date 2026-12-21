@@ -21,7 +21,7 @@ class ConfigureCommand extends Command
         {--output= : Profile output path (defaults to config/demo-data-profile.php)}
         {--force : Replace an existing profile without asking}';
 
-    protected $description = 'Analyze existing Laravel models and application workflows to create a ready-to-review demo-data profile';
+    protected $description = 'Analyze existing Laravel models, factories, and project documentation to create a ready-to-review demo-data profile';
 
     public function handle(
         ModelDiscovery $discovery,
