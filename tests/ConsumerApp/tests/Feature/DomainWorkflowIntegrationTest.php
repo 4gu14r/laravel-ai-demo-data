@@ -388,12 +388,54 @@ class DomainWorkflowIntegrationTest extends TestCase
                 ]);
             }
 
-            if (isset($properties['domain_understanding'])) {
-                return $this->geminiResponse([
+            if (isset($properties['project_understanding'])) {
+                $data = [
                     'project_context' => 'A consumer application with independent commerce and reservation workflows.',
-                    'models' => $factoryModels,
-                    'domain_understanding' => ['operations' => $operations],
-                ]);
+                    'project_understanding' => [
+                        'summary' => 'A consumer application with commerce and reservation business processes.',
+                        'domain_identity' => [
+                            'industry' => 'Commerce and hospitality',
+                            'application_purpose' => 'Manage commerce orders and reservations.',
+                            'business_model' => 'Catalog sales and venue reservations.',
+                            'primary_entities' => ['Products', 'Sales orders', 'Reservations'],
+                            'domain_vocabulary' => ['product', 'order', 'reservation'],
+                            'evidence_ids' => [],
+                            'confidence' => 'low',
+                        ],
+                        'business_rules' => [],
+                        'model_guidance' => [],
+                        'conditional_relationships' => [],
+                        'uncertainties' => [],
+                    ],
+                ];
+
+                if (isset($properties['domain_understanding'])) {
+                    $data['domain_understanding'] = ['operations' => $operations];
+                }
+
+                return $this->geminiResponse($data);
+            }
+
+            if (isset($properties['models'])) {
+                $allowed = (array) data_get($schema, 'properties.models.items.properties.class.enum', []);
+                $models = array_values(array_map(
+                    static fn (array $model): array => [
+                        'class' => $model['class'],
+                        'enabled' => $model['enabled'],
+                        'count' => $model['count'],
+                        'context' => $model['context'],
+                    ],
+                    array_filter(
+                        $factoryModels,
+                        static fn (array $model): bool => in_array($model['class'], $allowed, true),
+                    ),
+                ));
+
+                return $this->geminiResponse(['models' => $models]);
+            }
+
+            if (isset($properties['relationships'])) {
+                return $this->geminiResponse(['relationships' => []]);
             }
 
             if (isset($properties['records'])) {
