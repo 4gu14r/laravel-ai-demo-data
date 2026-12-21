@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationCodeAnalyzer;
+use Aguiar\LaravelAiDemoData\Discovery\ApplicationCodeEvidenceCollector;
 use Aguiar\LaravelAiDemoData\Discovery\DatabaseConstraintInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Models\DemoDataRun;
@@ -225,6 +227,160 @@ class PackageConsumerIntegrationTest extends TestCase
         $this->assertSame(1, Category::query()->count());
         $this->assertSame(0, Product::query()->count());
         $this->assertDatabaseHas('categories', ['id' => $originalCategory->getKey()]);
+    }
+
+    public function test_factory_first_mode_ignores_legacy_controller_workflow_with_form_request_parameter(): void
+    {
+        config()->set('demo-data.generation.domain_workflows', false);
+        config()->set('demo-data.generation.cache', false);
+        config()->set('demo-data.gemini.api_key', 'consumer-test-key');
+        config()->set('demo-data.analysis.max_evidence_methods', 100);
+        config()->set('demo-data.analysis.max_total_chars', 100000);
+
+        $graph = app(ApplicationCodeAnalyzer::class)->discover();
+        $evidenceResult = app(ApplicationCodeEvidenceCollector::class)->collect($graph);
+        $entryEvidence = null;
+
+        foreach ($evidenceResult['evidence'] as $evidence) {
+            if (($evidence['symbol'] ?? null) === \App\Http\Controllers\ProductController::class.'::store') {
+                $entryEvidence = $evidence;
+                break;
+            }
+        }
+
+        $this->assertIsArray($entryEvidence, 'The consumer fixture controller must be discovered as application source.');
+        $this->assertSame('request', $entryEvidence['parameters'][0]['name']);
+        $this->assertSame(
+            \App\Http\Requests\Product\StoreProductRequest::class,
+            $entryEvidence['parameters'][0]['type'],
+        );
+
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $records = [];
+
+            foreach ($properties as $name => $definition) {
+                $record = [];
+                foreach ($properties as $field => $fieldDefinition) {
+                    if (is_array($fieldDefinition['enum'] ?? null) && $fieldDefinition['enum'] !== []) {
+                        $record[$field] = $fieldDefinition['enum'][0];
+                        continue;
+                    }
+
+                    $record[$field] = match ($fieldDefinition['type'] ?? 'STRING') {
+                        'INTEGER' => 1,
+                        'NUMBER' => 10.50,
+                        'BOOLEAN' => true,
+                        default => 'Fictitious '.$field,
+                    };
+                }
+                $records[] = $record;
+                break;
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $this->artisan('demo-data:install', ['--no-interaction' => true])
+            ->assertSuccessful();
+
+        $operation = [
+            'name' => 'Cadastrar Produto',
+            'purpose' => 'Create a product through the consumer application controller.',
+            'entrypoint' => [
+                'class' => \App\Http\Controllers\ProductController::class,
+                'method' => 'store',
+                'evidence_id' => $entryEvidence['id'],
+            ],
+            'evidence_ids' => [$entryEvidence['id']],
+            'depends_on' => [],
+            'preconditions' => [],
+            'produces_models' => [Product::class],
+            'modifies_models' => [],
+            'side_effects' => [],
+            'invariants' => [],
+            'state_transitions' => [],
+        ];
+
+        $profile = [
+            'name' => 'legacy-controller-workflow-profile',
+            'context' => 'A fictitious product catalog.',
+            'models' => [
+                Category::class => [
+                    'count' => 1,
+                    'context' => 'Fictitious product categories.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+                Product::class => [
+                    'count' => 1,
+                    'context' => 'Fictitious retail products.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [
+                        'category' => [
+                            'type' => 'belongs_to',
+                            'model' => Category::class,
+                            'strategy' => 'generated',
+                            'required' => true,
+                        ],
+                    ],
+                ],
+            ],
+            'workflow_analysis' => [
+                'observers' => [],
+                'derived_models' => [],
+                'aggregate_children' => [],
+                'domain_understanding' => ['operations' => [$operation]],
+                'source_evidence' => [[
+                    'id' => $entryEvidence['id'],
+                    'symbol' => $entryEvidence['symbol'],
+                    'file' => $entryEvidence['file'],
+                    'start_line' => $entryEvidence['start_line'],
+                    'end_line' => $entryEvidence['end_line'],
+                    'source_hash' => $entryEvidence['source_hash'],
+                    'parameters' => $entryEvidence['parameters'],
+                    'return_type' => $entryEvidence['return_type'],
+                    'calls' => $entryEvidence['calls'],
+                ]],
+                'scenario_plan' => [
+                    'status' => 'validated',
+                    'scenario_name' => 'Legacy controller scenario',
+                    'goal' => 'Create one fictitious product.',
+                    'steps' => [[
+                        'sequence' => 1,
+                        'operation' => 'Cadastrar Produto',
+                        'rationale' => 'This profile was created by an older package version.',
+                    ]],
+                    'model_roles' => [],
+                ],
+            ],
+        ];
+
+        file_put_contents(
+            base_path(config('demo-data.profile_path', 'config/demo-data-profile.php')),
+            "<?php\n\ndeclare(strict_types=1);\n\nreturn ".var_export($profile, true).";\n",
+        );
+
+        $this->artisan('demo-data:validate-profile')->assertSuccessful();
+        $this->artisan('demo-data:generate')->assertSuccessful();
+
+        $this->assertSame(1, Product::query()->count());
+        $this->assertSame(1, Category::query()->count());
+        $this->assertFalse(\App\Http\Controllers\ProductController::$called);
+        $this->assertSame('completed', DemoDataRun::query()->latest('id')->value('status'));
     }
 
     public function test_dry_run_rejects_an_invalid_enum_value_without_writing_to_the_database(): void
