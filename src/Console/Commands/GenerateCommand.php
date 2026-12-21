@@ -33,9 +33,13 @@ class GenerateCommand extends Command
             $workflowAnalysis = (array) ($profile['workflow_analysis'] ?? []);
             $operations = (array) ($workflowAnalysis['domain_understanding']['operations'] ?? []);
             $storedScenario = $workflowAnalysis['scenario_plan'] ?? null;
-            if (is_array($storedScenario) && $operations !== []) {
+            if ((bool) config('demo-data.generation.domain_workflows', false)
+                && is_array($storedScenario)
+                && $operations !== []) {
                 $scenario = $scenarioPlanner->validateStoredPlan($operations, $workflowAnalysis, $storedScenario, (array) ($profile['models'] ?? []));
             } else {
+                // Legacy scenario metadata is intentionally ignored by the
+                // default factory-first generation path.
                 $scenario = null;
             }
             $profile = $this->filterProfile($profile);
