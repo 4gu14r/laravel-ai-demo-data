@@ -39,30 +39,18 @@ class ProfileManager
 
         foreach (($discovery['models'] ?? []) as $class => $metadata) {
             $factory = $metadata['factory'] ?? [];
-
-            if (! (bool) ($factory['available'] ?? false)) {
-                $reason = (string) ($factory['error'] ?? 'No usable Laravel factory was discovered.');
-                $aggregateParents = $discovery['workflow']['aggregate_children'][$class]['parents'] ?? [];
-
-                if (is_array($aggregateParents) && $aggregateParents !== []) {
-                    $parentNames = array_map(
-                        static fn (array $parent): string => class_basename((string) ($parent['model'] ?? 'Unknown')).'::'.(string) ($parent['relationship'] ?? 'relationship'),
-                        $aggregateParents,
-                    );
-
-                    $reason .= ' Discovered as an aggregate child via '.implode(', ', $parentNames)
-                        .'. It is not an independent generation target; use an application-owned workflow or provide a suitable Factory to persist it.';
-                }
-
-                $withoutFactory[$class] = $reason;
-                continue;
-            }
-
+            $factoryAvailable = (bool) ($factory['available'] ?? false);
             $derivedEvidence = $derivedModels[$class] ?? null;
             $aggregateEvidence = $aggregateChildren[$class] ?? null;
             $isDerived = is_array($derivedEvidence);
             $isAggregateChild = is_array($aggregateEvidence);
-            $isDirectTarget = ! $isDerived && ! $isAggregateChild;
+
+            if (! $factoryAvailable && ! $isAggregateChild) {
+                $withoutFactory[$class] = (string) ($factory['error'] ?? 'No usable Laravel factory was discovered.');
+                continue;
+            }
+
+            $isDirectTarget = $factoryAvailable && ! $isDerived && ! $isAggregateChild;
             $excludedFields = array_values(array_unique(array_merge(
                 array_keys($metadata['excluded_fields'] ?? []),
                 array_keys($factory['skipped_attributes'] ?? []),
@@ -81,6 +69,9 @@ class ProfileManager
                 'workflow' => $factory['workflow_class'] ?? null,
                 'discovered_factory' => $factory['class'] ?? null,
                 'discovered_attributes' => array_keys($factory['attributes'] ?? []),
+                'discovered_columns' => $metadata['columns'] ?? [],
+                'discovered_foreign_keys' => $metadata['foreign_keys'] ?? [],
+                'discovered_casts' => $metadata['casts'] ?? [],
                 'discovered_relationships' => $metadata['relationships'] ?? [],
                 ...($isDerived ? [
                     'derived_from' => $derivedEvidence['sources'] ?? [],
@@ -88,7 +79,7 @@ class ProfileManager
                 ] : []),
                 ...($isAggregateChild ? [
                     'aggregate_parents' => $aggregateEvidence['parents'] ?? [],
-                    'generation_reason' => $aggregateEvidence['reason'] ?? 'This model is owned by a parent aggregate and must not be generated independently.',
+                    'generation_reason' => $aggregateEvidence['reason'] ?? 'This model is owned by a parent aggregate and must be created through the parent Eloquent relationship.',
                 ] : []),
             ];
         }
@@ -123,8 +114,9 @@ class ProfileManager
                 ." |--------------------------------------------------------------------------\n"
                 ." | Discovered models without a usable Laravel factory\n"
                 ." |--------------------------------------------------------------------------\n"
-                ." | These entries are comments, not active configuration. A usable Laravel\n"
-                ." | factory is required before the package can generate these models.\n"
+                ." | These entries are comments, not active configuration. A Laravel Factory is\n"
+                ." | required for independent generation; owned aggregate children may\n"
+                ." | instead be created through their verified parent Eloquent relation.\n"
                 ." */\n\n";
 
             foreach ($withoutFactory as $class => $reason) {
