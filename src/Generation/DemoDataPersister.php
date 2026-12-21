@@ -713,6 +713,10 @@ class DemoDataPersister
                 // value. It may intentionally be non-matching: the parent record's
                 // condition is enforced independently before aggregate persistence.
                 $related = $candidates[0];
+            } elseif ($type === 'belongs_to' && ($hint['strategy'] ?? 'auto') === 'generated') {
+                throw new InvalidArgumentException(
+                    "Generated belongs-to relationship {$modelClass}::{$name} is missing its exact semantic catalog reference. Random relationship fallback is not allowed.",
+                );
             } else {
                 $related = $this->chooseRelatedModel(
                     $relatedClass,
