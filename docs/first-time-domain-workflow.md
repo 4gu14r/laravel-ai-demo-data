@@ -55,36 +55,30 @@ This applies pending application migrations and the package's run-tracking migra
 
 ## 4. Let Gemini configure the existing project
 
-Run one command:
+Run:
 
 ~~~bash
 php artisan demo-data:configure
 ~~~
 
-The command:
+The default factory-first command:
 
 1. Discovers existing Eloquent models and their database tables.
 2. Inspects Laravel Factory definitions without creating records or expanding nested factories.
-3. Reads safe column metadata and existing Eloquent relationships, including allowed values from backed-enum casts and Factory field constraints.
-4. Parses PHP source from `app/`, `routes/`, and `bootstrap/` into a static symbol and call graph; discovery never instantiates application classes or executes their methods.
-5. Collects a bounded set of method excerpts from `app/`, with comments and free-form string literals removed, and attaches stable evidence IDs, signatures, and call references.
-6. Sends structural metadata plus this sanitized evidence to Gemini so it can infer the project context and propose business operations tied to discovered methods and model classes.
-7. Validates every evidence ID, entry point, model reference, and relationship. Unsupported references are rejected before the profile is written.
-8. The package forcibly excludes observer-derived and aggregate-owned models from direct generation, regardless of the AI recommendation. It repeats the static observer scan before each generation run, so older saved profiles receive the same protection.
-9. Asks Gemini to select a coherent scenario from the verified operations; the package validates prerequisites, rejects cycles or missing operations, and derives typed method inputs and expected model effects from source evidence.
-10. Writes the profile to config/demo-data-profile.php, including evidence references, validated domain operations, and the scenario plan.
+3. Reads safe column metadata, model casts, backed Enums, and existing Eloquent relationships.
+4. Performs a narrow, read-only observer scan so models created as Eloquent lifecycle side effects are not selected for duplicate direct generation.
+5. Asks Gemini to infer the application context, select useful factory-backed models, recommend conservative record counts, and choose valid relationships.
+6. Validates the recommendations against the discovered models, fields, allowed values, and relationship allowlists, then writes config/demo-data-profile.php.
 
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
 ### What is sent to Gemini
 
-The analysis request contains structural metadata (model/table names, safe column and Factory metadata, and relationships) plus a bounded selection of method excerpts from the application's `app/` directory. Excerpts are selected from the locally discovered AST graph and include method signatures, call references, source file/line references, and stable evidence IDs.
+In the default mode, Gemini receives structural metadata: model/table names, safe column and Factory attribute metadata, casts, allowed Enum values, and discovered relationships. It does not receive Controller, FormRequest, or Service source code. Database records, Factory sample values, .env contents, credentials, and excluded personal/contact fields are not sent.
 
-Before sending excerpts, the package removes PHP comments and free-form string literals. Only string tokens that exactly match values already discovered in safe database, backed-enum, or Factory allowlists are retained, so values such as `PURCHASE` and `SALE` can remain understandable without exposing arbitrary literals. The local source root is never included in the request. Database records, Factory sample values, `.env` contents, credentials stored in configuration, and fields excluded by the existing personal/contact safety rules are not intentionally included.
+The observer scanner reads application source locally only to identify registered Eloquent observers and their direct model-write effects. It does not instantiate application classes or execute their methods.
 
-This sanitizer is defense in depth, not a formal guarantee that arbitrary source code contains no sensitive value. Avoid hard-coded secrets in application source, review the selected evidence and your provider's data policies, and do not run analysis against code that you are not permitted to share. The command remains read-only: it does not create, update, or delete application records.
-
-Gemini's domain interpretation is saved under `workflow_analysis.domain_understanding`. Each accepted operation must identify an entry-point evidence ID and may reference only discovered evidence and models. A second planning pass creates `workflow_analysis.scenario_plan`; the package independently validates every operation, checks dependency cycles and missing prerequisites, and reorders steps so prerequisites always come first. The plan includes method input signatures, configured relationship requirements/cardinality, expected created/modified models, side effects, invariants, and evidence references. Planning is read-only: discovered business methods are not executed.
+Advanced automatic domain-workflow analysis is optional and disabled by default. Set DEMO_DATA_DOMAIN_WORKFLOWS=true in the consuming application's .env only when you deliberately want the package to inspect and execute source-grounded application service/controller operations. That mode sends bounded, sanitized method excerpts to Gemini and may reject dynamic calls or unsupported input parameters. It is not needed for normal Factory-based generation.
 
 ### How workflow-aware selection works
 
@@ -92,15 +86,13 @@ The package recognizes three different roles:
 
 - **Direct model:** the package creates it through its existing Laravel Factory.
 - **Observer-derived model:** an application observer creates or changes it when another model is persisted. It is marked with generation_mode = derived, enabled = false, and count = 0. The validator rejects attempts to generate it directly. The normal observer still runs when the source model is actually generated.
-- **Aggregate child:** a model discovered as the target of a factory-backed parent's hasOne or hasMany relationship is not an independent generation target, even if it has its own Factory. Its parent workflow is responsible for creating it. This prevents incomplete or duplicate child rows.
+- **Aggregate child:** a model discovered as the target of a factory-backed parent's hasOne or hasMany relationship is not an independent generation target, even if it has its own Factory. The parent aggregate owns its creation. This prevents incomplete or duplicate child rows.
 
-For example, when a movement-item observer calls Stock::firstOrCreate() and updates its quantity, Stock is derived from the movement item and should not be seeded separately. A model such as ProductComponent, reached through Product::components(), is an aggregate child; its own creation rules still belong to the application's combo workflow.
-
-The observer scan sends structural references only. A separate, bounded evidence collector now sends sanitized method excerpts for domain interpretation; see [What is sent to Gemini](#what-is-sent-to-gemini) for the exact limits.
+For example, when a movement-item observer calls Stock::firstOrCreate() and updates its quantity, Stock is derived from the movement item and should not be seeded separately. A model such as ProductComponent, reached through Product::components(), is an aggregate child; its own creation rules still belong to the parent's Factory relationship or an explicitly configured workflow.
 
 ### What if a model has no Factory?
 
-Models without a usable Laravel Factory are not enabled. Aggregate children remain disabled even when a Factory exists; the parent workflow owns their creation. The command reports models without a Factory instead of creating or guessing executable Factory code. No tutorial-only Factory or Model is required.
+Models without a usable Laravel Factory are not enabled. Aggregate children remain disabled even when a Factory exists; the parent Factory/relationship owns their creation. The command reports models without a Factory instead of creating or guessing executable Factory code. No tutorial-only Factory or Model is required.
 
 ## 5. Validate and preview
 
@@ -116,7 +108,7 @@ Then request a preview:
 php artisan demo-data:generate --dry-run
 ~~~
 
-The dry run first revalidates and displays the saved business scenario, including its ordered operation steps and prerequisites, then asks Gemini to generate Factory-compatible values. It validates the response without saving business records. No discovered application service/action is executed by this dry run. Generation still contacts Google and may consume API quota.
+The dry run asks Gemini to generate Factory-compatible values and validates them without saving business records. In the default mode, it does not validate or execute any legacy automatic Controller/Service scenario saved by an older package version. Generation still contacts Google and may consume API quota.
 
 Open \`config/demo-data-profile.php\` to review the inferred model selection and counts. The profile is intentionally conservative, but check that it matches the purpose of your local dataset before writing records.
 
