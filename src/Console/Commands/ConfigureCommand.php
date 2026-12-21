@@ -104,6 +104,10 @@ class ConfigureCommand extends Command
             $this->line('Source methods analyzed: '.(int) ($result['analyzed_methods'] ?? 0));
             $this->line('Sanitized source excerpts sent to Gemini: '.(int) ($result['included_evidence'] ?? 0));
             $this->line('Static literal config files: '.count((array) data_get($discovered, 'static_configuration.sources', [])));
+            $projectUnderstanding = (array) data_get($profile, 'workflow_analysis.project_understanding', []);
+            $this->line('Evidence-backed business rules: '.count((array) ($projectUnderstanding['business_rules'] ?? [])));
+            $this->line('Verified conditional relationships activated: '.count((array) ($projectUnderstanding['conditional_relationships'] ?? [])));
+            $this->line('Uncertainties kept inactive: '.count((array) ($projectUnderstanding['uncertainties'] ?? [])));
             $this->line('Relationships configured: '.$result['relationship_count']);
             if ((bool) config('demo-data.generation.domain_workflows', false)) {
                 $this->line('Source-grounded business operations identified: '.$result['workflow_operation_count']);
