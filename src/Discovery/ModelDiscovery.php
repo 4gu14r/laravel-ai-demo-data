@@ -99,6 +99,7 @@ class ModelDiscovery
                         'auto_increment' => (bool) ($column['auto_increment'] ?? false),
                         'generation_type' => $generationType,
                         'excluded_reason' => $excludedReason,
+                        ...(isset($column['length']) && is_int($column['length']) ? ['max_length' => $column['length']] : []),
                     ];
 
                     if ($excludedReason !== null) {
@@ -139,6 +140,7 @@ class ModelDiscovery
                         $foreignKeys,
                     ),
                     'relationships' => $this->inspectRelationships($model),
+                    'casts' => $model->getCasts(),
                     'factory' => [
                         'available' => $factory['available'],
                         'class' => $factory['factory_class'],
