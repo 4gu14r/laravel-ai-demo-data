@@ -43,7 +43,6 @@ enum AggregateOrderLineDirectionEnum: string
     case OUT = 'OUT';
 }
 
-
 /**
  * A relationship-owned combo component intentionally has no Laravel Factory.
  */
