@@ -58,7 +58,6 @@ For the complete first-use instructions, see the **[First-time setup guide](docs
 
 ## How it works
 
-- **Laravel describes the structure.** The package discovers existing Eloquent models, database tables, safe column metadata, Factory attributes, and relationships.
 - **Laravel describes the data structure.** The package discovers Eloquent models, database columns and constraints, Factory attributes, casts, backed Enums, and relationships. A narrow observer scan identifies models created as lifecycle side effects so they are not generated twice.
 - **Gemini configures and generates.** It uses discovered model and Factory metadata to select useful models, choose conservative counts and relationships, and generate fictitious values that match the exact fields and allowed values. It cannot invent model classes, columns, enum values, or foreign-key IDs.
 - **Database, enum, and Factory rules constrain generated fields.** Finite allowed values from supported database CHECK/ENUM definitions, PHP backed-enum casts, conventional model-field enum names, and Factory `randomElement()` expressions are intersected and passed to Gemini as strict enums. Bounded string-column lengths are also supplied and enforced. Values are validated again before persistence; complex CHECK expressions are not guessed.
