@@ -309,7 +309,7 @@ class PackageConsumerIntegrationTest extends TestCase
                     'finishReason' => 'STOP',
                     'content' => ['parts' => [[
                         'text' => json_encode(['records' => [$records[0]]], JSON_THROW_ON_ERROR),
-                    ]],
+                    ]]],
                 ]],
             ]);
         });
