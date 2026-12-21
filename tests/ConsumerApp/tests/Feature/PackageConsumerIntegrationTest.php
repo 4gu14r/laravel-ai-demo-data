@@ -216,7 +216,9 @@ class PackageConsumerIntegrationTest extends TestCase
                 && str_contains($prompt, '"name":"Alimentos"')
                 && str_contains($prompt, '"name":"Bebidas"')
                 && str_contains($prompt, '"name":"Produtos de Limpeza"')
-                && str_contains($prompt, 'Grocery retail');
+                && str_contains($prompt, 'Grocery retail')
+                && ! str_contains($prompt, '"id"')
+                && ! str_contains($prompt, 'category_id');
         });
 
         $products = Product::query()->with('category')->orderBy('id')->get();
