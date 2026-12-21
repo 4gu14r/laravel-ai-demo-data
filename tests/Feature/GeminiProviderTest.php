@@ -154,7 +154,6 @@ class GeminiProviderTest extends TestCase
         Http::assertSentCount(2);
     }
 
-
     public function test_it_includes_the_provider_reason_and_attempt_count_after_retries_are_exhausted(): void
     {
         config()->set('demo-data.generation.max_retries', 2);
