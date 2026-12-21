@@ -550,7 +550,7 @@ class DataGenerationService
             $payloadSchema[$referenceField] = [
                 'type' => 'string',
                 'description' => "Select the exact generated {$catalog['related_model']} catalog record that semantically matches this {$relationshipName} relationship. Copy one allowed opaque reference; never invent a reference or ID.",
-                'allowed_values' => $allowedReferences,
+                'allowed_values' => [...$allowedReferences, '__NO_MATCH__'],
             ];
         }
 
@@ -702,6 +702,12 @@ class DataGenerationService
                         $referenceField = $catalog['reference_field'];
                         $reference = $record[$referenceField] ?? null;
                         $allowedReferences = array_column($catalog['choices'], 'reference');
+
+                        if ($reference === '__NO_MATCH__') {
+                            throw new InvalidArgumentException(
+                                "Gemini could not find a semantically valid generated {$catalog['related_model']} record for {$modelClass}::{$relationshipName}. Review the domain identity or generated catalog and configure the relationship explicitly.",
+                            );
+                        }
 
                         if (! is_string($reference) || ! in_array($reference, $allowedReferences, true)) {
                             throw new InvalidArgumentException("The provider selected an unknown catalog reference for {$modelClass}::{$relationshipName}.");
@@ -1053,7 +1059,7 @@ class DataGenerationService
                 ];
             }
 
-            $relationshipCatalogInstructions = "\nSEMANTIC RELATIONSHIP SELECTION: The following are the exact related catalog records already generated for this run. For every generated record, select the one record whose business meaning best matches the new record. Return its exact opaque reference in the required relationship field. Use the actual record attributes as evidence; do not choose randomly, do not choose the first record by default, do not invent IDs/references, and do not create a new category or related record. If none of the supplied records is a valid match, return a validation error instead of choosing an unrelated record. Catalog choices: "
+            $relationshipCatalogInstructions = "\nSEMANTIC RELATIONSHIP SELECTION: The following are the exact related catalog records already generated for this run. For every generated record, select the one record whose business meaning best matches the new record. Return its exact opaque reference in the required relationship field. Use the actual record attributes as evidence; do not choose randomly, do not choose the first record by default, do not invent IDs/references, and do not create a new category or related record. If none of the supplied records is a valid match, return the reserved value __NO_MATCH__ so the package stops instead of choosing an unrelated record. Catalog choices: "
                 .json_encode($catalogContext, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
 
