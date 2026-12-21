@@ -4,6 +4,8 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+- Split project configuration into source-grounded project understanding, bounded model-decision batches, and relationship batches after all model choices are known. Added per-analysis retry limits and command metrics while preserving global model and cross-batch relationship validation.
+
 - Improve Gemini temporary server-error diagnostics, respect bounded `Retry-After` hints, and add jittered exponential backoff.
 
 - Discover finite allowed values from PostgreSQL/SQLite CHECK constraints, PostgreSQL native enum types, MySQL/MariaDB CHECK constraints and native ENUM columns, and SQL Server CHECK constraints.
