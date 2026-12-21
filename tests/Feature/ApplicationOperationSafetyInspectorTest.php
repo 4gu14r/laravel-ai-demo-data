@@ -925,6 +925,114 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         );
     }
 
+    public function test_it_allows_laravel_gate_authorization_decision_methods(): void
+    {
+        $methods = [
+            'authorize',
+            'allows',
+            'denies',
+            'check',
+            'any',
+            'none',
+            'inspect',
+        ];
+
+        $calls = array_map(
+            static fn (string $method): array => [
+                'to' => 'Illuminate\\Support\\Facades\\Gate::'.$method,
+                'method' => $method,
+                'kind' => 'static_call',
+                'confidence' => 'high',
+            ],
+            $methods,
+        );
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $this->graph([
+                'App\\Services\\ProductService' => [
+                    'file' => 'app/Services/ProductService.php',
+                    'methods' => [
+                        'create' => [
+                            'source_hash' => 'source-hash',
+                            'visibility' => 'public',
+                            'static' => false,
+                            'calls' => $calls,
+                        ],
+                    ],
+                ],
+            ]),
+            $this->sourceEvidence(),
+            [],
+        );
+
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_keeps_payment_gateway_authorization_blocked(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Services\\PaymentGateway::authorize',
+                            'method' => 'authorize',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('blocked side effect');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [],
+        );
+    }
+
+    public function test_it_does_not_allow_gate_policy_registration_as_a_read_only_check(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Support\\Facades\\Gate::before',
+                            'method' => 'before',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('unverified dependency');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [],
+        );
+    }
+
     public function test_it_blocks_external_mail_and_payment_side_effects(): void
     {
         foreach ([
