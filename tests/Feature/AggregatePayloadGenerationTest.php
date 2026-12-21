@@ -16,6 +16,7 @@ use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrder;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLineDirectionEnum;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderType;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLine;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProductComponent;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateStock;
@@ -346,7 +347,7 @@ class AggregatePayloadGenerationTest extends TestCase
         });
 
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('does not match its discovered condition');
+        $this->expectExceptionMessage('its discovered condition does not match');
 
         try {
             app(DataGenerationService::class)->generateProfile($profile);
