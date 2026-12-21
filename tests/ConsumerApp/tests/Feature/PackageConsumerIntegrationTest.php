@@ -46,7 +46,11 @@ class PackageConsumerIntegrationTest extends TestCase
                         $values = $definition['enum'];
 
                         if (str_starts_with($name, '__demo_data_relation_')) {
-                            $record[$name] = $values[$index % count($values)];
+                            $catalogReferences = array_values(array_filter(
+                                $values,
+                                static fn (string $value): bool => $value !== '__NO_MATCH__',
+                            ));
+                            $record[$name] = $catalogReferences[$index % count($catalogReferences)];
                         } elseif ($name === 'direction') {
                             $record[$name] = $values[count($values) - 1];
                         } else {
