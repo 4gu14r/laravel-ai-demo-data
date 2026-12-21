@@ -205,7 +205,7 @@ class ApplicationCodeEvidenceCollector
                 'return_type' => null,
                 'calls' => [],
                 'excerpt' => $excerpt,
-                '_score' => 15,
+                '_score' => 40,
             ];
         }
 
