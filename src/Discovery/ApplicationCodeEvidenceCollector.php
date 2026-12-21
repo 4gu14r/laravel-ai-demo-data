@@ -152,6 +152,63 @@ class ApplicationCodeEvidenceCollector
             }
         }
 
+        // Route files and bootstrap registration are often procedural rather
+        // than class methods. Include their bounded structure as file-level
+        // evidence so HTTP entry points are not invisible to the analysis.
+        foreach ((array) ($graph['files'] ?? []) as $relativeFile) {
+            if (! is_string($relativeFile)
+                || (! str_starts_with($relativeFile, 'routes/') && ! str_starts_with($relativeFile, 'bootstrap/'))) {
+                continue;
+            }
+
+            $absoluteFile = realpath($root.DIRECTORY_SEPARATOR.$relativeFile);
+            if ($absoluteFile === false
+                || ! str_starts_with($absoluteFile, $root.DIRECTORY_SEPARATOR)
+                || ! is_file($absoluteFile)) {
+                continue;
+            }
+
+            try {
+                $raw = file_get_contents($absoluteFile);
+            } catch (Throwable) {
+                continue;
+            }
+
+            if (! is_string($raw) || trim($raw) === '') {
+                continue;
+            }
+
+            $raw = preg_replace('/^\\s*<\\?php/', '', $raw, 1) ?? $raw;
+            $excerpt = $this->sanitizeSource($raw, $allowedTokens);
+            if ($excerpt === '') {
+                continue;
+            }
+
+            if (mb_strlen($excerpt) > 1800) {
+                $excerpt = mb_substr($excerpt, 0, 1800)."\n/* excerpt truncated */";
+            }
+
+            $lines = substr_count($raw, "\n") + 1;
+            $evidenceId = 'ev_'.substr(hash('sha256', $relativeFile.'|file-entrypoint'), 0, 14);
+            $candidates[] = [
+                'id' => $evidenceId,
+                'symbol' => $relativeFile.'::<file entry points>',
+                'class' => null,
+                'method' => '__file__',
+                'file' => $relativeFile,
+                'source_layer' => str_starts_with($relativeFile, 'routes/') ? 'routes' : 'bootstrap',
+                'start_line' => 1,
+                'end_line' => $lines,
+                'source_hash' => hash('sha256', $raw),
+                'visibility' => 'file',
+                'parameters' => [],
+                'return_type' => null,
+                'calls' => [],
+                'excerpt' => $excerpt,
+                '_score' => 15,
+            ];
+        }
+
         usort($candidates, static fn (array $a, array $b): int => [
             -(int) $a['_score'],
             $a['file'],
@@ -293,6 +350,12 @@ class ApplicationCodeEvidenceCollector
 
             if ($type === T_ENCAPSED_AND_WHITESPACE) {
                 $output .= '[redacted literal]';
+                continue;
+            }
+
+            if (in_array($type, [T_LNUMBER, T_DNUMBER], true)) {
+                $digits = preg_replace('/\\D/', '', $text) ?? '';
+                $output .= strlen($digits) >= 7 ? '0' : $text;
                 continue;
             }
 
