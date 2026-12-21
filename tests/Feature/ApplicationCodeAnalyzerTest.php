@@ -289,7 +289,7 @@ PHP);
             $graph = app(ApplicationCodeAnalyzer::class)->discover($root);
             $constants = $graph['symbols']['App\\Models\\Order']['literal_constants'];
 
-            $this->assertSame(['cancelled', 'confirmed', 'draft'], $constants['ORDER_STATUSES']);
+            $this->assertSame(['draft', 'confirmed', 'cancelled'], $constants['ORDER_STATUSES']);
             $this->assertArrayNotHasKey('API_KEY_VALUES', $constants);
             $this->assertArrayNotHasKey('PAYMENT_TYPES', $constants);
             $this->assertArrayNotHasKey('RANDOM_VALUES', $constants);
