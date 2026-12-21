@@ -48,6 +48,12 @@ class ProjectProfileAnalyzer
 
         $catalog = $this->relationshipCatalog($available);
         $structure = $this->safeProjectStructure($available, $catalog);
+        $staticConfiguration = is_array($discovery['static_configuration'] ?? null)
+            ? $discovery['static_configuration']
+            : ['files' => [], 'sources' => [], 'skipped' => []];
+        if (($staticConfiguration['files'] ?? []) !== []) {
+            $structure['_static_configuration'] = $staticConfiguration['files'];
+        }
         $projectContext = is_array($discovery['project_context'] ?? null) ? $discovery['project_context'] : [];
         if ($projectContext !== []) {
             $structure['_project_context'] = $projectContext;
@@ -179,6 +185,8 @@ class ProjectProfileAnalyzer
             'observers' => $workflow['observers'] ?? [],
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
+            'static_configuration' => $staticConfiguration['files'] ?? [],
+            'static_configuration_sources' => $staticConfiguration['sources'] ?? [],
             'project_understanding' => $projectUnderstanding,
             // Keep only evidence references and source fingerprints in the
             // persisted profile. Raw source excerpts stay out of config files.
@@ -306,6 +314,7 @@ class ProjectProfileAnalyzer
             'context_sources' => array_values(array_filter((array) ($projectContext['sources'] ?? []), 'is_string')),
             'scanned_files' => (int) ($workflow['code_graph']['scanned_files'] ?? 0),
             'parsed_files' => (int) ($workflow['code_graph']['parsed_files'] ?? 0),
+            'static_configuration_sources' => array_values(array_filter((array) ($staticConfiguration['sources'] ?? []), 'is_string')),
             'analyzed_methods' => (int) ($sourceEvidence['scanned_methods'] ?? 0),
             'included_evidence' => (int) ($sourceEvidence['included_methods'] ?? 0),
         ];
