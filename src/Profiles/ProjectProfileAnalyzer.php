@@ -997,6 +997,10 @@ class ProjectProfileAnalyzer
             throw new InvalidArgumentException('Gemini returned an invalid project domain identity. No profile was written.');
         }
 
+        if ($evidenceById === [] && $rawIdentity['confidence'] !== 'low') {
+            throw new InvalidArgumentException('Gemini cannot assign medium or high confidence to a project domain identity without discovered source evidence. No profile was written.');
+        }
+
         $identityEvidence = $validateEvidence(
             $rawIdentity['evidence_ids'] ?? null,
             'domain identity',
