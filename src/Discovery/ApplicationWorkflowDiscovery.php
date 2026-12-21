@@ -213,12 +213,20 @@ class ApplicationWorkflowDiscovery
         ksort($normalizedDerived);
         usort($observers, static fn (array $a, array $b): int => [$a['source_model'], $a['observer_class']] <=> [$b['source_model'], $b['observer_class']]);
 
-        return [
+        $result = [
             'observers' => $observers,
             'derived_models' => $normalizedDerived,
             'aggregate_children' => $this->aggregateChildren($models),
-            'code_graph' => $this->codeAnalyzer->discover($root),
         ];
+
+        // Full application call-graph analysis is reserved for the opt-in
+        // domain-workflow mode. Factory-first generation needs only observer
+        // and aggregate metadata to avoid duplicate derived records.
+        if ((bool) config('demo-data.generation.domain_workflows', false)) {
+            $result['code_graph'] = $this->codeAnalyzer->discover($root);
+        }
+
+        return $result;
     }
 
     /**

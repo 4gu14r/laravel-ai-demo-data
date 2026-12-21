@@ -1,17 +1,24 @@
 # Application domain workflows and aggregate generation
 
-Laravel AI Demo Data uses two complementary creation paths:
+The default generation path is factory-first: the package reads the application's Models, database schema, Enums, Factory definitions, and Eloquent relationships, asks Gemini for compatible fictitious values, and persists them through Laravel's normal Factory lifecycle. Controllers, FormRequests, and Services are not analyzed or invoked in this mode.
 
-1. **Factory lifecycle:** for records that can be created by an ordinary Laravel factory.
-2. **Application workflow:** for aggregates that must go through your existing services, builders, actions, calculations, and domain rules.
+Advanced automatic domain-workflow analysis is optional and disabled by default. To enable it deliberately, set this value in the consuming application's .env:
 
-The profile analyzer builds a static PHP AST graph and asks Gemini to interpret a bounded, sanitized selection of application methods. Accepted operations are stored under `workflow_analysis.domain_understanding` with evidence IDs and discovered entry points. A second planning pass selects a coherent scenario, validates its operation dependencies, derives typed input signatures and expected effects, and stores the ordered plan under `workflow_analysis.scenario_plan`. The dry run displays and revalidates this plan without invoking application methods. A real generation run now prepares fictitious inputs, rechecks each operation against the current source graph, and invokes only approved application methods in the validated order.
+~~~dotenv
+DEMO_DATA_DOMAIN_WORKFLOWS=true
+~~~
 
-**First time using the package?** Start with the [first-time setup guide](first-time-domain-workflow.md). It uses the application's existing Models and Factories and lets Gemini create the initial profile. This page is an advanced reference for cases where normal Factories and Eloquent relationships cannot express the application's business operation.
+With that option enabled, the package builds a static PHP AST graph, asks Gemini to identify source-grounded operations, plans a coherent scenario, validates dependencies, and may invoke the selected application methods after safety checks. This mode is intended only for applications that genuinely need to create records through business services rather than ordinary Factories. It remains conservative and can reject dynamic dispatch, unsupported parameters, or unresolved dependencies. Turning it off makes generation use the Factory path and ignore any previously saved automatic scenario plan.
 
-## Source-grounded analysis status
+An explicit DemoDataWorkflow attached to a Factory remains a separate opt-in extension for custom persistence and cleanup that cannot be represented by the Factory itself.
 
-During `demo-data:configure`, method excerpts are selected from the local AST graph, sanitized, and sent to Gemini with stable evidence IDs. Only literal strings that match already-discovered safe enum/Factory/database allowlists are retained. The response must use those IDs and discovered Eloquent model classes; unknown methods and models are rejected. The profile stores summaries and source references, not the raw excerpts. The package then builds a scenario plan from verified operations. It validates selected operation names and evidence references, enforces prerequisites, rejects cycles, and produces a stable topological order. The plan carries the method's parameter names/types, configured relationship/cardinality requirements, expected model creations/updates, side effects, invariants, and evidence references. It is displayed by `demo-data:generate --dry-run` and revalidated before generation. It does not yet invoke the discovered service methods or replace the explicit `DemoDataWorkflow` execution contract.
+**First time using the package?** Start with the [first-time setup guide](first-time-domain-workflow.md). It uses the application's existing Models and Factories and does not require application service/controller integration.
+
+## Source-grounded analysis (optional)
+
+This section applies only when DEMO_DATA_DOMAIN_WORKFLOWS=true. During demo-data:configure, method excerpts are selected from the local AST graph, sanitized, and sent to Gemini with stable evidence IDs. The response must use those IDs and discovered Eloquent model classes; unknown methods and models are rejected. The package stores source references rather than raw excerpts in the profile, validates operation dependencies, and builds a topologically ordered scenario. During a real generation run, each selected operation is rechecked against the current source graph and invoked only after the safety inspector accepts its call chain and prepared inputs.
+
+Keep this mode disabled for ordinary Factory-based data generation. The default path does not inspect Controller/Service method signatures, does not request synthetic HTTP inputs, and does not execute discovered business operations.
 
 ## 1. Default Factory lifecycle
 

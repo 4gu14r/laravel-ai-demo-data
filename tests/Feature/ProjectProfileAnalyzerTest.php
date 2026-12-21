@@ -116,6 +116,8 @@ class ProjectProfileAnalyzerTest extends TestCase
 
     public function test_it_sends_sanitized_method_evidence_and_stores_only_verified_domain_operations(): void
     {
+        config()->set('demo-data.generation.domain_workflows', true);
+
         $root = sys_get_temp_dir().'/demo-data-domain-analysis-'.bin2hex(random_bytes(8));
         $file = $root.'/app/Services/ProductService.php';
         File::ensureDirectoryExists(dirname($file));
@@ -233,6 +235,8 @@ PHP);
 
     public function test_it_rejects_domain_operations_with_an_invented_entrypoint_evidence_id(): void
     {
+        config()->set('demo-data.generation.domain_workflows', true);
+
         $root = sys_get_temp_dir().'/demo-data-invalid-domain-evidence-'.bin2hex(random_bytes(8));
         $file = $root.'/app/Services/ProductService.php';
         File::ensureDirectoryExists(dirname($file));
@@ -304,6 +308,40 @@ PHP);
         } finally {
             File::deleteDirectory($root);
         }
+    }
+
+    public function test_factory_first_configuration_skips_application_call_graph_analysis_by_default(): void
+    {
+        config()->set('demo-data.generation.domain_workflows', false);
+        $this->fakeGemini($this->validRecommendation());
+
+        $discovery = $this->discover();
+        $discovery['workflow'] = [
+            'observers' => [],
+            'derived_models' => [],
+            'aggregate_children' => [],
+            'code_graph' => [
+                'scanned_files' => 50,
+                'parsed_files' => 50,
+                'symbols' => ['AppController' => []],
+                'edges' => [],
+                'warnings' => [],
+            ],
+        ];
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
+
+        $this->assertSame([], $result['profile']['workflow_analysis']['domain_understanding'] ?? []);
+        $this->assertArrayNotHasKey('source_evidence', $result['profile']['workflow_analysis']);
+        $this->assertArrayNotHasKey('code_graph', $result['profile']['workflow_analysis']);
+        $this->assertSame(0, $result['workflow_operation_count']);
+        $this->assertSame(0, $result['workflow_step_count']);
+        Http::assertSentCount(1);
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return ! str_contains($prompt, '_application_code_evidence');
+        });
     }
 
     public function test_it_rejects_self_referential_relationships_from_gemini(): void

@@ -141,12 +141,18 @@ class DemoDataPersister
             $order = $generationPlan['order'];
             $aggregateDefinitions = $generationPlan['aggregate_definitions'];
             $payloads = $generationPlan['payloads'];
-            $preparedOperations = $this->operationExecutor->prepare($profile, $payloads);
+            $domainWorkflowsEnabled = (bool) config('demo-data.generation.domain_workflows', false);
+            $preparedOperations = $domainWorkflowsEnabled
+                ? $this->operationExecutor->prepare($profile, $payloads)
+                : ['enabled' => false, 'steps' => [], 'graph' => [], 'models' => []];
+
             $managedOutputModels = [];
-            foreach (($profile['workflow_analysis']['scenario_plan']['steps'] ?? []) as $scenarioStep) {
-                foreach (($scenarioStep['produces_models'] ?? []) as $modelClass) {
-                    if (is_string($modelClass)) {
-                        $managedOutputModels[$modelClass] = true;
+            if ($domainWorkflowsEnabled) {
+                foreach (($profile['workflow_analysis']['scenario_plan']['steps'] ?? []) as $scenarioStep) {
+                    foreach (($scenarioStep['produces_models'] ?? []) as $modelClass) {
+                        if (is_string($modelClass)) {
+                            $managedOutputModels[$modelClass] = true;
+                        }
                     }
                 }
             }
@@ -159,7 +165,7 @@ class DemoDataPersister
             app()->instance(DemoDataRunContext::class, $context);
 
             try {
-                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context, $workflowClasses, $aggregateDefinitions, $preparedOperations, $managedOutputModels): void {
+                DB::connection($connectionName)->transaction(function () use ($run, $profile, $order, $payloads, $connectionName, $context, $workflowClasses, $aggregateDefinitions, $preparedOperations, $managedOutputModels, $domainWorkflowsEnabled): void {
                     $run->forceFill(['status' => 'persisting'])->save();
 
                     /** @var array<string, array<int, Model>> $created */
@@ -243,11 +249,13 @@ class DemoDataPersister
                         }
                     }
 
-                    // All independent catalog/foundation rows now exist. Execute the
-                    // validated scenario through the real application entry points;
-                    // observer-created and aggregate-owned rows are tracked by Eloquent.
-                    $created = $this->operationExecutor->execute($preparedOperations, $profile, $context, $created);
-                    $created = $this->mergeTrackedModels($created, $context);
+                    // Application controller/service operations are an explicit opt-in.
+                    // The default path persists generated values through Laravel
+                    // factories and lets the normal Eloquent lifecycle run.
+                    if ($domainWorkflowsEnabled) {
+                        $created = $this->operationExecutor->execute($preparedOperations, $profile, $context, $created);
+                        $created = $this->mergeTrackedModels($created, $context);
+                    }
                     $this->attachManyToManyRelationships($profile['models'] ?? [], $created, $connectionName, $context);
 
                     $run->forceFill([

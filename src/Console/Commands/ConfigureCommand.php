@@ -57,7 +57,7 @@ class ConfigureCommand extends Command
                 }
             }
 
-            $this->components->info('Analyzing the existing Laravel application and its workflows with Gemini...');
+            $this->components->info('Analyzing Laravel models, database schema, and factories with Gemini...');
 
             $result = $analyzer->configure($discovered);
             $profile = $result['profile'];
@@ -91,19 +91,21 @@ class ConfigureCommand extends Command
             $this->line('Observer-derived models excluded from direct generation: '.count($derived));
             $this->line('Aggregate child models identified: '.count($aggregateChildren));
             $this->line('Relationships configured: '.$result['relationship_count']);
-            $this->line('Source-grounded business operations identified: '.$result['workflow_operation_count']);
-            $this->line('Validated scenario steps: '.$result['workflow_step_count']);
-            $this->line('Profile: '.$outputPath);
+            if ((bool) config('demo-data.generation.domain_workflows', false)) {
+                $this->line('Source-grounded business operations identified: '.$result['workflow_operation_count']);
+                $this->line('Validated scenario steps: '.$result['workflow_step_count']);
 
-            $scenario = $profile['workflow_analysis']['scenario_plan'] ?? [];
-            if (($scenario['status'] ?? null) === 'validated') {
-                $this->newLine();
-                $this->components->info('Scenario plan: '.$scenario['scenario_name']);
-                $this->line($scenario['goal']);
-                foreach ($scenario['steps'] as $step) {
-                    $this->line('  '.$step['sequence'].'. '.$step['operation'].' — '.class_basename($step['entrypoint']['class']).'::'.$step['entrypoint']['method']);
+                $scenario = $profile['workflow_analysis']['scenario_plan'] ?? [];
+                if (($scenario['status'] ?? null) === 'validated') {
+                    $this->newLine();
+                    $this->components->info('Scenario plan: '.$scenario['scenario_name']);
+                    $this->line($scenario['goal']);
+                    foreach ($scenario['steps'] as $step) {
+                        $this->line('  '.$step['sequence'].'. '.$step['operation'].' — '.class_basename($step['entrypoint']['class']).'::'.$step['entrypoint']['method']);
+                    }
                 }
             }
+            $this->line('Profile: '.$outputPath);
 
             foreach ($enabled as $class => $settings) {
                 $this->line('  '.class_basename($class).': '.(int) $settings['count'].' record(s)');
@@ -125,7 +127,11 @@ class ConfigureCommand extends Command
                 $this->line('  '.class_basename($class).': aggregate child of '.implode(', ', $parents));
             }
 
-            $this->comment('Gemini analyzed bounded, sanitized method evidence linked to the static code graph. No observer, controller, service, or business workflow was executed, and no application records were read, created, or modified.');
+            if ((bool) config('demo-data.generation.domain_workflows', false)) {
+                $this->comment('Optional domain-workflow analysis was enabled. Gemini received bounded, sanitized application-method evidence; no application workflow was executed.');
+            } else {
+                $this->comment('Factory-first mode is active. Controllers and services are not analyzed or executed; generated values will be persisted through Laravel factories.');
+            }
             $this->comment('Review the generated profile, then run demo-data:validate-profile and demo-data:generate --dry-run.');
 
             return self::SUCCESS;

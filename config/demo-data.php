@@ -19,6 +19,9 @@ return [
         'cache_store' => env('DEMO_DATA_CACHE_STORE', 'file'),
         'cache_ttl' => (int) env('DEMO_DATA_CACHE_TTL', 86400),
         'cache_prefix' => 'laravel-ai-demo-data',
+        // Automatic controller/service workflow discovery is optional.
+        // Factory-based generation is the default for consumer applications.
+        'domain_workflows' => (bool) env('DEMO_DATA_DOMAIN_WORKFLOWS', false),
         'aggregate_min_items' => (int) env('DEMO_DATA_AGGREGATE_MIN_ITEMS', 1),
         'aggregate_max_items' => (int) env('DEMO_DATA_AGGREGATE_MAX_ITEMS', 5),
         'aggregate_balance_retries' => (int) env('DEMO_DATA_AGGREGATE_BALANCE_RETRIES', 1),

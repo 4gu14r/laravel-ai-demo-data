@@ -36,14 +36,9 @@ The package consumer test checks model discovery, factory inspection, profile
 validation, dry-run generation, Gemini-backed persistence, duplicate
 protection, and safe cleanup.
 
-The domain workflow integration test exercises two independent application
-domains without a package-specific `DemoDataWorkflow`: a sales-order service
-creates a factory-free order item and an observer updates a pre-existing
-inventory balance; a reservation service creates and confirms a reservation
-while observers write a lifecycle timeline. Both scenarios run through
-configure, dry-run, persistence, and cleanup. The test also verifies rollback
-when the second reservation operation throws and confirms that cleanup restores
-pre-existing inventory values and is safe to repeat.
+The optional domain workflow integration test explicitly enables DEMO_DATA_DOMAIN_WORKFLOWS and exercises two independent application domains without a package-specific DemoDataWorkflow: a sales-order service creates a factory-free order item and an observer updates a pre-existing inventory balance; a reservation service creates and confirms a reservation while observers write a lifecycle timeline. Both scenarios run through configure, dry-run, persistence, and cleanup. The test also verifies rollback when the second reservation operation throws and confirms that cleanup restores pre-existing inventory values and is safe to repeat.
+
+A separate regression test confirms that the default factory-first path ignores a legacy Controller/FormRequest scenario and persists through Factories instead.
 
 The seeder lifecycle test verifies the complete
 `php artisan migrate:fresh --seed` path in a clean Laravel application. It
