@@ -60,7 +60,7 @@ class DataGenerationService
             array_values(array_intersect($order, $aggregateParents)),
         );
 
-        // Discover the natural-key fields needed by aggregate child references.
+        // Discover natural-key fields needed by aggregate child references.
         $catalogReferenceFields = [];
         foreach ($aggregateDefinitions as $definition) {
             foreach (($definition['relationships'] ?? []) as $relationship) {
@@ -80,6 +80,7 @@ class DataGenerationService
         }
 
         $payloads = [];
+        $deferredSelfReferences = [];
 
         foreach ($order as $modelClass) {
             $modelOptions = $options;
@@ -89,6 +90,7 @@ class DataGenerationService
             }
 
             $aggregateReferences = [];
+            $deferredRelationships = [];
 
             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $relationship) {
                 foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
@@ -98,6 +100,14 @@ class DataGenerationService
                         throw new InvalidArgumentException(
                             "Aggregate {$modelClass}::{$relationshipName} requires {$relatedClass}, but that model is not included in this generation profile. Generate the catalog model together with the aggregate.",
                         );
+                    }
+
+                    // A self-referencing catalog cannot be supplied until all
+                    // parent records have been generated. Generate its aggregate
+                    // children in a second pass using the completed catalog.
+                    if ($relatedClass === $modelClass) {
+                        $deferredRelationships[$relationshipName] = true;
+                        continue;
                     }
 
                     $relatedRecords = $payloads[$relatedClass] ?? [];
@@ -118,7 +128,131 @@ class DataGenerationService
                 $modelOptions['aggregate_references'] = $aggregateReferences;
             }
 
+            if ($deferredRelationships !== []) {
+                $modelOptions['excluded_aggregate_relationships'] = array_keys($deferredRelationships);
+                $deferredSelfReferences[$modelClass] = array_keys($deferredRelationships);
+            }
+
             $payloads[$modelClass] = $this->generate($profile, $modelClass, $modelOptions);
+        }
+
+        // Now that every model catalog exists, ask Gemini for aggregate child
+        // collections using exact, locally discovered references. This avoids
+        // guessing IDs or allowing a child to reference a not-yet-created model.
+        foreach ($deferredSelfReferences as $modelClass => $relationshipNames) {
+            $parentRecords = $payloads[$modelClass] ?? [];
+            if ($parentRecords === []) {
+                throw new InvalidArgumentException("Self-referencing aggregate {$modelClass} has no generated parent catalog.");
+            }
+
+            $aggregateReferences = [];
+            $referenceField = null;
+
+            foreach ($relationshipNames as $relationshipName) {
+                $relationship = $aggregateDefinitions[$modelClass]['relationships'][$relationshipName] ?? [];
+
+                foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
+                    if (($reference['related_model'] ?? null) !== $modelClass) {
+                        continue;
+                    }
+
+                    $currentReferenceField = $reference['reference_field'] ?? null;
+                    if (! is_string($currentReferenceField)) {
+                        continue;
+                    }
+
+                    if ($referenceField !== null && $referenceField !== $currentReferenceField) {
+                        throw new InvalidArgumentException(
+                            "Self-referencing aggregate {$modelClass} uses multiple natural-key fields. The package cannot map child collections unambiguously.",
+                        );
+                    }
+
+                    $referenceField = $currentReferenceField;
+                    $aggregateReferences[$relationshipName][$childRelationship] = [
+                        'records' => $parentRecords,
+                    ];
+                }
+            }
+
+            if (! is_string($referenceField)) {
+                throw new InvalidArgumentException("Self-referencing aggregate {$modelClass} has no safe generated catalog reference.");
+            }
+
+            $parentReferences = array_values(array_map(
+                static fn (array $record): string => trim((string) ($record[$referenceField] ?? '')),
+                $parentRecords,
+            ));
+
+            if (in_array('', $parentReferences, true) || count(array_unique($parentReferences)) !== count($parentReferences)) {
+                throw new InvalidArgumentException("Self-referencing aggregate {$modelClass} requires unique, non-empty '{$referenceField}' values.");
+            }
+
+            $excluded = array_values(array_diff(
+                array_keys($aggregateDefinitions[$modelClass]['relationships'] ?? []),
+                $relationshipNames,
+            ));
+
+            $aggregateOnlyPayloads = $this->generate($profile, $modelClass, [
+                ...array_diff_key($options, array_flip(['only', 'dry_run', 'force', 'new_run'])),
+                'aggregate_only' => true,
+                'aggregate_references' => $aggregateReferences,
+                'excluded_aggregate_relationships' => $excluded,
+                'aggregate_only_parent_reference_field' => '__demo_data_parent_reference',
+                'aggregate_only_parent_reference_values' => $parentReferences,
+                'aggregate_only_parent_reference_name' => $referenceField,
+                'aggregate_only_parent_records' => array_map(
+                    static fn (array $record): array => array_filter(
+                        $record,
+                        static fn (mixed $value, string|int $key): bool => is_scalar($value)
+                            && in_array((string) $key, [$referenceField, 'name', 'sale_price', 'price'], true),
+                        ARRAY_FILTER_USE_BOTH,
+                    ),
+                    $parentRecords,
+                ),
+            ]);
+
+            $parentIndexByReference = array_flip($parentReferences);
+            $seenParents = [];
+
+            foreach ($aggregateOnlyPayloads as $aggregateRecord) {
+                $parentReference = $aggregateRecord['__demo_data_parent_reference'] ?? null;
+                if (! is_string($parentReference) || ! array_key_exists($parentReference, $parentIndexByReference)) {
+                    throw new InvalidArgumentException("Gemini returned an unknown parent reference for self-referencing aggregate {$modelClass}.");
+                }
+
+                if (isset($seenParents[$parentReference])) {
+                    throw new InvalidArgumentException("Gemini returned duplicate aggregate payloads for parent '{$parentReference}'.");
+                }
+
+                $seenParents[$parentReference] = true;
+                $parentIndex = $parentIndexByReference[$parentReference];
+
+                foreach ($relationshipNames as $relationshipName) {
+                    $payloads[$modelClass][$parentIndex][$relationshipName] = $aggregateRecord[$relationshipName] ?? [];
+                    foreach (($aggregateDefinitions[$modelClass]['relationships'][$relationshipName]['references'] ?? []) as $childRelationship => $reference) {
+                        if (($reference['related_model'] ?? null) !== $modelClass) {
+                            continue;
+                        }
+
+                        $payloadField = $reference['payload_field'];
+                        foreach (($aggregateRecord[$relationshipName] ?? []) as $itemIndex => $item) {
+                            $componentReference = $item[$payloadField] ?? null;
+                            if (is_string($componentReference) && $componentReference === $parentReference) {
+                                throw new InvalidArgumentException(
+                                    "Aggregate {$relationshipName}[{$itemIndex}] for '{$parentReference}' cannot reference the parent record as its own component.",
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (count($seenParents) !== count($parentRecords)) {
+                $missing = array_values(array_diff($parentReferences, array_keys($seenParents)));
+                throw new InvalidArgumentException(
+                    "Gemini did not return aggregate child collections for every {$modelClass} parent. Missing: ".implode(', ', $missing),
+                );
+            }
         }
 
         return [
@@ -160,9 +294,38 @@ class DataGenerationService
             throw new InvalidArgumentException((string) ($factory['error'] ?? "A Laravel factory is required for {$modelClass}."));
         }
 
-        $fields = $factory['attributes'];
-        $aggregate = $this->aggregates->inspect($profile, $modelClass, $factory, $options['aggregate_references'] ?? []);
-        $payloadSchema = array_merge($factory['payload_schema'] ?? [], $aggregate['payload_schema']);
+        $aggregateOnly = (bool) ($options['aggregate_only'] ?? false);
+        $fields = $aggregateOnly ? [] : $factory['attributes'];
+        $aggregate = $this->aggregates->inspect(
+            $profile,
+            $modelClass,
+            $factory,
+            $options['aggregate_references'] ?? [],
+            (array) ($options['excluded_aggregate_relationships'] ?? []),
+        );
+        $payloadSchema = $aggregateOnly
+            ? $aggregate['payload_schema']
+            : array_merge($factory['payload_schema'] ?? [], $aggregate['payload_schema']);
+
+        if ($aggregateOnly) {
+            $parentReferenceField = (string) ($options['aggregate_only_parent_reference_field'] ?? '');
+            $parentReferenceValues = array_values(array_filter(
+                (array) ($options['aggregate_only_parent_reference_values'] ?? []),
+                static fn (mixed $value): bool => is_string($value) && trim($value) !== '',
+            ));
+
+            if ($parentReferenceField === ''
+                || $parentReferenceValues === []
+                || count($parentReferenceValues) !== $count) {
+                throw new InvalidArgumentException("Aggregate-only generation for {$modelClass} requires one exact parent reference for every generated parent record.");
+            }
+
+            $payloadSchema[$parentReferenceField] = [
+                'type' => 'string',
+                'description' => 'Identify which existing parent record owns this aggregate collection. Copy one exact value from the allowed parent references.',
+                'allowed_values' => $parentReferenceValues,
+            ];
+        }
 
         foreach ($aggregate['derived_fields'] as $field => $calculation) {
             unset($fields[$field]);
@@ -174,7 +337,9 @@ class DataGenerationService
             return array_fill(0, $count, $fixed);
         }
 
-        $batchSize = max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
+        $batchSize = $aggregateOnly
+            ? max(1, $count)
+            : max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
         $providerName = 'gemini';
         $provider = $this->providers->resolve();
         $uniqueReferenceFields = array_values(array_unique(array_filter(
@@ -236,6 +401,11 @@ class DataGenerationService
                     $knownReferenceValues,
                     $validationFeedback,
                     $inventoryBalanceFeedback,
+                    $aggregateOnly ? [
+                        'parent_reference_field' => (string) ($options['aggregate_only_parent_reference_field'] ?? ''),
+                        'parent_reference_name' => (string) ($options['aggregate_only_parent_reference_name'] ?? ''),
+                        'parent_records' => (array) ($options['aggregate_only_parent_records'] ?? []),
+                    ] : null,
                 );
 
                 $providerOptions = array_merge($options, [
@@ -249,7 +419,20 @@ class DataGenerationService
                     $providerOptions['refresh_ai'] = true;
                 }
 
-                unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references'], $providerOptions['unique_reference_fields']);
+                unset(
+                    $providerOptions['force'],
+                    $providerOptions['new_run'],
+                    $providerOptions['dry_run'],
+                    $providerOptions['only'],
+                    $providerOptions['aggregate_references'],
+                    $providerOptions['unique_reference_fields'],
+                    $providerOptions['excluded_aggregate_relationships'],
+                    $providerOptions['aggregate_only'],
+                    $providerOptions['aggregate_only_parent_reference_field'],
+                    $providerOptions['aggregate_only_parent_reference_values'],
+                    $providerOptions['aggregate_only_parent_reference_name'],
+                    $providerOptions['aggregate_only_parent_records'],
+                );
 
                 $data = $this->getPayload(
                     $providerName,
@@ -486,6 +669,7 @@ class DataGenerationService
         array $knownReferenceValues = [],
         ?string $validationFeedback = null,
         bool $inventoryBalanceFeedback = false,
+        ?array $aggregateOnlyContext = null,
     ): string {
         $instructions = [];
 
@@ -526,6 +710,18 @@ class DataGenerationService
         $directionInstructions = $this->buildAggregateDirectionInstructions($fields, $payloadSchema);
         $referenceInstructions = [];
 
+        $aggregateOnlyInstructions = '';
+        if ($aggregateOnlyContext !== null) {
+            $parentReferenceField = (string) ($aggregateOnlyContext['parent_reference_field'] ?? '');
+            $parentReferenceName = (string) ($aggregateOnlyContext['parent_reference_name'] ?? '');
+            $parentRecords = (array) ($aggregateOnlyContext['parent_records'] ?? []);
+
+            $aggregateOnlyInstructions = "\nSECOND-PHASE AGGREGATE-ONLY TASK: The parent {$modelClass} records already exist. Do not create or change parent model attributes. Return exactly one result for each existing parent, identify it with '{$parentReferenceField}', and generate only the aggregate child collections described by the schema.\n"
+                ."Existing parent catalog (the '{$parentReferenceName}' value is the exact identity): "
+                .json_encode($parentRecords, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                ."\nFor each child belongs-to reference, choose only the exact allowed catalog value. Do not invent names, IDs, or references. A parent must never be selected as its own component.";
+        }
+
         foreach ($uniqueReferenceFields as $referenceField) {
             $instruction = "- {$referenceField}: every value must be a non-empty string and unique across the complete generated catalog, including all response batches.";
             $existingValues = $knownReferenceValues[$referenceField] ?? [];
@@ -563,7 +759,8 @@ class DataGenerationService
                 : '')
             .($validationFeedback !== null && ! $inventoryBalanceFeedback
                 ? "\nThe previous complete catalog generation was rejected by local reference validation: {$validationFeedback}\nRegenerate every requested catalog record. All required reference values must be non-empty and unique across the complete generation, including across batches. Do not repeat any rejected value."
-                : '');
+                : '')
+            .$aggregateOnlyInstructions;
     }
 
     /**

@@ -170,6 +170,7 @@ class DemoDataPersister
 
                     /** @var array<string, array<int, Model>> $created */
                     $created = [];
+                    $pendingSelfAggregateChildren = [];
 
                     foreach ($order as $modelClass) {
                         $created[$modelClass] = [];
@@ -237,16 +238,52 @@ class DemoDataPersister
 
                             $created[$modelClass][] = $model;
                             $created = $this->mergeTrackedModels($created, $context);
-                            $this->persistAggregateChildren(
-                                $model,
-                                $aggregateItems,
-                                $aggregateDefinitions[$modelClass]['relationships'] ?? [],
-                                $created,
-                                $connectionName,
-                                $context,
-                            );
-                            $created = $this->mergeTrackedModels($created, $context);
+                            $hasSelfCatalogReference = false;
+                            foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $definition) {
+                                foreach (($definition['references'] ?? []) as $reference) {
+                                    if (($reference['related_model'] ?? null) === $modelClass) {
+                                        $hasSelfCatalogReference = true;
+                                        break 2;
+                                    }
+                                }
+                            }
+
+                            if ($hasSelfCatalogReference) {
+                                // Self-referencing aggregates need the complete
+                                // parent catalog before child belongs-to IDs can
+                                // be resolved. Persist them after all parents exist.
+                                $pendingSelfAggregateChildren[] = [
+                                    'parent' => $model,
+                                    'items' => $aggregateItems,
+                                    'definitions' => $aggregateDefinitions[$modelClass]['relationships'] ?? [],
+                                ];
+                            } else {
+                                $this->persistAggregateChildren(
+                                    $model,
+                                    $aggregateItems,
+                                    $aggregateDefinitions[$modelClass]['relationships'] ?? [],
+                                    $created,
+                                    $connectionName,
+                                    $context,
+                                );
+                                $created = $this->mergeTrackedModels($created, $context);
+                            }
                         }
+                    }
+
+                    foreach ($pendingSelfAggregateChildren as $pending) {
+                        /** @var Model $parent */
+                        $parent = $pending['parent'];
+                        $context->scope($parent::class);
+                        $this->persistAggregateChildren(
+                            $parent,
+                            $pending['items'],
+                            $pending['definitions'],
+                            $created,
+                            $connectionName,
+                            $context,
+                        );
+                        $created = $this->mergeTrackedModels($created, $context);
                     }
 
                     // Application controller/service operations are an explicit opt-in.
@@ -349,11 +386,24 @@ class DemoDataPersister
                 }
 
                 $attributes[$relation->getForeignKeyName()] = $parent->getAttribute($relation->getLocalKeyName());
-                $factory = $this->makeFactory($childClass, $definition['factory_states'] ?? []);
-                $child = $factory->connection($connectionName)->create($attributes);
 
-                if (! $child instanceof Model || $child::class !== $childClass) {
-                    throw new InvalidArgumentException("The factory for aggregate child {$childClass} did not produce the expected Eloquent model.");
+                if (($definition['factory_available'] ?? true) === true) {
+                    $factory = $this->makeFactory($childClass, $definition['factory_states'] ?? []);
+                    $child = $factory->connection($connectionName)->create($attributes);
+
+                    if (! $child instanceof Model || $child::class !== $childClass) {
+                        throw new InvalidArgumentException("The factory for aggregate child {$childClass} did not produce the expected Eloquent model.");
+                    }
+                } else {
+                    // A verified parent Eloquent relationship is sufficient for
+                    // owned children without a Factory. This still runs casts,
+                    // mutators, events, and observers; it never uses raw inserts.
+                    $child = $relation->create($attributes);
+
+                    if (! $child instanceof Model || $child::class !== $childClass) {
+                        $parentClass = $parent::class;
+                        throw new InvalidArgumentException("The Eloquent relationship {$parentClass}::{$relationshipName} did not create the expected aggregate child model.");
+                    }
                 }
 
                 $context->track($child);

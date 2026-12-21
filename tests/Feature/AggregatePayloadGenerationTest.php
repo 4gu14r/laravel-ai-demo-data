@@ -17,6 +17,7 @@ use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLineDirectio
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderType;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLine;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProductComponent;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateStock;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
@@ -55,6 +56,14 @@ class AggregatePayloadGenerationTest extends TestCase
             $table->decimal('sale_price', 10, 2);
         });
 
+        $schema->create('aggregate_product_components', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('product_id')->constrained('aggregate_products');
+            $table->foreignId('component_id')->constrained('aggregate_products');
+            $table->unsignedInteger('quantity')->default(1);
+            $table->unique(['product_id', 'component_id']);
+        });
+
         $schema->create('aggregate_orders', function (Blueprint $table): void {
             $table->id();
             $table->string('reference')->unique();
@@ -85,6 +94,109 @@ class AggregatePayloadGenerationTest extends TestCase
         config()->set('demo-data.generation.cache', false);
         config()->set('demo-data.generation.batch_size', 10);
         config()->set('demo-data.generation.max_retries', 0);
+    }
+
+    public function test_it_generates_and_persists_factoryless_aggregate_children_with_same_model_catalog_references(): void
+    {
+        $createdEvents = 0;
+        Event::listen('eloquent.created: '.AggregateProductComponent::class, function () use (&$createdEvents): void {
+            $createdEvents++;
+        });
+
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+
+            if (isset($properties['sale_price'])) {
+                $records = [
+                    ['name' => 'Combo Pack', 'sale_price' => 25.00],
+                    ['name' => 'Cola 350ml', 'sale_price' => 5.00],
+                ];
+            } else {
+                $records = [
+                    [
+                        '__demo_data_parent_reference' => 'Combo Pack',
+                        'components' => [[
+                            'quantity' => 4,
+                            'component_reference' => 'Cola 350ml',
+                        ]],
+                    ],
+                    [
+                        '__demo_data_parent_reference' => 'Cola 350ml',
+                        'components' => [[
+                            'quantity' => 1,
+                            'component_reference' => 'Combo Pack',
+                        ]],
+                    ],
+                ];
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $profile = $this->profileWithFactorylessProductComponents();
+
+        $plan = app(DataGenerationService::class)->generateProfile($profile);
+        $products = $plan['payloads'][AggregateProduct::class];
+
+        $this->assertCount(2, $products);
+        $this->assertSame('Cola 350ml', $products[0]['components'][0]['component_reference']);
+        $this->assertSame(4, $products[0]['components'][0]['quantity']);
+        $this->assertSame('Combo Pack', $products[1]['components'][0]['component_reference']);
+        $this->assertSame(1, $products[1]['components'][0]['quantity']);
+
+        Http::assertSentCount(2);
+        Http::assertSent(function (Request $request): bool {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $componentProperties = $properties['components']['items']['properties'] ?? [];
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return isset($properties['__demo_data_parent_reference'])
+                && ($componentProperties['component_reference']['enum'] ?? null) === ['Combo Pack', 'Cola 350ml']
+                && isset($componentProperties['quantity'])
+                && ! isset($componentProperties['product_id'])
+                && ! isset($componentProperties['component_id'])
+                && str_contains($prompt, 'SECOND-PHASE AGGREGATE-ONLY TASK')
+                && str_contains($prompt, 'A parent must never be selected as its own component');
+        });
+
+        $run = app(DemoDataPersister::class)->generate($profile);
+
+        $this->assertSame('completed', $run->status);
+        $this->assertSame(2, AggregateProduct::query()->count());
+        $this->assertSame(2, AggregateProductComponent::query()->count());
+        $this->assertSame(2, $createdEvents);
+
+        $comboId = AggregateProduct::query()->where('name', 'Combo Pack')->value('id');
+        $colaId = AggregateProduct::query()->where('name', 'Cola 350ml')->value('id');
+
+        $this->assertDatabaseHas('aggregate_product_components', [
+            'product_id' => $comboId,
+            'component_id' => $colaId,
+            'quantity' => 4,
+        ], 'sqlite');
+        $this->assertDatabaseHas('aggregate_product_components', [
+            'product_id' => $colaId,
+            'component_id' => $comboId,
+            'quantity' => 1,
+        ], 'sqlite');
+
+        $this->assertSame(
+            2,
+            $run->items()->where('model_class', AggregateProductComponent::class)->count(),
+        );
+
+        app(DemoDataCleanupService::class)->cleanup($run);
+
+        $this->assertSame('cleaned', $run->fresh()->status);
+        $this->assertSame(0, AggregateProduct::query()->count());
+        $this->assertSame(0, AggregateProductComponent::query()->count());
     }
 
     public function test_it_rejects_required_self_referential_aggregate_child_relationships(): void
@@ -839,6 +951,107 @@ class AggregatePayloadGenerationTest extends TestCase
         app(DataGenerationService::class)->generate($profile, AggregateOrder::class, [
             'aggregate_references' => ['lines' => ['product' => ['records' => $products]]],
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function profileWithFactorylessProductComponents(): array
+    {
+        $profile = $this->profile();
+
+        $profile['models'][AggregateProduct::class]['count'] = 2;
+        $profile['models'][AggregateProduct::class]['discovered_relationships'] = [[
+            'name' => 'components',
+            'type' => 'has_many',
+            'related_model' => AggregateProductComponent::class,
+            'foreign_key' => 'product_id',
+            'local_key' => 'id',
+        ]];
+
+        $profile['models'][AggregateOrder::class]['enabled'] = false;
+        $profile['models'][AggregateOrder::class]['count'] = 0;
+
+        $profile['workflow_analysis']['aggregate_children'][AggregateProductComponent::class] = [
+            'parents' => [[
+                'model' => AggregateProduct::class,
+                'relationship' => 'components',
+                'type' => 'has_many',
+                'foreign_key' => 'product_id',
+            ]],
+            'reason' => 'Combo components are created through the parent product relationship.',
+        ];
+
+        $profile['models'][AggregateProductComponent::class] = [
+            'enabled' => false,
+            'count' => 0,
+            'generation_mode' => 'aggregate_child',
+            'fixed' => [],
+            'exclude' => [],
+            'factory_states' => [],
+            'relationships' => [],
+            'discovered_factory' => null,
+            'discovered_attributes' => [],
+            'discovered_casts' => ['quantity' => 'integer'],
+            'discovered_foreign_keys' => [
+                ['columns' => ['product_id'], 'foreign_table' => 'aggregate_products', 'foreign_columns' => ['id']],
+                ['columns' => ['component_id'], 'foreign_table' => 'aggregate_products', 'foreign_columns' => ['id']],
+            ],
+            'discovered_columns' => [
+                'id' => [
+                    'database_type' => 'integer',
+                    'generation_type' => 'integer',
+                    'nullable' => false,
+                    'has_default' => false,
+                    'excluded_reason' => 'database identifier',
+                ],
+                'product_id' => [
+                    'database_type' => 'integer',
+                    'generation_type' => 'integer',
+                    'nullable' => false,
+                    'has_default' => false,
+                    'excluded_reason' => 'database identifier or foreign key',
+                ],
+                'component_id' => [
+                    'database_type' => 'integer',
+                    'generation_type' => 'integer',
+                    'nullable' => false,
+                    'has_default' => false,
+                    'excluded_reason' => 'database identifier or foreign key',
+                ],
+                'quantity' => [
+                    'database_type' => 'integer',
+                    'generation_type' => 'integer',
+                    'nullable' => false,
+                    'has_default' => true,
+                    'excluded_reason' => null,
+                ],
+            ],
+            'discovered_relationships' => [
+                [
+                    'name' => 'combo',
+                    'type' => 'belongs_to',
+                    'related_model' => AggregateProduct::class,
+                    'foreign_key' => 'product_id',
+                    'local_key' => 'id',
+                ],
+                [
+                    'name' => 'component',
+                    'type' => 'belongs_to',
+                    'related_model' => AggregateProduct::class,
+                    'foreign_key' => 'component_id',
+                    'local_key' => 'id',
+                ],
+            ],
+            'aggregate_parents' => [[
+                'model' => AggregateProduct::class,
+                'relationship' => 'components',
+                'type' => 'has_many',
+                'foreign_key' => 'product_id',
+            ]],
+        ];
+
+        return $profile;
     }
 
     /**

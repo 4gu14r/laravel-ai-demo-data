@@ -342,9 +342,11 @@ class DomainWorkflowIntegrationTest extends TestCase
 
         $this->artisan('demo-data:validate-profile')->assertSuccessful();
 
-        $this->artisan('demo-data:generate', ['--dry-run' => true])
-            ->assertSuccessful()
-            ->expectsOutputToContain('Validated business scenario:');
+        $exitCode = Artisan::call('demo-data:generate', ['--dry-run' => true]);
+        $output = Artisan::output();
+
+        $this->assertSame(0, $exitCode, "demo-data:generate dry run failed:\n".$output);
+        $this->assertStringContainsString('Validated business scenario:', $output);
     }
 
     /**
