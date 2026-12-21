@@ -42,6 +42,10 @@ PHP);
             $encoded = json_encode($result, JSON_THROW_ON_ERROR);
             $this->assertStringNotContainsString('must-not-be-included', $encoded);
             $this->assertStringNotContainsString('also-secret', $encoded);
+
+            File::put($root.'/config/services.php', "<?php return ['payment_gateway' => 'private endpoint'];");
+            $afterUnrelatedFile = app(LiteralConfigurationDiscovery::class)->discover($root);
+            $this->assertArrayNotHasKey('config/services.php', $afterUnrelatedFile['files']);
         } finally {
             File::deleteDirectory($root);
         }
