@@ -594,6 +594,15 @@ class ApplicationOperationSafetyInspector
             'strtolower', 'strtoupper', 'trim', 'strlen', 'intval',
             'floatval', 'is_array', 'is_string', 'is_int', 'is_numeric',
             'in_array', 'round', 'max', 'min', 'abs',
+            // Pure, deterministic PHP multibyte string helpers. Stateful
+            // mbstring configuration and callback-based helpers stay excluded.
+            'mb_strtolower', 'mb_strtoupper', 'mb_convert_case',
+            'mb_strlen', 'mb_substr', 'mb_strpos', 'mb_stripos',
+            'mb_strrpos', 'mb_strripos', 'mb_strstr', 'mb_stristr',
+            'mb_strwidth', 'mb_strimwidth', 'mb_ord', 'mb_chr',
+            'mb_scrub', 'mb_check_encoding', 'mb_detect_encoding',
+            'mb_convert_encoding', 'mb_encode_numericentity',
+            'mb_decode_numericentity', 'mb_encode_mimeheader',
             'redirect', 'back', 'to_route',
         ], true);
     }
