@@ -45,6 +45,8 @@ class ApplicationCodeAnalyzer
     private const SOURCE_DIRECTORIES = ['app', 'routes', 'bootstrap', 'database', 'tests', 'config'];
 
     private const MAX_SOURCE_FILES = 2500;
+    private const MAX_SOURCE_FILE_BYTES = 524288;
+    private const MAX_TOTAL_SOURCE_BYTES = 31457280;
 
     public function discover(?string $applicationRoot = null): array
     {
@@ -1013,10 +1015,26 @@ class ApplicationCodeAnalyzer
         $files = array_values(array_unique($files));
         sort($files);
 
-        // Keep source inspection bounded even in unusually large consumer
-        // applications. Vendor, storage, cache, and environment files are never
-        // traversed because only the explicit source directories above are used.
-        return array_slice($files, 0, self::MAX_SOURCE_FILES);
+        // Keep both file count and total bytes bounded. Extremely large generated
+        // or vendored-looking PHP files are skipped rather than parsed wholesale.
+        $selected = [];
+        $totalBytes = 0;
+        foreach ($files as $file) {
+            $size = filesize($file);
+            if (! is_int($size) || $size < 1 || $size > self::MAX_SOURCE_FILE_BYTES) {
+                continue;
+            }
+
+            if (count($selected) >= self::MAX_SOURCE_FILES
+                || $totalBytes + $size > self::MAX_TOTAL_SOURCE_BYTES) {
+                break;
+            }
+
+            $selected[] = $file;
+            $totalBytes += $size;
+        }
+
+        return $selected;
     }
 
     private function relativePath(string $root, string $file): string
