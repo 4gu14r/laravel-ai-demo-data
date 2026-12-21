@@ -984,6 +984,7 @@ class ProjectProfileAnalyzer
         $conditionalRules = [];
         $conditionalRuleUncertainties = [];
         $seenConditionalRelationships = [];
+        $conditionalRelationBindings = [];
         if (count($raw['conditional_relationships']) > 30) {
             throw new InvalidArgumentException('Gemini returned too many conditional aggregate rules. No profile was written.');
         }
@@ -1124,6 +1125,27 @@ class ProjectProfileAnalyzer
                     'evidence_ids' => $evidence,
                 ];
                 continue;
+            }
+
+            if ($conditionRelationName !== null) {
+                $bindingKey = $rule['parent_model'].'::'.$conditionRelationName;
+                $bindingSignature = json_encode([
+                    'field' => $rule['condition_field'],
+                    'operator' => $rule['operator'],
+                    'values' => $values,
+                    'normalizer' => $rule['normalizer'],
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+                if (isset($conditionalRelationBindings[$bindingKey])
+                    && $conditionalRelationBindings[$bindingKey] !== $bindingSignature) {
+                    $conditionalRuleUncertainties[] = [
+                        'description' => "Conditional aggregate {$aggregateKey} was not activated because the same parent belongs-to relation '{$conditionRelationName}' was assigned incompatible condition rules.",
+                        'evidence_ids' => $evidence,
+                    ];
+                    continue;
+                }
+
+                $conditionalRelationBindings[$bindingKey] = $bindingSignature;
             }
 
             $uniqueKey = $aggregateKey.'|'.$rule['condition_relation'].'|'.$rule['condition_field'];
