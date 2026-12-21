@@ -35,6 +35,7 @@ class AggregatePayloadGenerationTest extends TestCase
     {
         parent::setUp();
 
+        class_exists(AggregateCategory::class);
         class_exists(AggregateProduct::class);
         class_exists(AggregateOrder::class);
         class_exists(AggregateOrderLine::class);
@@ -50,10 +51,16 @@ class AggregatePayloadGenerationTest extends TestCase
 
         $schema = Schema::connection('sqlite');
 
+        $schema->create('aggregate_categories', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name')->unique();
+        });
+
         $schema->create('aggregate_products', function (Blueprint $table): void {
             $table->id();
             $table->string('name')->unique();
             $table->decimal('sale_price', 10, 2);
+            $table->foreignId('category_id')->nullable()->constrained('aggregate_categories');
         });
 
         $schema->create('aggregate_product_components', function (Blueprint $table): void {
