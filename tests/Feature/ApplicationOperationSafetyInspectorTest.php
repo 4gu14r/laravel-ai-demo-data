@@ -836,6 +836,107 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         }
     }
 
+    public function test_it_allows_pure_multibyte_string_helpers(): void
+    {
+        $safeFunctions = [
+            'mb_strtolower',
+            'mb_strtoupper',
+            'mb_convert_case',
+            'mb_strlen',
+            'mb_substr',
+            'mb_strpos',
+            'mb_stripos',
+            'mb_strrpos',
+            'mb_strripos',
+            'mb_strstr',
+            'mb_stristr',
+            'mb_strwidth',
+            'mb_strimwidth',
+            'mb_ord',
+            'mb_chr',
+            'mb_scrub',
+            'mb_check_encoding',
+            'mb_detect_encoding',
+            'mb_convert_encoding',
+            'mb_encode_numericentity',
+            'mb_decode_numericentity',
+            'mb_encode_mimeheader',
+        ];
+
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => array_map(
+                            static fn (string $function): array => [
+                                'to' => $function,
+                                'method' => $function,
+                                'kind' => 'function_call',
+                                'confidence' => 'high',
+                            ],
+                            $safeFunctions,
+                        ),
+                    ],
+                ],
+            ],
+        ]);
+
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            ['App\\Models\\Product' => []],
+        );
+
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_does_not_allow_stateful_or_callback_based_multibyte_functions(): void
+    {
+        foreach ([
+            'mb_internal_encoding',
+            'mb_substitute_character',
+            'mb_parse_str',
+            'mb_ereg_replace_callback',
+            'application_defined_helper',
+        ] as $function) {
+            $graph = $this->graph([
+                'App\\Services\\ProductService' => [
+                    'file' => 'app/Services/ProductService.php',
+                    'methods' => [
+                        'create' => [
+                            'source_hash' => 'source-hash',
+                            'visibility' => 'public',
+                            'static' => false,
+                            'calls' => [[
+                                'to' => $function,
+                                'method' => $function,
+                                'kind' => 'function_call',
+                                'confidence' => 'high',
+                            ]],
+                        ],
+                    ],
+                ],
+            ]);
+
+            try {
+                app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+                    $this->operation(),
+                    $graph,
+                    $this->sourceEvidence(),
+                    ['App\\Models\\Product' => []],
+                );
+                $this->fail("Expected {$function}() to remain unverified.");
+            } catch (InvalidArgumentException $exception) {
+                $this->assertStringContainsString('unverified function '.$function.'()', $exception->getMessage());
+            }
+        }
+    }
+
     public function test_it_blocks_unresolved_dynamic_calls_and_stale_source_evidence(): void
     {
         $graph = $this->graph([
