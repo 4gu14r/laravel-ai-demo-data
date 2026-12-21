@@ -1099,7 +1099,6 @@ class ProjectProfileAnalyzer
         return $selected;
     }
 
-
     /**
      * Schema for the always-on, evidence-grounded interpretation of a consumer
      * application's business rules. This does not authorize code execution.
