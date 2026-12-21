@@ -82,6 +82,88 @@ class AggregatePayloadInspector
     }
 
     /**
+     * Build safe scalar payload fields for an aggregate child.
+     *
+     * A child without a Factory can still be created through its verified
+     * HasOneOrMany relationship. In that case, database columns and Eloquent
+     * casts are the source of field types; identifiers and foreign keys remain
+     * relationship-managed and are never exposed to Gemini.
+     *
+     * @param array<string, mixed> $childSettings
+     * @param array<string, mixed> $childFactory
+     * @return array<string, array<string, mixed>>
+     */
+    private function aggregateChildFields(array $childSettings, array $childFactory): array
+    {
+        if (($childFactory['available'] ?? false) === true) {
+            return is_array($childFactory['attributes'] ?? null)
+                ? $childFactory['attributes']
+                : [];
+        }
+
+        $foreignKeyColumns = [];
+        foreach ((array) ($childSettings['discovered_foreign_keys'] ?? []) as $foreignKey) {
+            foreach ((array) ($foreignKey['columns'] ?? []) as $column) {
+                if (is_string($column)) {
+                    $foreignKeyColumns[$column] = true;
+                }
+            }
+        }
+
+        $casts = (array) ($childSettings['discovered_casts'] ?? []);
+        $fields = [];
+
+        foreach ((array) ($childSettings['discovered_columns'] ?? []) as $name => $column) {
+            if (! is_string($name) || ! is_array($column)) {
+                continue;
+            }
+
+            if (($column['excluded_reason'] ?? null) !== null
+                || isset($foreignKeyColumns[$name])
+                || $name === 'id'
+                || str_ends_with(strtolower($name), '_id')
+                || in_array($name, ['created_at', 'updated_at', 'deleted_at'], true)) {
+                continue;
+            }
+
+            $type = match ($column['generation_type'] ?? null) {
+                'integer' => 'integer',
+                'number' => 'number',
+                'string' => 'string',
+                'boolean' => 'boolean',
+                'date' => 'date',
+                'date-time' => 'date-time',
+                default => null,
+            };
+
+            if ($type === null) {
+                continue;
+            }
+
+            $fields[$name] = [
+                'type' => $type,
+                'database_type' => (string) ($column['database_type'] ?? 'unknown'),
+                'factory_value_type' => match ($type) {
+                    'integer' => 'int',
+                    'number' => 'float',
+                    'boolean' => 'bool',
+                    default => 'string',
+                },
+                'model_cast' => isset($casts[$name]) && is_string($casts[$name]) ? $casts[$name] : null,
+                'column_comment' => '',
+                'nullable' => (bool) ($column['nullable'] ?? false),
+                'has_default' => (bool) ($column['has_default'] ?? false),
+                'description' => "Infer a realistic value for {$name} from its name, database type, model cast, and the parent application's business context.",
+                ...(! empty($column['max_length']) && is_int($column['max_length'])
+                    ? ['max_length' => $column['max_length']]
+                    : []),
+            ];
+        }
+
+        return $fields;
+    }
+
+    /**
      * @param array<string, mixed> $profile
      * @param array<string, mixed>|null $parentFactory
      * @return array{
@@ -152,15 +234,15 @@ class AggregatePayloadInspector
             }
 
             $childFactory = $this->factories->inspect($childClass, $childSettings);
+            $childFactoryAvailable = (bool) ($childFactory['available'] ?? false);
 
-            if (! ($childFactory['available'] ?? false)
-                || ($childFactory['payload_schema'] ?? []) !== []
+            if (($childFactory['payload_schema'] ?? []) !== []
                 || ($childFactory['workflow_class'] ?? null) !== null) {
                 continue;
             }
 
-            $childFields = $childFactory['attributes'] ?? [];
-            if (! is_array($childFields) || $childFields === []) {
+            $childFields = $this->aggregateChildFields($childSettings, $childFactory);
+            if ($childFields === []) {
                 continue;
             }
 
@@ -198,7 +280,10 @@ class AggregatePayloadInspector
 
                 $childRelationName = $childRelationship['name'];
                 $relatedClass = $childRelationship['related_model'];
-                if ($relatedClass === $parentClass || ($childRelationship['foreign_key'] ?? null) === ($relationship['foreign_key'] ?? null)) {
+                // Skip only the belongs-to relation that owns the parent FK.
+                // A second belongs-to relation may legitimately target the same
+                // model class (for example, a combo and its component are both Products).
+                if (($childRelationship['foreign_key'] ?? null) === ($relationship['foreign_key'] ?? null)) {
                     continue;
                 }
 
@@ -302,6 +387,7 @@ class AggregatePayloadInspector
                 'foreign_key' => $relationship['foreign_key'] ?? null,
                 'local_key' => $relationship['local_key'] ?? null,
                 'factory_states' => $childSettings['factory_states'] ?? [],
+                'factory_available' => $childFactoryAvailable,
                 'fields' => array_keys($childFields),
                 'field_definitions' => $childFields,
                 'references' => $references,
