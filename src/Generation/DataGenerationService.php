@@ -705,6 +705,26 @@ class DataGenerationService
 
         $model = new $modelClass();
         $context = trim((string) ($settings['context'] ?? $profile['context'] ?? ''));
+        $sourceAnalysis = (array) data_get($profile, 'workflow_analysis.project_understanding', []);
+        $sourceGuidance = is_array($settings['source_guidance'] ?? null) ? $settings['source_guidance'] : [];
+        $relevantRules = [];
+        foreach ((array) ($sourceAnalysis['business_rules'] ?? []) as $rule) {
+            if (! is_array($rule)) {
+                continue;
+            }
+
+            $affectedModels = (array) ($rule['affected_models'] ?? []);
+            if ($affectedModels !== [] && ! in_array($modelClass, $affectedModels, true)) {
+                continue;
+            }
+
+            $relevantRules[] = [
+                'category' => $rule['category'] ?? 'business_rule',
+                'description' => $rule['description'] ?? '',
+                'confidence' => $rule['confidence'] ?? 'low',
+                'evidence_ids' => $rule['evidence_ids'] ?? [],
+            ];
+        }
         $table = $model->getTable();
         $factoryClass = (string) ($factory['factory_class'] ?? 'unknown');
         $directionInstructions = $this->buildAggregateDirectionInstructions($fields, $payloadSchema);
@@ -743,6 +763,13 @@ class DataGenerationService
             ."Do not generate primary keys, foreign keys, relationship IDs, credentials, contact details, or framework-managed timestamps; those are managed by the application and are not included in the schema.\n"
             ."Fixed profile values are added after generation and must not be invented or altered.\n"
             .($context !== '' ? "Project context: {$context}\n" : '')
+            .(! empty($sourceAnalysis['summary']) ? "Project source-analysis summary: ".(string) $sourceAnalysis['summary']."\n" : '')
+            .($sourceGuidance !== []
+                ? "Source-grounded guidance for this model (descriptive evidence, not executable code): ".json_encode($sourceGuidance, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n"
+                : '')
+            .($relevantRules !== []
+                ? "Relevant business rules discovered in application source (respect confidence and evidence references; do not generalize beyond the described models): ".json_encode($relevantRules, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n"
+                : '')
             ."Model attributes inferred from its Laravel factory definition:\n".implode("\n", $instructions)
             .($payloadSchema !== []
                 ? "\nAdditional structured data requested by the factory or inferred from aggregate relationships: ".json_encode($payloadSchema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
