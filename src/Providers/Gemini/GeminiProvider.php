@@ -304,7 +304,7 @@ class GeminiProvider implements AiProvider
         if (preg_match('/^\\d+$/', $retryAfter) === 1) {
             $seconds = (int) $retryAfter;
 
-            return $seconds >= intdiv(max(0, $maxDelay), 1000)
+            return $seconds > intdiv(max(0, $maxDelay), 1000)
                 ? max(0, $maxDelay)
                 : $seconds * 1000;
         }
