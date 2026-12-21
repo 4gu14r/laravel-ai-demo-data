@@ -257,10 +257,15 @@ class PackageConsumerIntegrationTest extends TestCase
 
         Http::fake(function (Request $request) {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $prompt = (string) $request['contents'][0]['parts'][0]['text'];
+            $count = preg_match('/Generate exactly (\\d+) realistic/', $prompt, $matches) === 1
+                ? max(1, (int) $matches[1])
+                : 1;
             $records = [];
 
-            foreach ($properties as $name => $definition) {
+            for ($index = 0; $index < $count; $index++) {
                 $record = [];
+
                 foreach ($properties as $field => $fieldDefinition) {
                     if (is_array($fieldDefinition['enum'] ?? null) && $fieldDefinition['enum'] !== []) {
                         $record[$field] = $fieldDefinition['enum'][0];
@@ -268,14 +273,14 @@ class PackageConsumerIntegrationTest extends TestCase
                     }
 
                     $record[$field] = match ($fieldDefinition['type'] ?? 'STRING') {
-                        'INTEGER' => 1,
-                        'NUMBER' => 10.50,
+                        'INTEGER' => $index + 1,
+                        'NUMBER' => 10.50 + $index,
                         'BOOLEAN' => true,
-                        default => 'Fictitious '.$field,
+                        default => 'Fictitious '.$field.' '.($index + 1),
                     };
                 }
+
                 $records[] = $record;
-                break;
             }
 
             return Http::response([
