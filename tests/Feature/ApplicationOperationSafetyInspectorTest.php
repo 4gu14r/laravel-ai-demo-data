@@ -7,6 +7,7 @@ namespace Aguiar\LaravelAiDemoData\Tests\Feature;
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoCustomMethodProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoProductStoreRequest;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoScopedCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoAttributeScopedCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\DemoTraitScopedCategory;
@@ -112,6 +113,128 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         );
 
         $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
+    }
+
+    public function test_it_allows_read_only_accessors_inherited_from_laravel_form_request(): void
+    {
+        class_exists(DemoProductStoreRequest::class);
+
+        $requestClass = DemoProductStoreRequest::class;
+        $result = app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $this->graph([
+                'App\\Services\\ProductService' => [
+                    'file' => 'app/Services/ProductService.php',
+                    'methods' => [
+                        'create' => [
+                            'source_hash' => 'source-hash',
+                            'visibility' => 'public',
+                            'static' => false,
+                            'calls' => [[
+                                'to' => $requestClass.'::validated',
+                                'method' => 'validated',
+                                'kind' => 'method_call',
+                                'confidence' => 'high',
+                            ]],
+                        ],
+                    ],
+                ],
+            ]),
+            $this->sourceEvidence(),
+            [],
+        );
+
+        $this->assertContains($requestClass.'::validated', $result['checked_methods']);
+    }
+
+    public function test_it_does_not_allow_form_request_lifecycle_methods_just_because_they_are_inherited(): void
+    {
+        class_exists(DemoProductStoreRequest::class);
+
+        $requestClass = DemoProductStoreRequest::class;
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => $requestClass.'::validateResolved',
+                            'method' => 'validateResolved',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('no source evidence or safe framework allowlist entry');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [],
+        );
+    }
+
+    public function test_it_inspects_inherited_application_request_methods_instead_of_trusting_them(): void
+    {
+        $graph = $this->graph([
+            'App\\Services\\ProductService' => [
+                'file' => 'app/Services/ProductService.php',
+                'methods' => [
+                    'create' => [
+                        'source_hash' => 'source-hash',
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'App\\Http\\Requests\\Product\\StoreProductRequest::validated',
+                            'method' => 'validated',
+                            'kind' => 'method_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+            'App\\Http\\Requests\\Product\\StoreProductRequest' => [
+                'file' => 'app/Http/Requests/Product/StoreProductRequest.php',
+                'extends' => 'App\\Http\\Requests\\BaseProductRequest',
+                'traits' => [],
+                'methods' => [],
+            ],
+            'App\\Http\\Requests\\BaseProductRequest' => [
+                'file' => 'app/Http/Requests/BaseProductRequest.php',
+                'extends' => 'Illuminate\\Foundation\\Http\\FormRequest',
+                'traits' => [],
+                'methods' => [
+                    'validated' => [
+                        'visibility' => 'public',
+                        'static' => false,
+                        'calls' => [[
+                            'to' => 'Illuminate\\Support\\Facades\\Mail::send',
+                            'method' => 'send',
+                            'kind' => 'static_call',
+                            'confidence' => 'high',
+                        ]],
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('blocked side effect');
+
+        app(ApplicationOperationSafetyInspector::class)->assertExecutable(
+            $this->operation(),
+            $graph,
+            $this->sourceEvidence(),
+            [],
+        );
     }
 
     public function test_it_resolves_legacy_local_scopes_to_their_source_method(): void
