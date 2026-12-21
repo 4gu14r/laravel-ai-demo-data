@@ -38,7 +38,8 @@ Factory default values are inspected only for their PHP type; actual sample valu
 - Authentication errors: verify the key and model access.
 - Temporary rate limits: bounded retry with backoff.
 - Exhausted quota: returned without an automatic paid fallback or retry loop.
-- Timeouts and temporary server errors: bounded retry.
+- Timeouts and temporary server errors: bounded retry with exponential backoff and jitter. A valid `Retry-After` response header takes precedence, within the configured maximum delay.
+- HTTP 503 means the Gemini service is temporarily unavailable or overloaded; it is not, by itself, evidence of an invalid API key or exhausted quota. The final error includes Google's sanitized reason (when provided) and the number of attempts. A successful `demo-data:test-connection` is only a small request check; it does not guarantee that a larger project-analysis request will be accepted.
 - Malformed or truncated JSON: rejected and never persisted.
 - Missing or unusable model factories: reported during profile validation.
 
