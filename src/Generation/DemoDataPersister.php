@@ -170,6 +170,7 @@ class DemoDataPersister
 
                     /** @var array<string, array<int, Model>> $created */
                     $created = [];
+                    $pendingSelfAggregateChildren = [];
 
                     foreach ($order as $modelClass) {
                         $created[$modelClass] = [];
@@ -237,16 +238,52 @@ class DemoDataPersister
 
                             $created[$modelClass][] = $model;
                             $created = $this->mergeTrackedModels($created, $context);
-                            $this->persistAggregateChildren(
-                                $model,
-                                $aggregateItems,
-                                $aggregateDefinitions[$modelClass]['relationships'] ?? [],
-                                $created,
-                                $connectionName,
-                                $context,
-                            );
-                            $created = $this->mergeTrackedModels($created, $context);
+                            $hasSelfCatalogReference = false;
+                            foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $definition) {
+                                foreach (($definition['references'] ?? []) as $reference) {
+                                    if (($reference['related_model'] ?? null) === $modelClass) {
+                                        $hasSelfCatalogReference = true;
+                                        break 2;
+                                    }
+                                }
+                            }
+
+                            if ($hasSelfCatalogReference) {
+                                // Self-referencing aggregates need the complete
+                                // parent catalog before child belongs-to IDs can
+                                // be resolved. Persist them after all parents exist.
+                                $pendingSelfAggregateChildren[] = [
+                                    'parent' => $model,
+                                    'items' => $aggregateItems,
+                                    'definitions' => $aggregateDefinitions[$modelClass]['relationships'] ?? [],
+                                ];
+                            } else {
+                                $this->persistAggregateChildren(
+                                    $model,
+                                    $aggregateItems,
+                                    $aggregateDefinitions[$modelClass]['relationships'] ?? [],
+                                    $created,
+                                    $connectionName,
+                                    $context,
+                                );
+                                $created = $this->mergeTrackedModels($created, $context);
+                            }
                         }
+                    }
+
+                    foreach ($pendingSelfAggregateChildren as $pending) {
+                        /** @var Model $parent */
+                        $parent = $pending['parent'];
+                        $context->scope($parent::class);
+                        $this->persistAggregateChildren(
+                            $parent,
+                            $pending['items'],
+                            $pending['definitions'],
+                            $created,
+                            $connectionName,
+                            $context,
+                        );
+                        $created = $this->mergeTrackedModels($created, $context);
                     }
 
                     // Application controller/service operations are an explicit opt-in.
