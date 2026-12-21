@@ -39,6 +39,10 @@ class ApplicationOperationSafetyInspector
         'update', 'updateorinsert', 'upsert', 'increment', 'decrement',
     ];
 
+    private const SAFE_FORM_REQUEST_METHODS = [
+        'validated', 'safe',
+    ];
+
     private const SAFE_FRAMEWORK_CLASSES = [
         'Illuminate\\Support\\Str',
         'Illuminate\\Support\\Arr',
@@ -175,6 +179,30 @@ class ApplicationOperationSafetyInspector
         $methodMetadata = is_array($classMetadata) ? ($classMetadata['methods'][$method] ?? null) : null;
 
         if (! is_array($methodMetadata)) {
+            // Follow application-owned parent/trait methods before considering
+            // framework fallbacks. Inherited custom code must be inspected too.
+            $ancestorVisited = [];
+            $inheritedSourceSymbol = $this->findApplicationMethodSymbol(
+                $class,
+                $method,
+                $symbols,
+                $ancestorVisited,
+            );
+
+            if ($inheritedSourceSymbol !== null && $inheritedSourceSymbol !== $symbol) {
+                $this->inspectMethod(
+                    $inheritedSourceSymbol,
+                    $graph,
+                    $models,
+                    $observers,
+                    $checked,
+                    $visited,
+                    $depth + 1,
+                );
+
+                return;
+            }
+
             if ($this->isModelClass($class, $models) && $this->isSafeModelCall($class, $method)) {
                 $this->inspectModelObservers($class, $method, $graph, $models, $observers, $checked, $visited, $depth + 1);
 
@@ -612,6 +640,10 @@ class ApplicationOperationSafetyInspector
         $class = ltrim($class, '\\');
         $method = strtolower($method);
 
+        if ($this->isSafeFormRequestCall($class, $method)) {
+            return true;
+        }
+
         if ($class === 'Illuminate\\Support\\Facades\\DB') {
             return $method === 'transaction';
         }
@@ -649,6 +681,38 @@ class ApplicationOperationSafetyInspector
         }
 
         return false;
+    }
+
+    /**
+     * Trust only Laravel's own read-only FormRequest accessors when Reflection
+     * proves the method is inherited unchanged from FormRequest itself.
+     * Application overrides and custom request base classes remain source-inspected.
+     */
+    private function isSafeFormRequestCall(string $class, string $method): bool
+    {
+        $formRequestClass = 'Illuminate\\Foundation\\Http\\FormRequest';
+
+        if (! in_array($method, self::SAFE_FORM_REQUEST_METHODS, true)
+            || ! class_exists($formRequestClass)
+            || ! class_exists($class)
+            || ($class !== $formRequestClass && ! is_subclass_of($class, $formRequestClass))
+            || ! method_exists($class, $method)) {
+            return false;
+        }
+
+        $reflection = new ReflectionMethod($class, $method);
+
+        if ($reflection->getDeclaringClass()->getName() !== $formRequestClass) {
+            return false;
+        }
+
+        $frameworkFile = (new ReflectionClass($formRequestClass))->getFileName();
+        $methodFile = $reflection->getFileName();
+
+        return is_string($frameworkFile)
+            && is_string($methodFile)
+            && realpath($frameworkFile) !== false
+            && realpath($frameworkFile) === realpath($methodFile);
     }
 
     private function isModelClass(string $class, array $models): bool
