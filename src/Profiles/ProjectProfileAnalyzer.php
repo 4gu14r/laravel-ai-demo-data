@@ -323,6 +323,75 @@ class ProjectProfileAnalyzer
             }
         }
 
+        $activeConditionalRelationships = [];
+        foreach ((array) ($profile['workflow_analysis']['conditional_relationships'] ?? []) as $conditionalRule) {
+            if (! is_array($conditionalRule)) {
+                continue;
+            }
+
+            $parentClass = $conditionalRule['parent_model'] ?? null;
+            if (! is_string($parentClass)
+                || ! isset($profile['models'][$parentClass])
+                || ! ($profile['models'][$parentClass]['enabled'] ?? false)
+                || (int) ($profile['models'][$parentClass]['count'] ?? 0) < 1) {
+                $warnings[] = 'A source-discovered conditional aggregate was not activated because its parent model is not selected for generation.';
+                continue;
+            }
+
+            $condition = (array) ($conditionalRule['condition'] ?? []);
+            $conditionRelation = $condition['relation'] ?? null;
+            if (is_string($conditionRelation) && $conditionRelation !== '') {
+                $relatedClass = $condition['related_model'] ?? null;
+                $relationMetadata = null;
+
+                foreach ((array) ($discovery['models'][$parentClass]['relationships'] ?? []) as $candidate) {
+                    if (is_array($candidate)
+                        && ($candidate['name'] ?? null) === $conditionRelation
+                        && ($candidate['type'] ?? null) === 'belongs_to'
+                        && ($candidate['related_model'] ?? null) === $relatedClass) {
+                        $relationMetadata = $candidate;
+                        break;
+                    }
+                }
+
+                if (! is_array($relationMetadata)
+                    || ! is_string($relatedClass)
+                    || ! isset($profile['models'][$relatedClass])
+                    || ($profile['models'][$relatedClass]['generation_mode'] ?? 'direct') !== 'direct') {
+                    $warnings[] = "Conditional aggregate {$parentClass}::".($conditionalRule['aggregate_relationship'] ?? 'unknown')." was not activated because its condition catalog is not a directly generatable model.";
+                    continue;
+                }
+
+                // The condition's belongs-to catalog is a real generation
+                // dependency even when Gemini did not independently select it.
+                $profile['models'][$relatedClass]['enabled'] = true;
+                $profile['models'][$relatedClass]['count'] = max(
+                    2,
+                    (int) ($profile['models'][$relatedClass]['count'] ?? 0),
+                );
+
+                $existingHint = $profile['models'][$parentClass]['relationships'][$conditionRelation] ?? null;
+                if (! is_array($existingHint)) {
+                    $profile['models'][$parentClass]['relationships'][$conditionRelation] = [
+                        'type' => 'belongs_to',
+                        'model' => $relatedClass,
+                        'strategy' => 'generated',
+                        'required' => true,
+                    ];
+                    $relationshipCount++;
+                }
+            }
+
+            try {
+                $this->profiles->validate($profile);
+                $activeConditionalRelationships[] = $conditionalRule;
+            } catch (InvalidArgumentException $exception) {
+                $warnings[] = "Conditional aggregate {$parentClass}::".($conditionalRule['aggregate_relationship'] ?? 'unknown')." was not activated: ".$exception->getMessage();
+            }
+        }
+
+        $profile['workflow_analysis']['conditional_relationships'] = $activeConditionalRelationships;
+
         $this->profiles->validate($profile);
         if ($domainWorkflowsEnabled) {
             $scenarioPlan = $this->scenarioPlanner->plan(
