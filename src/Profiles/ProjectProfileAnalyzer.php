@@ -151,6 +151,62 @@ class ProjectProfileAnalyzer
                 'excerpt' => 'Sanitized static literal configuration: '.$excerpt,
             ];
         }
+        // Backed Enum and database-constraint values are explicit schema
+        // evidence even when their source is not represented by a regular method.
+        foreach ((array) ($discovery['models'] ?? []) as $modelClass => $modelMetadata) {
+            if (! is_string($modelClass) || ! is_array($modelMetadata)) {
+                continue;
+            }
+
+            $allowedFields = [];
+            foreach ((array) ($modelMetadata['factory']['attributes'] ?? []) as $field => $attribute) {
+                if (is_string($field) && is_array($attribute)) {
+                    $allowedFields[$field] = (array) ($attribute['allowed_values'] ?? []);
+                }
+            }
+            foreach ((array) ($modelMetadata['columns'] ?? []) as $field => $column) {
+                if (is_string($field) && is_array($column) && ! isset($allowedFields[$field])) {
+                    $allowedFields[$field] = (array) ($column['allowed_values'] ?? []);
+                }
+            }
+
+            foreach ($allowedFields as $field => $values) {
+                if (preg_match('/(?:password|secret|token|credential|api[_-]?key|email|phone|address|account)/i', $field) === 1) {
+                    continue;
+                }
+
+                $safeValues = array_values(array_filter(
+                    $values,
+                    static fn (mixed $value): bool => is_string($value)
+                        && trim($value) !== ''
+                        && mb_strlen($value) <= 80
+                        && preg_match('/(?:https?:\\/\\/|mailto:|@|^[0-9]{7,}$)/i', $value) !== 1,
+                ));
+                if ($safeValues === []) {
+                    continue;
+                }
+
+                $excerpt = 'Discovered allowed values for '.$modelClass.'::'.$field.': '
+                    .json_encode($safeValues, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $sourceEvidence['evidence'][] = [
+                    'id' => 'ev_'.substr(hash('sha256', $modelClass.'::'.$field.'|allowed-values'), 0, 14),
+                    'symbol' => $modelClass.'::'.$field.'::<allowed values>',
+                    'class' => $modelClass,
+                    'method' => '__allowed_values__',
+                    'file' => 'model-schema',
+                    'source_layer' => 'schema',
+                    'start_line' => 1,
+                    'end_line' => 1,
+                    'source_hash' => hash('sha256', $excerpt),
+                    'visibility' => 'schema',
+                    'parameters' => [],
+                    'return_type' => null,
+                    'calls' => [],
+                    'excerpt' => $excerpt,
+                ];
+            }
+        }
+
         $structure['_application_code_evidence'] = [
             'scanned_methods' => $sourceEvidence['scanned_methods'],
             'included_methods' => $sourceEvidence['included_methods'],
