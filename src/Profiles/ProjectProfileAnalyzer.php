@@ -73,16 +73,27 @@ class ProjectProfileAnalyzer
             }
         }
 
-        $sourceEvidence = $this->codeEvidence->collect(
-            (array) ($workflow['code_graph'] ?? []),
-            array_values(array_unique($safeEnumTokens)),
-        );
-        $structure['_application_code_evidence'] = [
-            'scanned_methods' => $sourceEvidence['scanned_methods'],
-            'included_methods' => $sourceEvidence['included_methods'],
-            'truncated' => $sourceEvidence['truncated'],
-            'evidence' => $sourceEvidence['evidence'],
+        $domainWorkflowsEnabled = (bool) config('demo-data.generation.domain_workflows', false);
+        $sourceEvidence = [
+            'scanned_methods' => 0,
+            'included_methods' => 0,
+            'truncated' => false,
+            'evidence' => [],
+            'warnings' => [],
         ];
+
+        if ($domainWorkflowsEnabled) {
+            $sourceEvidence = $this->codeEvidence->collect(
+                (array) ($workflow['code_graph'] ?? []),
+                array_values(array_unique($safeEnumTokens)),
+            );
+            $structure['_application_code_evidence'] = [
+                'scanned_methods' => $sourceEvidence['scanned_methods'],
+                'included_methods' => $sourceEvidence['included_methods'],
+                'truncated' => $sourceEvidence['truncated'],
+                'evidence' => $sourceEvidence['evidence'],
+            ];
+        }
 
         $classes = array_keys($available);
         $allClasses = array_keys((array) ($discovery['models'] ?? []));
@@ -119,7 +130,7 @@ class ProjectProfileAnalyzer
             'required' => ['project_context', 'models'],
         ];
 
-        if ($sourceEvidence['included_methods'] > 0) {
+        if ($domainWorkflowsEnabled && $sourceEvidence['included_methods'] > 0) {
             $schema['properties']['domain_understanding'] = $this->domainUnderstandingSchema($evidenceIds, $allClasses);
             $schema['required'][] = 'domain_understanding';
         }
@@ -135,13 +146,19 @@ class ProjectProfileAnalyzer
         )->data;
 
         $recommendations = $this->validateRecommendations($response, $available, $catalog, $workflow);
-        $domainUnderstanding = $this->validateDomainUnderstanding(
-            $response['domain_understanding'] ?? null,
-            $sourceEvidence,
-            $allClasses,
-        );
-        $warnings = array_merge($recommendations['warnings'], $sourceEvidence['warnings']);
-        if ($sourceEvidence['included_methods'] === 0 && ! empty($workflow['code_graph'])) {
+        $domainUnderstanding = $domainWorkflowsEnabled
+            ? $this->validateDomainUnderstanding(
+                $response['domain_understanding'] ?? null,
+                $sourceEvidence,
+                $allClasses,
+            )
+            : ['operations' => []];
+
+        $warnings = $domainWorkflowsEnabled
+            ? array_merge($recommendations['warnings'], $sourceEvidence['warnings'])
+            : $recommendations['warnings'];
+
+        if ($domainWorkflowsEnabled && $sourceEvidence['included_methods'] === 0 && ! empty($workflow['code_graph'])) {
             $warnings[] = 'No safe method-level source evidence was available for domain understanding; profile configuration used structural metadata only.';
         }
 
@@ -152,8 +169,11 @@ class ProjectProfileAnalyzer
             'observers' => $workflow['observers'] ?? [],
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
-            'domain_understanding' => $domainUnderstanding,
-            'source_evidence' => array_map(static fn (array $item): array => [
+        ];
+
+        if ($domainWorkflowsEnabled) {
+            $profile['workflow_analysis']['domain_understanding'] = $domainUnderstanding;
+            $profile['workflow_analysis']['source_evidence'] = array_map(static fn (array $item): array => [
                 'id' => $item['id'],
                 'symbol' => $item['symbol'],
                 'file' => $item['file'],
@@ -163,15 +183,15 @@ class ProjectProfileAnalyzer
                 'parameters' => $item['parameters'] ?? [],
                 'return_type' => $item['return_type'] ?? null,
                 'calls' => $item['calls'] ?? [],
-            ], $sourceEvidence['evidence']),
-            'code_graph' => [
+            ], $sourceEvidence['evidence']);
+            $profile['workflow_analysis']['code_graph'] = [
                 'scanned_files' => (int) ($workflow['code_graph']['scanned_files'] ?? 0),
                 'parsed_files' => (int) ($workflow['code_graph']['parsed_files'] ?? 0),
                 'symbol_count' => count($workflow['code_graph']['symbols'] ?? []),
                 'edge_count' => count($workflow['code_graph']['edges'] ?? []),
                 'warnings' => $workflow['code_graph']['warnings'] ?? [],
-            ],
-        ];
+            ];
+        }
 
         foreach ($recommendations['models'] as $class => $recommendation) {
             $isDerived = isset($workflow['derived_models'][$class]);
@@ -239,13 +259,17 @@ class ProjectProfileAnalyzer
         }
 
         $this->profiles->validate($profile);
-        $scenarioPlan = $this->scenarioPlanner->plan(
-            $domainUnderstanding['operations'],
-            $workflow,
-            $profile['workflow_analysis']['source_evidence'],
-            $profile['models'],
-        );
-        $profile['workflow_analysis']['scenario_plan'] = $scenarioPlan;
+        if ($domainWorkflowsEnabled) {
+            $scenarioPlan = $this->scenarioPlanner->plan(
+                $domainUnderstanding['operations'],
+                $workflow,
+                $profile['workflow_analysis']['source_evidence'],
+                $profile['models'],
+            );
+            $profile['workflow_analysis']['scenario_plan'] = $scenarioPlan;
+        } else {
+            $scenarioPlan = ['steps' => []];
+        }
 
         return [
             'profile' => $profile,
