@@ -56,7 +56,7 @@ class GeminiProvider implements AiProvider
         ), '/');
 
         $timeout = max(1, (int) config('demo-data.gemini.timeout', 60));
-        $maxRetries = max(0, min(5, (int) ($options['max_retries'] ?? config('demo-data.generation.max_retries', 2)));
+        $maxRetries = max(0, min(5, (int) ($options['max_retries'] ?? config('demo-data.generation.max_retries', 2))));
         $retryDelay = max(0, (int) config('demo-data.generation.retry_delay_ms', 250));
         $maxRetryDelay = max($retryDelay, (int) config('demo-data.generation.max_retry_delay_ms', 2000));
 
