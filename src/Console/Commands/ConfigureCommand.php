@@ -6,6 +6,8 @@ namespace Aguiar\LaravelAiDemoData\Console\Commands;
 
 use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\ConditionalAggregateDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\LiteralConfigurationDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ProjectContextDiscovery;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
@@ -25,6 +27,8 @@ class ConfigureCommand extends Command
 
     public function handle(
         ModelDiscovery $discovery,
+        ConditionalAggregateDiscovery $conditionalAggregates,
+        LiteralConfigurationDiscovery $literalConfigurations,
         ProjectContextDiscovery $projectContext,
         ApplicationWorkflowDiscovery $workflows,
         ProjectProfileAnalyzer $analyzer,
@@ -50,6 +54,8 @@ class ConfigureCommand extends Command
             // This is a static source scan. It does not instantiate observers or
             // invoke providers, services, controllers, jobs, or model callbacks.
             $discovered['workflow'] = $workflows->discover($discovered['models']);
+            $discovered['workflow']['conditional_aggregates'] = $conditionalAggregates->discover($discovered['models']);
+            $discovered['source_configuration'] = $literalConfigurations->discover();
 
             $output = (string) ($this->option('output') ?: config('demo-data.profile_path', 'config/demo-data-profile.php'));
             $outputPath = str_starts_with($output, DIRECTORY_SEPARATOR) ? $output : base_path($output);
@@ -93,6 +99,9 @@ class ConfigureCommand extends Command
             $this->line('Models inspected: '.count($discovered['models']));
             $contextSources = (array) ($result['context_sources'] ?? []);
             $this->line('Project context documents: '.($contextSources === [] ? 'none found' : implode(', ', $contextSources)));
+            $configurationSources = (array) data_get($discovered, 'source_configuration.sources', []);
+            $this->line('Static business configuration: '.($configurationSources === [] ? 'none found' : implode(', ', $configurationSources)));
+            $this->line('Conditional aggregates discovered: '.count((array) data_get($discovered, 'workflow.conditional_aggregates', [])));
             $this->line('Models selected for direct generation: '.count($enabled));
             $this->line('Observer-derived models excluded from direct generation: '.count($derived));
             $this->line('Aggregate child models identified: '.count($aggregateChildren));
