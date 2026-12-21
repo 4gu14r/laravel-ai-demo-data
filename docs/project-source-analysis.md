@@ -12,7 +12,7 @@ The scanner covers PHP files under:
 - `tests/`: automated examples of expected behavior.
 - `config/`: source structure plus a separate literal-only configuration reader.
 
-Existing model discovery still supplies the actual database schema, Factory fields, casts, Enum values, and Eloquent relationships. Markdown project documentation is gathered separately.
+Existing model discovery still supplies the actual database schema, Factory fields, casts, Enum values, and Eloquent relationships. Selected Markdown project documentation is gathered separately and included as evidence with stable IDs, allowing the domain interpretation to cite the README or business documentation directly.
 
 ## What Gemini receives
 
@@ -20,9 +20,9 @@ The AST scanner builds a symbol and call graph without autoloading consumer clas
 
 Configuration files are accepted only when they contain one static returned array with literal keys and scalar/array values. Calls such as `env()`, `config()`, closures, object creation, computed keys, and other dynamic expressions cause that file to be skipped. Credential-like configuration keys are removed.
 
-Gemini returns a structured project understanding with a summary, business rules, per-model generation guidance, dependencies, and uncertainties. Every rule or model-guidance item must cite evidence IDs. The package verifies those IDs and the referenced model classes before writing the profile. The raw source excerpts are not saved in the profile; only evidence identifiers, relative locations, source hashes, and the validated interpretation are retained.
+Gemini returns a structured project understanding with a summary, domain identity, business rules, per-model generation guidance, dependencies, and uncertainties. The domain identity describes the industry's domain, application purpose, business model, primary entities, and vocabulary, with a confidence level and evidence IDs. Rules and model guidance must cite evidence IDs; medium/high-confidence domain identities must also cite available evidence. The package verifies those IDs and the referenced model classes before writing the profile. The raw source excerpts are not saved in the profile; only evidence identifiers, relative locations, source hashes, and the validated interpretation are retained.
 
-The validated interpretation is provided again to the per-model generation prompts so the generation step can use the discovered business context. This does not replace the Factory/schema/Enum/relationship validators.
+The validated domain identity and interpretation are provided again to the per-model generation prompts. When a model has a generated belongs-to relationship, the prompt also receives the exact fictitious catalog records generated earlier in the same run. Gemini must return one allowed opaque reference per new record. The package maps that reference to the exact in-memory Eloquent model and writes its foreign key locally; IDs are never invented or supplied by Gemini. Missing or unknown references fail closed instead of selecting a random generated record. This does not replace the Factory/schema/Enum/relationship validators.
 
 ## Safety and limits
 
