@@ -118,6 +118,40 @@ class ProjectProfileAnalyzer
             (array) ($workflow['code_graph'] ?? []),
             array_values(array_unique($safeEnumTokens)),
         );
+
+        // Literal-only config arrays are also citable evidence. They remain
+        // separate from method excerpts and are never loaded as executable PHP.
+        foreach ((array) ($staticConfiguration['files'] ?? []) as $sourcePath => $configurationValues) {
+            if (! is_string($sourcePath) || ! is_array($configurationValues)) {
+                continue;
+            }
+
+            $excerpt = json_encode(
+                $configurationValues,
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+            );
+            if (! is_string($excerpt) || $excerpt === '' || mb_strlen($excerpt) > 12000) {
+                continue;
+            }
+
+            $sourceEvidence['evidence'][] = [
+                'id' => 'ev_'.substr(hash('sha256', $sourcePath.'|literal-config'), 0, 14),
+                'symbol' => $sourcePath.'::<literal configuration>',
+                'class' => null,
+                'method' => '__literal_config__',
+                'file' => $sourcePath,
+                'source_layer' => 'configuration',
+                'start_line' => 1,
+                'end_line' => 1,
+                'source_hash' => hash('sha256', $excerpt),
+                'visibility' => 'configuration',
+                'parameters' => [],
+                'return_type' => null,
+                'calls' => [],
+                'excerpt' => 'Sanitized static literal configuration: '.$excerpt,
+            ];
+        }
+        $sourceEvidence['included_methods'] = count($sourceEvidence['evidence']);
         $structure['_application_code_evidence'] = [
             'scanned_methods' => $sourceEvidence['scanned_methods'],
             'included_methods' => $sourceEvidence['included_methods'],
@@ -416,7 +450,7 @@ class ProjectProfileAnalyzer
             'parsed_files' => (int) ($workflow['code_graph']['parsed_files'] ?? 0),
             'static_configuration_sources' => array_values(array_filter((array) ($staticConfiguration['sources'] ?? []), 'is_string')),
             'analyzed_methods' => (int) ($sourceEvidence['scanned_methods'] ?? 0),
-            'included_evidence' => (int) ($sourceEvidence['included_methods'] ?? 0),
+            'included_evidence' => count((array) ($sourceEvidence['evidence'] ?? [])),
         ];
     }
 
@@ -477,7 +511,7 @@ class ProjectProfileAnalyzer
 
             foreach ((array) ($metadata['relationships'] ?? []) as $aggregate) {
                 if (! is_array($aggregate)
-                    || ! in_array($aggregate['type'] ?? null, ['has_one', 'has_many'], true)
+                    || ($aggregate['type'] ?? null) !== 'has_many'
                     || ! is_string($aggregate['name'] ?? null)
                     || ! is_string($aggregate['related_model'] ?? null)
                     || ! isset($aggregateChildren[$aggregate['related_model']])) {
@@ -755,7 +789,7 @@ class ProjectProfileAnalyzer
         $evidenceById = [];
         foreach (($sourceEvidence['evidence'] ?? []) as $evidence) {
             if (is_array($evidence) && is_string($evidence['id'] ?? null)) {
-                $evidenceById[$evidence['id']] = true;
+                $evidenceById[$evidence['id']] = $evidence;
             }
         }
 
@@ -975,6 +1009,540 @@ class ProjectProfileAnalyzer
             }
 
             $evidence = $validateEvidence($rule['evidence_ids'] ?? null, "conditional aggregate rule {$index}");
+
+            // High confidence alone is not enough to turn an LLM interpretation
+            // into persistence behavior. Require cited code showing a guarded
+            // create/createMany call on the exact discovered relation, plus a
+            // cited source excerpt that actually accesses the condition field.
+            $citedEvidence = array_values(array_filter(array_map(
+                static fn (string $id): mixed => $evidenceById[$id] ?? null,
+                $evidence,
+            ), 'is_array'));
+            $relationName = substr($aggregateKey, strlen($rule['parent_model'].'::'));
+            $escapedRelation = preg_quote($relationName, '/');
+            $hasGuardedAggregateWriter = false;
+            $hasConditionFieldEvidence = false;
+
+            foreach ($citedEvidence as $evidenceItem) {
+                $excerpt = (string) ($evidenceItem['excerpt'] ?? '');
+                $writerPattern = '/->\\s*'.$escapedRelation.'\\s*\\(\\s*\\)\\s*->\\s*(?:create|createMany)\\s*\\(/';
+                if (preg_match($writerPattern, $excerpt) === 1
+                    && preg_match('/\\bif\\s*\\(/', $excerpt) === 1
+                    && preg_match('/\\belse\\b/', $excerpt) !== 1) {
+                    $hasGuardedAggregateWriter = true;
+                }
+
+                if (str_contains($excerpt, '->'.$rule['condition_field'])
+                    || str_contains($excerpt, '::'.$rule['condition_field'])
+                    || str_contains($excerpt, '
+            if (isset($seenConditionalRelationships[$uniqueKey])) {
+                throw new InvalidArgumentException("Gemini returned duplicate conditional aggregate rules for {$aggregateKey}. No profile was written.");
+            }
+            $seenConditionalRelationships[$uniqueKey] = true;
+
+            // A medium/low-confidence interpretation remains advisory and is
+            // not activated as persistence behavior.
+            if ($rule['confidence'] !== 'high') {
+                continue;
+            }
+
+            $conditionalRules[] = [
+                'parent_model' => $rule['parent_model'],
+                'aggregate_relationship' => $aggregateKey,
+                'child_model' => $catalogEntry['child_model'],
+                'condition' => [
+                    'relation' => $conditionRelationName,
+                    'related_model' => $conditionModel,
+                    'field' => $rule['condition_field'],
+                    'operator' => $rule['operator'],
+                    'values' => $values,
+                    'normalizer' => $rule['normalizer'],
+                ],
+                'evidence_ids' => $evidence,
+                'confidence' => 'high',
+                'verified_source_rule' => true,
+            ];
+        }
+
+        $uncertainties = [];
+        if (count($raw['uncertainties']) > 50) {
+            throw new InvalidArgumentException('Gemini returned too many project uncertainties. No profile was written.');
+        }
+        foreach ($raw['uncertainties'] as $index => $item) {
+            if (! is_array($item)
+                || ! is_string($item['description'] ?? null)
+                || trim($item['description']) === ''
+                || mb_strlen($item['description']) > 500) {
+                throw new InvalidArgumentException("Gemini returned an invalid project uncertainty at index {$index}. No profile was written.");
+            }
+
+            $uncertainties[] = [
+                'description' => trim($item['description']),
+                'evidence_ids' => $validateEvidence($item['evidence_ids'] ?? null, "uncertainty {$index}", false),
+            ];
+        }
+
+        return [
+            'summary' => $summary,
+            'business_rules' => $rules,
+            'model_guidance' => $guidance,
+            'conditional_relationships' => $conditionalRules,
+            'uncertainties' => $uncertainties,
+            'coverage' => [
+                'scanned_methods' => (int) ($sourceEvidence['scanned_methods'] ?? 0),
+                'included_methods' => (int) ($sourceEvidence['included_methods'] ?? 0),
+                'truncated' => (bool) ($sourceEvidence['truncated'] ?? false),
+                'warnings' => array_slice((array) ($sourceEvidence['warnings'] ?? []), 0, 50),
+            ],
+        ];
+    }
+
+    /**
+     * @param array<int, string> $evidenceIds
+     * @param array<int, string> $modelClasses
+     * @return array<string, mixed>
+     */
+    private function domainUnderstandingSchema(array $evidenceIds, array $modelClasses): array
+    {
+        $evidenceType = $evidenceIds === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $evidenceIds];
+        $modelType = $modelClasses === [] ? ['type' => 'STRING'] : ['type' => 'STRING', 'enum' => $modelClasses];
+
+        return [
+            'type' => 'OBJECT',
+            'properties' => [
+                'operations' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'name' => ['type' => 'STRING'],
+                            'purpose' => ['type' => 'STRING'],
+                            'entrypoint_evidence_id' => $evidenceType,
+                            'evidence_ids' => ['type' => 'ARRAY', 'items' => $evidenceType],
+                            'depends_on' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'preconditions' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'produces_models' => ['type' => 'ARRAY', 'items' => $modelType],
+                            'modifies_models' => ['type' => 'ARRAY', 'items' => $modelType],
+                            'side_effects' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'invariants' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'state_transitions' => [
+                                'type' => 'ARRAY',
+                                'items' => [
+                                    'type' => 'OBJECT',
+                                    'properties' => [
+                                        'model' => $modelType,
+                                        'from_state' => ['type' => 'STRING'],
+                                        'to_state' => ['type' => 'STRING'],
+                                        'evidence_ids' => ['type' => 'ARRAY', 'items' => $evidenceType],
+                                    ],
+                                    'required' => ['model', 'from_state', 'to_state', 'evidence_ids'],
+                                ],
+                            ],
+                        ],
+                        'required' => [
+                            'name',
+                            'purpose',
+                            'entrypoint_evidence_id',
+                            'evidence_ids',
+                            'depends_on',
+                            'preconditions',
+                            'produces_models',
+                            'modifies_models',
+                            'side_effects',
+                            'invariants',
+                            'state_transitions',
+                        ],
+                    ],
+                ],
+            ],
+            'required' => ['operations'],
+        ];
+    }
+
+    /**
+     * Reject any domain interpretation that cannot be traced to collected source
+     * evidence or discovered Eloquent models.
+     *
+     * @param array<string, mixed>|null $raw
+     * @param array<string, mixed> $sourceEvidence
+     * @param array<int, string> $modelClasses
+     * @return array{operations: array<int, array<string, mixed>>}
+     */
+    private function validateDomainUnderstanding(mixed $raw, array $sourceEvidence, array $modelClasses): array
+    {
+        if (($sourceEvidence['included_methods'] ?? 0) === 0) {
+            return ['operations' => []];
+        }
+
+        if (! is_array($raw) || ! is_array($raw['operations'] ?? null)) {
+            throw new InvalidArgumentException('Gemini did not return source-grounded domain operations. No profile was written.');
+        }
+
+        $evidenceById = [];
+        foreach (($sourceEvidence['evidence'] ?? []) as $evidence) {
+            if (is_array($evidence) && is_string($evidence['id'] ?? null)) {
+                $evidenceById[$evidence['id']] = $evidence;
+            }
+        }
+
+        $operations = [];
+        $names = [];
+
+        foreach ($raw['operations'] as $operation) {
+            if (! is_array($operation)) {
+                throw new InvalidArgumentException('Gemini returned an invalid domain operation. No profile was written.');
+            }
+
+            $name = $operation['name'] ?? null;
+            $purpose = $operation['purpose'] ?? null;
+            $entrypointId = $operation['entrypoint_evidence_id'] ?? null;
+            $evidenceIds = $operation['evidence_ids'] ?? null;
+
+            if (! is_string($name)
+                || trim($name) === ''
+                || mb_strlen($name) > 100
+                || isset($names[mb_strtolower(trim($name))])
+                || ! is_string($purpose)
+                || trim($purpose) === ''
+                || mb_strlen($purpose) > 500
+                || ! is_string($entrypointId)
+                || ! isset($evidenceById[$entrypointId])
+                || ! is_array($evidenceIds)
+                || $evidenceIds === []
+                || ! in_array($entrypointId, $evidenceIds, true)) {
+                throw new InvalidArgumentException('Gemini returned a domain operation without a valid discovered entry point and evidence references. No profile was written.');
+            }
+
+            $validatedEvidenceIds = [];
+            foreach ($evidenceIds as $evidenceId) {
+                if (! is_string($evidenceId)
+                    || ! isset($evidenceById[$evidenceId])
+                    || in_array($evidenceId, $validatedEvidenceIds, true)) {
+                    throw new InvalidArgumentException("Domain operation {$name} references unknown or duplicate source evidence. No profile was written.");
+                }
+
+                $validatedEvidenceIds[] = $evidenceId;
+            }
+
+            $dependsOn = $this->validatedTextList($operation['depends_on'] ?? null, "dependencies for {$name}");
+            $preconditions = $this->validatedTextList($operation['preconditions'] ?? null, "preconditions for {$name}");
+            $sideEffects = $this->validatedTextList($operation['side_effects'] ?? null, "side effects for {$name}");
+            $invariants = $this->validatedTextList($operation['invariants'] ?? null, "invariants for {$name}");
+            $produces = $this->validatedModelList($operation['produces_models'] ?? null, $modelClasses, "produced models for {$name}");
+            $modifies = $this->validatedModelList($operation['modifies_models'] ?? null, $modelClasses, "modified models for {$name}");
+            $stateTransitions = $this->validatedStateTransitions(
+                $operation['state_transitions'] ?? null,
+                array_values(array_unique(array_merge($produces, $modifies))),
+                $validatedEvidenceIds,
+                $name,
+            );
+
+            $names[mb_strtolower(trim($name))] = trim($name);
+            $operations[] = [
+                'name' => trim($name),
+                'purpose' => trim($purpose),
+                'entrypoint' => [
+                    'class' => $evidenceById[$entrypointId]['class'],
+                    'method' => $evidenceById[$entrypointId]['method'],
+                    'evidence_id' => $entrypointId,
+                ],
+                'evidence_ids' => $validatedEvidenceIds,
+                'depends_on' => $dependsOn,
+                'preconditions' => $preconditions,
+                'produces_models' => $produces,
+                'modifies_models' => $modifies,
+                'side_effects' => $sideEffects,
+                'invariants' => $invariants,
+                'state_transitions' => $stateTransitions,
+            ];
+        }
+
+        foreach ($operations as $operation) {
+            foreach ($operation['depends_on'] as $dependency) {
+                if (! isset($names[mb_strtolower($dependency)])
+                    || mb_strtolower($dependency) === mb_strtolower($operation['name'])) {
+                    throw new InvalidArgumentException("Domain operation {$operation['name']} depends on an unknown or invalid operation '{$dependency}'. No profile was written.");
+                }
+            }
+        }
+
+        usort($operations, static fn (array $a, array $b): int => strcmp($a['name'], $b['name']));
+
+        return ['operations' => $operations];
+    }
+
+    /**
+     * @param array<int, string> $validatedEvidenceIds
+     * @param array<int, string> $modelClasses
+     * @return array<int, array<string, mixed>>
+     */
+    private function validatedStateTransitions(
+        mixed $raw,
+        array $modelClasses,
+        array $validatedEvidenceIds,
+        string $operationName,
+    ): array {
+        if (! is_array($raw) || count($raw) > 30) {
+            throw new InvalidArgumentException("Gemini returned invalid state transitions for {$operationName}. No profile was written.");
+        }
+
+        $transitions = [];
+
+        foreach ($raw as $transition) {
+            if (! is_array($transition)
+                || ! is_string($transition['model'] ?? null)
+                || ! in_array($transition['model'], $modelClasses, true)
+                || ! is_string($transition['from_state'] ?? null)
+                || trim($transition['from_state']) === ''
+                || mb_strlen($transition['from_state']) > 100
+                || ! is_string($transition['to_state'] ?? null)
+                || trim($transition['to_state']) === ''
+                || mb_strlen($transition['to_state']) > 100
+                || ! is_array($transition['evidence_ids'] ?? null)
+                || $transition['evidence_ids'] === []) {
+                throw new InvalidArgumentException("Gemini returned an unsupported state transition for {$operationName}. No profile was written.");
+            }
+
+            foreach ($transition['evidence_ids'] as $evidenceId) {
+                if (! is_string($evidenceId)) {
+                    throw new InvalidArgumentException("State transition for {$operationName} references invalid source evidence.");
+                }
+            }
+
+            $evidenceIds = array_values(array_unique($transition['evidence_ids']));
+            foreach ($evidenceIds as $evidenceId) {
+                if (! is_string($evidenceId) || ! in_array($evidenceId, $validatedEvidenceIds, true)) {
+                    throw new InvalidArgumentException("State transition for {$operationName} references evidence not attached to the operation.");
+                }
+            }
+
+            $transitions[] = [
+                'model' => $transition['model'],
+                'from_state' => trim($transition['from_state']),
+                'to_state' => trim($transition['to_state']),
+                'evidence_ids' => $evidenceIds,
+            ];
+        }
+
+        return $transitions;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function validatedTextList(mixed $value, string $label): array
+    {
+        if (! is_array($value) || count($value) > 30) {
+            throw new InvalidArgumentException("Gemini returned invalid {$label}. No profile was written.");
+        }
+
+        $items = [];
+        foreach ($value as $item) {
+            if (! is_string($item) || trim($item) === '' || mb_strlen($item) > 300) {
+                throw new InvalidArgumentException("Gemini returned invalid {$label}. No profile was written.");
+            }
+
+            $items[] = trim($item);
+        }
+
+        return array_values(array_unique($items));
+    }
+
+    /**
+     * @param array<int, string> $allowed
+     * @return array<int, string>
+     */
+    private function validatedModelList(mixed $value, array $allowed, string $label): array
+    {
+        if (! is_array($value) || count($value) > 100) {
+            throw new InvalidArgumentException("Gemini returned invalid {$label}. No profile was written.");
+        }
+
+        $items = [];
+        foreach ($value as $model) {
+            if (! is_string($model) || ! in_array($model, $allowed, true)) {
+                throw new InvalidArgumentException("Gemini returned an undiscovered model in {$label}. No profile was written.");
+            }
+
+            $items[] = $model;
+        }
+
+        return array_values(array_unique($items));
+    }
+
+    /**
+     * @param array<string, mixed> $response
+     * @param array<string, array<string, mixed>> $available
+     * @param array<string, array<string, mixed>> $catalog
+     * @param array<string, mixed> $workflow
+     * @return array{project_context: string, models: array<string, array<string, mixed>>, relationships: array<int, string>, warnings: array<int, string>}
+     */
+    private function validateRecommendations(array $response, array $available, array $catalog, array $workflow): array
+    {
+        $projectContext = $response['project_context'] ?? null;
+        $models = $response['models'] ?? null;
+
+        if (! is_string($projectContext) || trim($projectContext) === '' || mb_strlen($projectContext) > 1000) {
+            throw new InvalidArgumentException('Gemini returned an invalid project context. No profile was written.');
+        }
+
+        if (! is_array($models)) {
+            throw new InvalidArgumentException('Gemini did not return a models array. No profile was written.');
+        }
+
+        $derivedModels = is_array($workflow['derived_models'] ?? null)
+            ? $workflow['derived_models']
+            : [];
+        $aggregateChildren = is_array($workflow['aggregate_children'] ?? null)
+            ? $workflow['aggregate_children']
+            : [];
+        $warnings = [];
+        $validatedModels = [];
+
+        foreach ($models as $recommendation) {
+            if (! is_array($recommendation)) {
+                throw new InvalidArgumentException('Gemini returned an invalid model recommendation. No profile was written.');
+            }
+
+            $class = $recommendation['class'] ?? null;
+            $enabled = $recommendation['enabled'] ?? null;
+            $count = $recommendation['count'] ?? null;
+            $context = $recommendation['context'] ?? null;
+            $relationships = $recommendation['relationships'] ?? null;
+
+            if (! is_string($class) || ! isset($available[$class])) {
+                throw new InvalidArgumentException('Gemini returned a model outside the discovered factory allowlist. No profile was written.');
+            }
+
+            if (isset($validatedModels[$class])) {
+                throw new InvalidArgumentException("Gemini returned the model {$class} more than once. No profile was written.");
+            }
+
+            if (! is_bool($enabled)
+                || ! is_int($count)
+                || $count < 0
+                || $count > self::MAX_RECORDS_PER_MODEL
+                || ! is_string($context)
+                || mb_strlen($context) > 500
+                || ! is_array($relationships)) {
+                throw new InvalidArgumentException("Gemini returned invalid settings for {$class}. No profile was written.");
+            }
+
+            if (($enabled && $count < 1) || (! $enabled && $count !== 0)) {
+                throw new InvalidArgumentException("Gemini returned an inconsistent enabled/count combination for {$class}. No profile was written.");
+            }
+
+            $validatedRelationships = [];
+
+            foreach ($relationships as $key) {
+                if (! is_string($key)
+                    || ! isset($catalog[$key])
+                    || $catalog[$key]['source'] !== $class
+                    || in_array($key, $validatedRelationships, true)) {
+                    throw new InvalidArgumentException("Gemini returned an unknown or duplicate relationship for {$class}. No profile was written.");
+                }
+
+                $validatedRelationships[] = $key;
+            }
+
+            // Observer-derived and aggregate-owned models are controlled by the
+            // application's discovered lifecycle, not Gemini's recommendation.
+            if (isset($derivedModels[$class])) {
+                if ($enabled || $count > 0) {
+                    $warnings[] = 'Disabled direct generation for '.class_basename($class)
+                        .' because a registered observer writes to this model.';
+                }
+
+                $enabled = false;
+                $count = 0;
+                $validatedRelationships = [];
+            } elseif (isset($aggregateChildren[$class])) {
+                if ($enabled || $count > 0) {
+                    $warnings[] = 'Disabled direct generation for '.class_basename($class)
+                        .' because it is owned by a parent aggregate.';
+                }
+
+                $enabled = false;
+                $count = 0;
+                $validatedRelationships = [];
+            }
+
+            if (! $enabled && $validatedRelationships !== []) {
+                throw new InvalidArgumentException("Gemini selected relationships for disabled model {$class}. No profile was written.");
+            }
+
+            $validatedModels[$class] = [
+                'enabled' => $enabled,
+                'count' => $count,
+                'context' => trim($context),
+                'relationships' => $validatedRelationships,
+            ];
+        }
+
+        $expected = array_keys($available);
+        $received = array_keys($validatedModels);
+        sort($expected);
+        sort($received);
+
+        if ($expected !== $received) {
+            throw new InvalidArgumentException('Gemini did not return exactly one recommendation for every discovered factory-backed model. No profile was written.');
+        }
+
+        foreach ($validatedModels as $source => &$recommendation) {
+            foreach ($recommendation['relationships'] as $key) {
+                $target = $catalog[$key]['target'];
+
+                if (! ($validatedModels[$target]['enabled'] ?? false)) {
+                    if (isset($derivedModels[$target])) {
+                        $warnings[] = "Skipped {$key} because its target is observer-derived and is not generated independently.";
+                        continue;
+                    }
+
+                    if (isset($aggregateChildren[$target])) {
+                        $warnings[] = "Skipped {$key} because its target belongs to a parent aggregate and is not generated independently.";
+                        continue;
+                    }
+
+                    throw new InvalidArgumentException("Gemini selected {$key}, but its target model is disabled. No profile was written.");
+                }
+            }
+
+            $recommendation['relationships'] = array_values(array_filter(
+                $recommendation['relationships'],
+                fn (string $key): bool => (bool) ($validatedModels[$catalog[$key]['target']]['enabled'] ?? false),
+            ));
+        }
+        unset($recommendation);
+
+        if (! collect($validatedModels)->contains(static fn (array $model): bool => $model['enabled'])) {
+            throw new InvalidArgumentException('Gemini did not select any model for demo-data generation. Review the application factories and run the command again.');
+        }
+
+        $selectedRelationships = [];
+        foreach ($validatedModels as $recommendation) {
+            foreach ($recommendation['relationships'] as $relationship) {
+                $selectedRelationships[] = $relationship;
+            }
+        }
+
+        return [
+            'project_context' => trim($projectContext),
+            'models' => $validatedModels,
+            'relationships' => $selectedRelationships,
+            'warnings' => $warnings,
+        ];
+    }
+}
+.$rule['condition_field'])) {
+                    $hasConditionFieldEvidence = true;
+                }
+            }
+
+            if (! $hasGuardedAggregateWriter || ! $hasConditionFieldEvidence) {
+                $warnings[] = "Conditional aggregate {$aggregateKey} was not activated: cited source evidence did not prove a guarded relation create and access to condition field '{$rule['condition_field']}'.";
+                continue;
+            }
+
             $uniqueKey = $aggregateKey.'|'.$rule['condition_relation'].'|'.$rule['condition_field'];
             if (isset($seenConditionalRelationships[$uniqueKey])) {
                 throw new InvalidArgumentException("Gemini returned duplicate conditional aggregate rules for {$aggregateKey}. No profile was written.");
