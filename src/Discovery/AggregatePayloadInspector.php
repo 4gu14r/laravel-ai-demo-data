@@ -422,10 +422,27 @@ class AggregatePayloadInspector
                 $references[$childRelationName]['catalog_records'] = $referenceContext['records'];
             }
 
+            $conditionalRule = null;
+            foreach ((array) data_get($profile, 'workflow_analysis.conditional_relationships', []) as $candidateRule) {
+                if (is_array($candidateRule)
+                    && ($candidateRule['parent_model'] ?? null) === $parentClass
+                    && ($candidateRule['aggregate_relationship'] ?? null) === $parentClass.'::'.$name
+                    && ($candidateRule['verified_source_rule'] ?? false) === true) {
+                    $conditionalRule = $candidateRule;
+                    break;
+                }
+            }
+
+            $minimumItems = $conditionalRule === null
+                ? max(1, (int) config('demo-data.generation.aggregate_min_items', 1))
+                : 0;
             $schema[$name] = [
                 'type' => 'array',
-                'description' => "Child records created through the {$name} relationship. Each entry must represent one coherent line belonging to this parent record.",
-                'min_items' => max(1, (int) config('demo-data.generation.aggregate_min_items', 1)),
+                'description' => "Child records created through the {$name} relationship."
+                    .($conditionalRule !== null
+                        ? ' This relationship is conditional: generate child records only when the locally supplied parent condition matches; return an empty array otherwise. PHP validates the condition before persistence.'
+                        : ' Each entry must represent one coherent line belonging to this parent record.'),
+                'min_items' => $minimumItems,
                 'max_items' => max(
                     max(1, (int) config('demo-data.generation.aggregate_min_items', 1)),
                     (int) config('demo-data.generation.aggregate_max_items', 5),
@@ -446,6 +463,7 @@ class AggregatePayloadInspector
                 'fields' => array_keys($childFields),
                 'field_definitions' => $childFields,
                 'references' => $references,
+                ...($conditionalRule !== null ? ['conditional_rule' => $conditionalRule] : []),
             ];
 
             $lineDefinitions[$name] = $childFields;
