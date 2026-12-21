@@ -347,15 +347,16 @@ class DemoDataPersister
 
             $conditionalRule = $definition['conditional_rule'] ?? null;
             if (is_array($conditionalRule)) {
+                $parentClass = $parent::class;
                 $matches = $this->evaluatePersistedCondition($parent, (array) ($conditionalRule['condition'] ?? []));
                 if ($matches && $items === []) {
                     throw new InvalidArgumentException(
-                        "The persisted parent {$parent::class} satisfies the discovered condition for {$relationshipName}, but no aggregate children were generated.",
+                        "The persisted parent {$parentClass} satisfies the discovered condition for {$relationshipName}, but no aggregate children were generated.",
                     );
                 }
                 if (! $matches && $items !== []) {
                     throw new InvalidArgumentException(
-                        "The persisted parent {$parent::class} does not satisfy the discovered condition for {$relationshipName}, but aggregate children were generated.",
+                        "The persisted parent {$parentClass} does not satisfy the discovered condition for {$relationshipName}, but aggregate children were generated.",
                     );
                 }
             }
@@ -713,6 +714,7 @@ class DemoDataPersister
      */
     private function evaluatePersistedCondition(Model $parent, array $condition): bool
     {
+        $parentClass = $parent::class;
         $field = $condition['field'] ?? null;
         if (! is_string($field) || $field === '') {
             throw new InvalidArgumentException('A persisted conditional aggregate has no valid condition field.');
@@ -728,7 +730,7 @@ class DemoDataPersister
 
             $relation = $parent->{$relationName}();
             if (! $relation instanceof BelongsTo) {
-                throw new InvalidArgumentException("Conditional relation {$parent::class}::{$relationName} is no longer a belongs-to relation.");
+                throw new InvalidArgumentException("Conditional relation {$parentClass}::{$relationName} is no longer a belongs-to relation.");
             }
 
             $foreignValue = $parent->getAttribute($relation->getForeignKeyName());
@@ -738,7 +740,7 @@ class DemoDataPersister
 
             $relatedClass = $condition['related_model'] ?? null;
             if (! is_string($relatedClass) || $relation->getRelated()::class !== $relatedClass) {
-                throw new InvalidArgumentException("Conditional relation {$parent::class}::{$relationName} no longer matches its discovered model.");
+                throw new InvalidArgumentException("Conditional relation {$parentClass}::{$relationName} no longer matches its discovered model.");
             }
 
             $actualValue = $parent->getConnection()
