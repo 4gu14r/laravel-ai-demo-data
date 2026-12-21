@@ -276,6 +276,89 @@ class PackageConsumerIntegrationTest extends TestCase
         $this->assertDatabaseHas('categories', ['id' => $originalCategory->getKey()]);
     }
 
+    public function test_generation_stops_when_no_generated_catalog_record_is_a_semantic_match(): void
+    {
+        config()->set('demo-data.gemini.api_key', 'consumer-test-key');
+        config()->set('demo-data.generation.cache', false);
+
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $prompt = (string) $request['contents'][0]['parts'][0]['text'];
+            $isCategory = str_contains($prompt, 'model '.Category::class.'.');
+            $records = [];
+
+            foreach ($properties as $name => $definition) {
+                if ($name === '__demo_data_relation_category') {
+                    $records[0][$name] = '__NO_MATCH__';
+                } elseif ($name === 'name' && $isCategory) {
+                    $records[0][$name] = 'Produtos de Limpeza';
+                } elseif (is_array($definition['enum'] ?? null) && $definition['enum'] !== []) {
+                    $records[0][$name] = $definition['enum'][0];
+                } else {
+                    $records[0][$name] = match ($definition['type'] ?? 'STRING') {
+                        'INTEGER' => 1,
+                        'NUMBER' => 10.50,
+                        'BOOLEAN' => true,
+                        default => 'Fictitious product',
+                    };
+                }
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => [$records[0]]], JSON_THROW_ON_ERROR),
+                    ]],
+                ]],
+            ]);
+        });
+
+        $profile = [
+            'name' => 'consumer-no-semantic-category-match',
+            'context' => 'A fictitious grocery retail catalog.',
+            'models' => [
+                Category::class => [
+                    'count' => 1,
+                    'context' => 'Product categories.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+                Product::class => [
+                    'count' => 1,
+                    'context' => 'Grocery products.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [
+                        'category' => [
+                            'type' => 'belongs_to',
+                            'model' => Category::class,
+                            'strategy' => 'generated',
+                            'required' => true,
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        file_put_contents(
+            base_path(config('demo-data.profile_path', 'config/demo-data-profile.php')),
+            "<?php\n\ndeclare(strict_types=1);\n\nreturn ".var_export($profile, true).";\n",
+        );
+
+        $this->artisan('demo-data:generate', ['--dry-run' => true])
+            ->assertExitCode(1)
+            ->expectsOutputToContain('could not find a semantically valid generated');
+
+        $this->assertSame(0, Category::query()->count());
+        $this->assertSame(0, Product::query()->count());
+    }
+
     public function test_factory_first_mode_ignores_legacy_controller_workflow_with_form_request_parameter(): void
     {
         config()->set('demo-data.generation.domain_workflows', false);
