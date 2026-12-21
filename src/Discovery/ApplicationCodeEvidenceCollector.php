@@ -18,6 +18,8 @@ class ApplicationCodeEvidenceCollector
     private const DEFAULT_MAX_METHODS = 32;
     private const DEFAULT_MAX_METHOD_CHARS = 2400;
     private const DEFAULT_MAX_TOTAL_CHARS = 36000;
+    private const MAX_SCANNED_METHODS = 15000;
+    private const MAX_COLLECTION_SECONDS = 8;
 
     /**
      * @param array<string, mixed> $graph
@@ -49,12 +51,19 @@ class ApplicationCodeEvidenceCollector
         $candidates = [];
         $warnings = [];
         $scannedMethods = 0;
+        $deadline = microtime(true) + self::MAX_COLLECTION_SECONDS;
+        $analysisTruncated = false;
 
         if ($root === false || ! is_dir($root)) {
             return $this->result(0, [], ['The application source root could not be resolved.']);
         }
 
         foreach (($graph['symbols'] ?? []) as $class => $symbol) {
+            if ($analysisTruncated || microtime(true) >= $deadline) {
+                $analysisTruncated = true;
+                break;
+            }
+
             if (! is_string($class) || ! is_array($symbol)) {
                 continue;
             }
@@ -94,6 +103,11 @@ class ApplicationCodeEvidenceCollector
             }
 
             foreach (($symbol['methods'] ?? []) as $methodName => $method) {
+                if ($scannedMethods >= self::MAX_SCANNED_METHODS || microtime(true) >= $deadline) {
+                    $analysisTruncated = true;
+                    break 2;
+                }
+
                 if (! is_string($methodName) || ! is_array($method)) {
                     continue;
                 }
@@ -152,6 +166,10 @@ class ApplicationCodeEvidenceCollector
             }
         }
 
+        if ($analysisTruncated) {
+            $warnings[] = 'Source evidence collection reached its 15,000-method or 8-second processing limit. Lower-priority source methods were not inspected.';
+        }
+
         // Safe literal business constants are evidence too. They are extracted
         // from parsed AST nodes, not scraped from arbitrary string literals.
         // Their evidence IDs let Gemini cite the exact discovered allowed values.
@@ -205,6 +223,11 @@ class ApplicationCodeEvidenceCollector
         // than class methods. Include their bounded structure as file-level
         // evidence so HTTP entry points are not invisible to the analysis.
         foreach ((array) ($graph['files'] ?? []) as $relativeFile) {
+            if ($analysisTruncated || microtime(true) >= $deadline) {
+                $analysisTruncated = true;
+                break;
+            }
+
             if (! is_string($relativeFile)
                 || (! str_starts_with($relativeFile, 'routes/') && ! str_starts_with($relativeFile, 'bootstrap/'))) {
                 continue;
@@ -272,7 +295,7 @@ class ApplicationCodeEvidenceCollector
 
         $selected = [];
         $usedChars = 0;
-        $truncated = false;
+        $truncated = $analysisTruncated;
 
         foreach ($candidates as $candidate) {
             $size = mb_strlen((string) $candidate['excerpt']);
