@@ -216,6 +216,15 @@ PHP);
             $recommendation = $this->validRecommendation();
             $recommendation['project_understanding'] = [
                 'summary' => 'A product catalog with source-grounded creation rules.',
+                'domain_identity' => [
+                    'industry' => 'Retail software',
+                    'application_purpose' => 'Manage a product catalog.',
+                    'business_model' => 'Catalog management.',
+                    'primary_entities' => ['Products', 'Categories'],
+                    'domain_vocabulary' => ['product', 'catalog'],
+                    'evidence_ids' => [],
+                    'confidence' => 'low',
+                ],
                 'business_rules' => [[
                     'category' => 'business_rule',
                     'description' => 'Products are created through the discovered service before persistence.',
@@ -657,6 +666,15 @@ PHP);
             'project_context' => 'A fictitious Brazilian retail catalog.',
             'project_understanding' => [
                 'summary' => 'A fictitious retail application.',
+                'domain_identity' => [
+                    'industry' => 'Retail',
+                    'application_purpose' => 'Manage a fictitious product catalog.',
+                    'business_model' => 'Product catalog and sales management.',
+                    'primary_entities' => ['Products', 'Categories'],
+                    'domain_vocabulary' => ['product', 'category', 'sale price'],
+                    'evidence_ids' => [],
+                    'confidence' => 'low',
+                ],
                 'business_rules' => [],
                 'model_guidance' => [],
                 'conditional_relationships' => [],
