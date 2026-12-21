@@ -294,9 +294,38 @@ class DataGenerationService
             throw new InvalidArgumentException((string) ($factory['error'] ?? "A Laravel factory is required for {$modelClass}."));
         }
 
-        $fields = $factory['attributes'];
-        $aggregate = $this->aggregates->inspect($profile, $modelClass, $factory, $options['aggregate_references'] ?? []);
-        $payloadSchema = array_merge($factory['payload_schema'] ?? [], $aggregate['payload_schema']);
+        $aggregateOnly = (bool) ($options['aggregate_only'] ?? false);
+        $fields = $aggregateOnly ? [] : $factory['attributes'];
+        $aggregate = $this->aggregates->inspect(
+            $profile,
+            $modelClass,
+            $factory,
+            $options['aggregate_references'] ?? [],
+            (array) ($options['excluded_aggregate_relationships'] ?? []),
+        );
+        $payloadSchema = $aggregateOnly
+            ? $aggregate['payload_schema']
+            : array_merge($factory['payload_schema'] ?? [], $aggregate['payload_schema']);
+
+        if ($aggregateOnly) {
+            $parentReferenceField = (string) ($options['aggregate_only_parent_reference_field'] ?? '');
+            $parentReferenceValues = array_values(array_filter(
+                (array) ($options['aggregate_only_parent_reference_values'] ?? []),
+                static fn (mixed $value): bool => is_string($value) && trim($value) !== '',
+            ));
+
+            if ($parentReferenceField === ''
+                || $parentReferenceValues === []
+                || count($parentReferenceValues) !== $count) {
+                throw new InvalidArgumentException("Aggregate-only generation for {$modelClass} requires one exact parent reference for every generated parent record.");
+            }
+
+            $payloadSchema[$parentReferenceField] = [
+                'type' => 'string',
+                'description' => 'Identify which existing parent record owns this aggregate collection. Copy one exact value from the allowed parent references.',
+                'allowed_values' => $parentReferenceValues,
+            ];
+        }
 
         foreach ($aggregate['derived_fields'] as $field => $calculation) {
             unset($fields[$field]);
@@ -370,6 +399,11 @@ class DataGenerationService
                     $knownReferenceValues,
                     $validationFeedback,
                     $inventoryBalanceFeedback,
+                    $aggregateOnly ? [
+                        'parent_reference_field' => (string) ($options['aggregate_only_parent_reference_field'] ?? ''),
+                        'parent_reference_name' => (string) ($options['aggregate_only_parent_reference_name'] ?? ''),
+                        'parent_records' => (array) ($options['aggregate_only_parent_records'] ?? []),
+                    ] : null,
                 );
 
                 $providerOptions = array_merge($options, [
