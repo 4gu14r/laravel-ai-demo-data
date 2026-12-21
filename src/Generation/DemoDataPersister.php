@@ -349,11 +349,23 @@ class DemoDataPersister
                 }
 
                 $attributes[$relation->getForeignKeyName()] = $parent->getAttribute($relation->getLocalKeyName());
-                $factory = $this->makeFactory($childClass, $definition['factory_states'] ?? []);
-                $child = $factory->connection($connectionName)->create($attributes);
 
-                if (! $child instanceof Model || $child::class !== $childClass) {
-                    throw new InvalidArgumentException("The factory for aggregate child {$childClass} did not produce the expected Eloquent model.");
+                if (($definition['factory_available'] ?? true) === true) {
+                    $factory = $this->makeFactory($childClass, $definition['factory_states'] ?? []);
+                    $child = $factory->connection($connectionName)->create($attributes);
+
+                    if (! $child instanceof Model || $child::class !== $childClass) {
+                        throw new InvalidArgumentException("The factory for aggregate child {$childClass} did not produce the expected Eloquent model.");
+                    }
+                } else {
+                    // A verified parent Eloquent relationship is sufficient for
+                    // owned children without a Factory. This still runs casts,
+                    // mutators, events, and observers; it never uses raw inserts.
+                    $child = $relation->create($attributes);
+
+                    if (! $child instanceof Model || $child::class !== $childClass) {
+                        throw new InvalidArgumentException("The Eloquent relationship {$parent::class}::{$relationshipName} did not create the expected aggregate child model.");
+                    }
                 }
 
                 $context->track($child);
