@@ -22,7 +22,7 @@ Run these commands from the Laravel application root:
 
 ~~~bash
 composer config repositories.laravel-ai-demo-data vcs https://github.com/4gu14r/laravel-ai-demo-data.git
-composer require --dev 4gu14r/laravel-ai-demo-data:dev-develop
+composer require --dev 4gu14r/laravel-ai-demo-data:dev-main
 ~~~
 
 Composer installs the package as a development dependency. Laravel discovers its service provider automatically; do not register it manually.
