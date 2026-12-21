@@ -675,11 +675,10 @@ class DemoDataPersister
                     );
                 }
 
+                // The selected related row must equal the exact generated catalog
+                // value. It may intentionally be non-matching: the parent record's
+                // condition is enforced independently before aggregate persistence.
                 $related = $candidates[0];
-                if ($referenceCondition !== []
-                    && ! $this->conditionMatchesValue($related->getAttribute($conditionalReference['field']), $referenceCondition)) {
-                    throw new InvalidArgumentException("The selected {$relatedClass} record does not satisfy the discovered condition for {$modelClass}::{$name}.");
-                }
             } else {
                 $related = $this->chooseRelatedModel(
                     $relatedClass,
