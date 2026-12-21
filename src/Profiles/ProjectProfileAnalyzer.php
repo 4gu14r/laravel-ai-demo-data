@@ -856,6 +856,12 @@ class ProjectProfileAnalyzer
             ];
         }
 
+        if (is_array($raw) && ! array_key_exists('conditional_relationships', $raw)) {
+            // Older Gemini adapters/fakes may omit this new optional extension.
+            // Never infer conditional rules from absence: treat it as none.
+            $raw['conditional_relationships'] = [];
+        }
+
         if (! is_array($raw)
             || ! is_string($raw['summary'] ?? null)
             || ! is_array($raw['business_rules'] ?? null)
