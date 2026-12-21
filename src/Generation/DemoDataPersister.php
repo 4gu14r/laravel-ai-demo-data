@@ -669,8 +669,10 @@ class DemoDataPersister
                     ),
                 ));
 
-                if ($candidates === []) {
-                    throw new InvalidArgumentException("No generated {$relatedClass} record matches the exact conditional catalog value for {$modelClass}::{$name}.");
+                if (count($candidates) !== 1) {
+                    throw new InvalidArgumentException(
+                        "The conditional catalog value for {$modelClass}::{$name} resolved to ".count($candidates)." generated {$relatedClass} records; exactly one is required.",
+                    );
                 }
 
                 $related = $candidates[0];
