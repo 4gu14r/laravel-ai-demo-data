@@ -337,7 +337,9 @@ class DataGenerationService
             return array_fill(0, $count, $fixed);
         }
 
-        $batchSize = max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
+        $batchSize = $aggregateOnly
+            ? max(1, $count)
+            : max(1, min(100, (int) config('demo-data.generation.batch_size', 10)));
         $providerName = 'gemini';
         $provider = $this->providers->resolve();
         $uniqueReferenceFields = array_values(array_unique(array_filter(
@@ -417,7 +419,20 @@ class DataGenerationService
                     $providerOptions['refresh_ai'] = true;
                 }
 
-                unset($providerOptions['force'], $providerOptions['new_run'], $providerOptions['dry_run'], $providerOptions['only'], $providerOptions['aggregate_references'], $providerOptions['unique_reference_fields']);
+                unset(
+                    $providerOptions['force'],
+                    $providerOptions['new_run'],
+                    $providerOptions['dry_run'],
+                    $providerOptions['only'],
+                    $providerOptions['aggregate_references'],
+                    $providerOptions['unique_reference_fields'],
+                    $providerOptions['excluded_aggregate_relationships'],
+                    $providerOptions['aggregate_only'],
+                    $providerOptions['aggregate_only_parent_reference_field'],
+                    $providerOptions['aggregate_only_parent_reference_values'],
+                    $providerOptions['aggregate_only_parent_reference_name'],
+                    $providerOptions['aggregate_only_parent_records'],
+                );
 
                 $data = $this->getPayload(
                     $providerName,
