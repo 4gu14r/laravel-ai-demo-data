@@ -118,10 +118,24 @@ class GeminiProvider implements AiProvider
             $exception = $this->mapError($response);
 
             if (! $exception->retryable || $attempt >= $maxRetries) {
+                if ($exception instanceof ProviderServerException) {
+                    throw new ProviderServerException(
+                        $exception->getMessage().' The request failed after '.($attempt + 1).' attempt(s).',
+                        $exception->statusCode,
+                        false,
+                        $exception,
+                    );
+                }
+
                 throw $exception;
             }
 
-            $this->waitBeforeRetry($attempt, $retryDelay, $maxRetryDelay);
+            $this->waitBeforeRetry(
+                $attempt,
+                $retryDelay,
+                $maxRetryDelay,
+                $response->header('Retry-After'),
+            );
         }
     }
 
@@ -230,8 +244,12 @@ class GeminiProvider implements AiProvider
         }
 
         if ($status >= 500) {
+            $details = $providerMessage !== ''
+                ? " Google reported: {$safeMessage}"
+                : ' Google did not provide a more specific server error message.';
+
             return new ProviderServerException(
-                "Gemini is temporarily unavailable (HTTP {$status}).",
+                "Gemini is temporarily unavailable (HTTP {$status}).{$details}",
                 $status,
                 true,
             );
@@ -256,13 +274,53 @@ class GeminiProvider implements AiProvider
         return mb_substr(trim($message), 0, 400);
     }
 
-    private function waitBeforeRetry(int $attempt, int $baseDelay, int $maxDelay): void
+    private function waitBeforeRetry(
+        int $attempt,
+        int $baseDelay,
+        int $maxDelay,
+        ?string $retryAfter = null,
+    ): void {
+        $exponentialDelay = min($baseDelay * (2 ** min($attempt, 20)), $maxDelay);
+        $retryAfterDelay = $this->retryAfterMilliseconds($retryAfter, $maxDelay);
+
+        // Honor Google's retry hint when present. Otherwise use full jitter to
+        // avoid synchronized clients retrying the service at the same moment.
+        $delay = $retryAfterDelay ?? (
+            $exponentialDelay > 0 ? random_int(0, $exponentialDelay) : 0
+        );
+
+        if ($delay > 0) {
+            $this->sleepForRetry($delay);
+        }
+    }
+
+    private function retryAfterMilliseconds(?string $retryAfter, int $maxDelay): ?int
     {
-        if ($baseDelay === 0) {
-            return;
+        $retryAfter = trim((string) $retryAfter);
+        if ($retryAfter === '') {
+            return null;
         }
 
-        $delay = min($baseDelay * (2 ** $attempt), $maxDelay);
-        usleep($delay * 1000);
+        if (preg_match('/^\\d+$/', $retryAfter) === 1) {
+            $seconds = (int) $retryAfter;
+
+            return $seconds > intdiv(max(0, $maxDelay), 1000)
+                ? max(0, $maxDelay)
+                : $seconds * 1000;
+        }
+
+        $timestamp = strtotime($retryAfter);
+        if ($timestamp === false) {
+            return null;
+        }
+
+        $milliseconds = max(0, ($timestamp - time()) * 1000);
+
+        return min($milliseconds, max(0, $maxDelay));
+    }
+
+    protected function sleepForRetry(int $milliseconds): void
+    {
+        usleep($milliseconds * 1000);
     }
 }
