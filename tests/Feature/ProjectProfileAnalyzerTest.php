@@ -410,6 +410,72 @@ PHP);
         });
     }
 
+    public function test_it_rejects_project_rules_that_reference_undiscovered_source_evidence(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-invalid-project-understanding-'.bin2hex(random_bytes(8));
+        $file = $root.'/app/Services/CatalogService.php';
+        File::ensureDirectoryExists(dirname($file));
+        File::put($file, <<<'PHP'
+<?php
+
+namespace App\Services;
+
+class CatalogService
+{
+    public function createCatalogEntry(): void
+    {
+        Product::query()->create([]);
+    }
+}
+PHP);
+
+        try {
+            $recommendation = $this->validRecommendation();
+            $recommendation['project_understanding']['business_rules'] = [[
+                'category' => 'business_rule',
+                'description' => 'A made-up rule.',
+                'affected_models' => [ProjectProduct::class],
+                'evidence_ids' => ['ev_not_discovered'],
+                'confidence' => 'high',
+            ]];
+            $this->fakeGemini($recommendation);
+
+            $discovery = $this->discover();
+            $discovery['workflow'] = [
+                'observers' => [],
+                'derived_models' => [],
+                'aggregate_children' => [],
+                'code_graph' => [
+                    'source_root' => $root,
+                    'files' => ['app/Services/CatalogService.php'],
+                    'symbols' => [
+                        'App\\Services\\CatalogService' => [
+                            'file' => 'app/Services/CatalogService.php',
+                            'methods' => [
+                                'createCatalogEntry' => [
+                                    'visibility' => 'public',
+                                    'line' => 7,
+                                    'end_line' => 10,
+                                    'parameters' => [],
+                                    'return_type' => 'void',
+                                    'calls' => [],
+                                ],
+                            ],
+                        ],
+                    ],
+                    'warnings' => [],
+                ],
+            ];
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('references unknown or duplicate evidence');
+
+            app(ProjectProfileAnalyzer::class)->configure($discovery);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_it_rejects_self_referential_relationships_from_gemini(): void
     {
         $recommendation = $this->validRecommendation();
