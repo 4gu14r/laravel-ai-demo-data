@@ -690,7 +690,7 @@ PHP);
         app(ProjectProfileAnalyzer::class)->configure($this->discover());
     }
 
-    public function test_it_rejects_a_relationship_when_its_target_model_is_disabled(): void
+    public function test_it_does_not_select_a_relationship_when_its_target_model_is_disabled(): void
     {
         $recommendation = $this->validRecommendation();
 
@@ -704,10 +704,11 @@ PHP);
 
         $this->fakeGemini($recommendation);
 
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('target model is disabled');
+        $result = app(ProjectProfileAnalyzer::class)->configure($this->discover());
 
-        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+        $this->assertFalse($result['profile']['models'][ProjectCategory::class]['enabled']);
+        $this->assertSame([], $result['profile']['models'][ProjectProduct::class]['relationships']);
+        $this->assertSame(0, $result['relationship_count']);
     }
 
     public function test_it_rejects_incomplete_recommendations_before_a_profile_can_be_written(): void
