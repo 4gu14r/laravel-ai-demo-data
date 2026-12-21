@@ -281,7 +281,7 @@ class Order
     public const ORDER_STATUSES = ['draft', 'confirmed', 'cancelled'];
     public const API_KEY_VALUES = ['must-not-be-exposed'];
     public const PAYMENT_TYPES = ['card', 'bank_transfer'];
-    public const RANDOM_VALUES = ['not-included'];
+    public const RANDOM = ['not-included'];
 }
 PHP);
 
