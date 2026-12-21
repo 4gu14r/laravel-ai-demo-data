@@ -215,6 +215,7 @@ class ProjectProfileAnalyzer
             'observers' => $workflow['observers'] ?? [],
             'derived_models' => $workflow['derived_models'] ?? [],
             'aggregate_children' => $workflow['aggregate_children'] ?? [],
+            'conditional_relationships' => $projectUnderstanding['conditional_relationships'] ?? [],
             'static_configuration' => $staticConfiguration['files'] ?? [],
             'static_configuration_sources' => $staticConfiguration['sources'] ?? [],
             'project_understanding' => $projectUnderstanding,
@@ -652,7 +653,7 @@ class ProjectProfileAnalyzer
                     ],
                 ],
             ],
-            'required' => ['summary', 'business_rules', 'model_guidance', 'uncertainties'],
+            'required' => ['summary', 'business_rules', 'model_guidance', 'conditional_relationships', 'uncertainties'],
         ];
     }
 
