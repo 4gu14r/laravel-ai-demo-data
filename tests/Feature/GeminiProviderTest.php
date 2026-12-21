@@ -212,6 +212,44 @@ class GeminiProviderTest extends TestCase
         Http::assertSentCount(2);
     }
 
+
+    public function test_it_parses_http_date_retry_after_headers(): void
+    {
+        config()->set('demo-data.generation.max_retries', 1);
+        config()->set('demo-data.generation.retry_delay_ms', 1000);
+        config()->set('demo-data.generation.max_retry_delay_ms', 10000);
+
+        $retryAfter = gmdate(DATE_RFC7231, time() + 5);
+
+        Http::fakeSequence()
+            ->push(['error' => ['message' => 'Service unavailable']], 503, ['Retry-After' => $retryAfter])
+            ->push([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [['text' => '{"ok":true}']]],
+                ]],
+            ]);
+
+        $provider = new class extends GeminiProvider
+        {
+            /** @var array<int, int> */
+            public array $delays = [];
+
+            protected function sleepForRetry(int $milliseconds): void
+            {
+                $this->delays[] = $milliseconds;
+            }
+        };
+
+        $result = $provider->generateStructured('Generate data.', ['type' => 'OBJECT']);
+
+        $this->assertSame(['ok' => true], $result->data);
+        $this->assertCount(1, $provider->delays);
+        $this->assertGreaterThanOrEqual(3000, $provider->delays[0]);
+        $this->assertLessThanOrEqual(5000, $provider->delays[0]);
+        Http::assertSentCount(2);
+    }
+
     public function test_it_uses_bounded_jitter_when_retry_after_is_not_provided(): void
     {
         config()->set('demo-data.generation.max_retries', 1);
