@@ -138,10 +138,12 @@ class ProjectContextDiscovery
 
         arsort($scores, SORT_NUMERIC);
 
+        $candidateLimit = max(1, min(12, (int) config('demo-data.context.max_documents', 8))) * 4;
+
         return array_slice(array_keys(array_filter(
             $scores,
             static fn (int $score): bool => $score > 0,
-        )), 0, max(1, min(12, (int) config('demo-data.context.max_documents', 8))));
+        )), 0, $candidateLimit);
     }
 
     private function applicationName(): ?string
@@ -221,7 +223,7 @@ class ProjectContextDiscovery
             }
 
             // Drop assignment-like secrets even if a sample is outside a fenced block.
-            if (preg_match('/(?:password|passwd|api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|webhook[_-]?secret|private[_-]?key|authorization)\s*[:=]\s*[^\s]+/i', $line) === 1) {
+            if (preg_match('/(?:password|passwd|[a-z0-9_-]*token|[a-z0-9_-]*secret|app[_-]?key|api[_-]?key|private[_-]?key|authorization)\s*[:=]\s*[^\s]+/i', $line) === 1) {
                 continue;
             }
 
