@@ -323,7 +323,7 @@ PHP);
             'code_graph' => [
                 'scanned_files' => 50,
                 'parsed_files' => 50,
-                'symbols' => ['App\\\\Http\\\\Controllers\\\\ProductController' => []],
+                'symbols' => ['AppController' => []],
                 'edges' => [],
                 'warnings' => [],
             ],
