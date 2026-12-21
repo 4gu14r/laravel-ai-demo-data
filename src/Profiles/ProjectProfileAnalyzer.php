@@ -273,7 +273,6 @@ class ProjectProfileAnalyzer
 
         $classes = array_keys($available);
         $allClasses = array_keys((array) ($discovery['models'] ?? []));
-        $relationshipKeys = array_keys($catalog);
         $evidenceIds = array_column($sourceEvidence['evidence'], 'id');
 
         $understandingSchema = [
@@ -766,11 +765,6 @@ class ProjectProfileAnalyzer
         return $structure;
     }
 
-    /**
-     * @param array<string, mixed> $structure
-     * @param array<int, string> $classes
-     * @param array<string, array<string, mixed>> $catalog
-     */
     /**
      * Generate the full project-understanding prompt. Model recommendation
      * instructions are omitted from the first analysis stage.
