@@ -32,6 +32,10 @@ class PackageConsumerIntegrationTest extends TestCase
             $count = preg_match('/Generate exactly (\\d+) realistic/', $prompt, $matches) === 1
                 ? (int) $matches[1]
                 : 1;
+            $isCategory = str_contains($prompt, 'model '.Category::class.'.');
+            $isProduct = str_contains($prompt, 'model '.Product::class.'.');
+            $categoryNames = ['Alimentos', 'Bebidas', 'Produtos de Limpeza'];
+            $productNames = ['Arroz Agulhinha 5kg', 'Refrigerante de Cola 2L', 'Detergente Neutro 500ml'];
             $records = [];
 
             for ($index = 0; $index < $count; $index++) {
@@ -40,9 +44,28 @@ class PackageConsumerIntegrationTest extends TestCase
                 foreach ($properties as $name => $definition) {
                     if (is_array($definition['enum'] ?? null) && $definition['enum'] !== []) {
                         $values = $definition['enum'];
-                        $record[$name] = $name === 'direction'
-                            ? $values[count($values) - 1]
-                            : $values[0];
+
+                        if (str_starts_with($name, '__demo_data_relation_')) {
+                            $catalogReferences = array_values(array_filter(
+                                $values,
+                                static fn (string $value): bool => $value !== '__NO_MATCH__',
+                            ));
+                            $record[$name] = $catalogReferences[$index % count($catalogReferences)];
+                        } elseif ($name === 'direction') {
+                            $record[$name] = $values[count($values) - 1];
+                        } else {
+                            $record[$name] = $values[0];
+                        }
+                        continue;
+                    }
+
+                    if ($name === 'name' && $isCategory) {
+                        $record[$name] = $categoryNames[$index % count($categoryNames)];
+                        continue;
+                    }
+
+                    if ($name === 'name' && $isProduct) {
+                        $record[$name] = $productNames[$index % count($productNames)];
                         continue;
                     }
 
@@ -106,6 +129,19 @@ class PackageConsumerIntegrationTest extends TestCase
         $profile = [
             'name' => 'consumer-catalog',
             'context' => 'A small fictitious retail catalog for a consumer application integration test.',
+            'workflow_analysis' => [
+                'project_understanding' => [
+                    'domain_identity' => [
+                        'industry' => 'Grocery retail',
+                        'application_purpose' => 'Manage a small grocery product catalog.',
+                        'business_model' => 'Retail product sales.',
+                        'primary_entities' => ['Products', 'Categories'],
+                        'domain_vocabulary' => ['groceries', 'beverages', 'cleaning products'],
+                        'evidence_ids' => [],
+                        'confidence' => 'high',
+                    ],
+                ],
+            ],
             'models' => [
                 Category::class => [
                     'count' => 3,
@@ -170,14 +206,27 @@ class PackageConsumerIntegrationTest extends TestCase
 
         Http::assertSent(function (Request $request): bool {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $prompt = (string) $request['contents'][0]['parts'][0]['text'];
+            $relationshipField = $properties['__demo_data_relation_category'] ?? [];
 
             return ($properties['type']['enum'] ?? null) === ['GOODS', 'SERVICES']
-                && ($properties['direction']['enum'] ?? null) === ['IN', 'OUT'];
+                && ($properties['direction']['enum'] ?? null) === ['IN', 'OUT']
+                && ($relationshipField['enum'] ?? []) !== []
+                && str_contains($prompt, 'SEMANTIC RELATIONSHIP SELECTION')
+                && str_contains($prompt, '"name":"Alimentos"')
+                && str_contains($prompt, '"name":"Bebidas"')
+                && str_contains($prompt, '"name":"Produtos de Limpeza"')
+                && str_contains($prompt, 'Grocery retail')
+                && ! str_contains($prompt, '"id"')
+                && ! str_contains($prompt, 'category_id');
         });
 
-        foreach (Product::query()->get() as $product) {
-            $this->assertNotNull($product->category);
-        }
+        $products = Product::query()->with('category')->orderBy('id')->get();
+        $this->assertSame(
+            ['Alimentos', 'Bebidas', 'Produtos de Limpeza', 'Alimentos', 'Bebidas'],
+            $products->map(fn (Product $product): string => $product->category->name)->all(),
+            'Each product must be linked to the exact semantically selected generated category, not a random category.',
+        );
 
         $this->artisan('demo-data:generate')->assertExitCode(1);
 
@@ -227,6 +276,89 @@ class PackageConsumerIntegrationTest extends TestCase
         $this->assertSame(1, Category::query()->count());
         $this->assertSame(0, Product::query()->count());
         $this->assertDatabaseHas('categories', ['id' => $originalCategory->getKey()]);
+    }
+
+    public function test_generation_stops_when_no_generated_catalog_record_is_a_semantic_match(): void
+    {
+        config()->set('demo-data.gemini.api_key', 'consumer-test-key');
+        config()->set('demo-data.generation.cache', false);
+
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $prompt = (string) $request['contents'][0]['parts'][0]['text'];
+            $isCategory = str_contains($prompt, 'model '.Category::class.'.');
+            $records = [];
+
+            foreach ($properties as $name => $definition) {
+                if ($name === '__demo_data_relation_category') {
+                    $records[0][$name] = '__NO_MATCH__';
+                } elseif ($name === 'name' && $isCategory) {
+                    $records[0][$name] = 'Produtos de Limpeza';
+                } elseif (is_array($definition['enum'] ?? null) && $definition['enum'] !== []) {
+                    $records[0][$name] = $definition['enum'][0];
+                } else {
+                    $records[0][$name] = match ($definition['type'] ?? 'STRING') {
+                        'INTEGER' => 1,
+                        'NUMBER' => 10.50,
+                        'BOOLEAN' => true,
+                        default => 'Fictitious product',
+                    };
+                }
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => [$records[0]]], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $profile = [
+            'name' => 'consumer-no-semantic-category-match',
+            'context' => 'A fictitious grocery retail catalog.',
+            'models' => [
+                Category::class => [
+                    'count' => 1,
+                    'context' => 'Product categories.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [],
+                ],
+                Product::class => [
+                    'count' => 1,
+                    'context' => 'Grocery products.',
+                    'fixed' => [],
+                    'exclude' => [],
+                    'field_instructions' => [],
+                    'factory_states' => [],
+                    'relationships' => [
+                        'category' => [
+                            'type' => 'belongs_to',
+                            'model' => Category::class,
+                            'strategy' => 'generated',
+                            'required' => true,
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        file_put_contents(
+            base_path(config('demo-data.profile_path', 'config/demo-data-profile.php')),
+            "<?php\n\ndeclare(strict_types=1);\n\nreturn ".var_export($profile, true).";\n",
+        );
+
+        $this->artisan('demo-data:generate', ['--dry-run' => true])
+            ->assertExitCode(1)
+            ->expectsOutputToContain('could not find a semantically valid generated');
+
+        $this->assertSame(0, Category::query()->count());
+        $this->assertSame(0, Product::query()->count());
     }
 
     public function test_factory_first_mode_ignores_legacy_controller_workflow_with_form_request_parameter(): void

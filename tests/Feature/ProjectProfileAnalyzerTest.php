@@ -129,6 +129,61 @@ class ProjectProfileAnalyzerTest extends TestCase
         });
     }
 
+    public function test_domain_identity_cannot_claim_high_confidence_without_source_evidence(): void
+    {
+        $recommendation = $this->validRecommendation();
+        $recommendation['project_understanding']['domain_identity']['confidence'] = 'high';
+        $this->fakeGemini($recommendation);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('cannot assign medium or high confidence');
+
+        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+    }
+
+    public function test_domain_identity_is_grounded_in_selected_project_documentation(): void
+    {
+        $document = 'This platform is a beverage distributor management system for products, suppliers, purchases, sales, and stock.';
+        $documentId = 'ev_'.substr(hash('sha256', 'document|README.md|'.hash('sha256', $document)), 0, 14);
+
+        $recommendation = $this->validRecommendation();
+        $recommendation['project_understanding']['domain_identity'] = [
+            'industry' => 'Wholesale beverage distribution',
+            'application_purpose' => 'Manage products, suppliers, purchases, sales, and stock for a beverage distributor.',
+            'business_model' => 'Wholesale distribution and inventory management.',
+            'primary_entities' => ['Products', 'Suppliers', 'Purchases', 'Sales', 'Stock'],
+            'domain_vocabulary' => ['beverage', 'distribution', 'inventory', 'purchase', 'sale'],
+            'evidence_ids' => [$documentId],
+            'confidence' => 'high',
+        ];
+        $this->fakeGemini($recommendation);
+
+        $discovery = $this->discover();
+        $discovery['project_context'] = [
+            'application_name' => 'Madruga Distro',
+            'composer' => ['description' => 'Management software for beverage distributors.'],
+            'documents' => [['path' => 'README.md', 'content' => $document]],
+            'sources' => ['README.md'],
+            'document_count' => 1,
+        ];
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
+        $identity = $result['profile']['workflow_analysis']['project_understanding']['domain_identity'];
+
+        $this->assertSame('Wholesale beverage distribution', $identity['industry']);
+        $this->assertSame(['Products', 'Suppliers', 'Purchases', 'Sales', 'Stock'], $identity['primary_entities']);
+        $this->assertSame([$documentId], $identity['evidence_ids']);
+        $this->assertSame('high', $identity['confidence']);
+
+        Http::assertSent(function (Request $request) use ($document, $documentId): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, $document)
+                && str_contains($prompt, $documentId)
+                && str_contains($prompt, 'DOMAIN IDENTITY IS REQUIRED');
+        });
+    }
+
     public function test_configure_command_writes_the_validated_profile_file(): void
     {
         $this->fakeGemini($this->validRecommendation());
@@ -216,6 +271,15 @@ PHP);
             $recommendation = $this->validRecommendation();
             $recommendation['project_understanding'] = [
                 'summary' => 'A product catalog with source-grounded creation rules.',
+                'domain_identity' => [
+                    'industry' => 'Retail software',
+                    'application_purpose' => 'Manage a product catalog.',
+                    'business_model' => 'Catalog management.',
+                    'primary_entities' => ['Products', 'Categories'],
+                    'domain_vocabulary' => ['product', 'catalog'],
+                    'evidence_ids' => [],
+                    'confidence' => 'low',
+                ],
                 'business_rules' => [[
                     'category' => 'business_rule',
                     'description' => 'Products are created through the discovered service before persistence.',
@@ -657,6 +721,15 @@ PHP);
             'project_context' => 'A fictitious Brazilian retail catalog.',
             'project_understanding' => [
                 'summary' => 'A fictitious retail application.',
+                'domain_identity' => [
+                    'industry' => 'Retail',
+                    'application_purpose' => 'Manage a fictitious product catalog.',
+                    'business_model' => 'Product catalog and sales management.',
+                    'primary_entities' => ['Products', 'Categories'],
+                    'domain_vocabulary' => ['product', 'category', 'sale price'],
+                    'evidence_ids' => [],
+                    'confidence' => 'low',
+                ],
                 'business_rules' => [],
                 'model_guidance' => [],
                 'conditional_relationships' => [],

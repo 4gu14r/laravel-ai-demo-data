@@ -96,6 +96,11 @@ class ConfigureCommand extends Command
             $this->line('Models inspected: '.count($discovered['models']));
             $contextSources = (array) ($result['context_sources'] ?? []);
             $this->line('Project context documents: '.($contextSources === [] ? 'none found' : implode(', ', $contextSources)));
+            $domainIdentity = (array) data_get($profile, 'workflow_analysis.project_understanding.domain_identity', []);
+            $this->line('Detected project domain: '.(string) ($domainIdentity['industry'] ?? 'unknown'));
+            $this->line('Domain identity confidence: '.(string) ($domainIdentity['confidence'] ?? 'low'));
+            $this->line('Application purpose: '.(string) ($domainIdentity['application_purpose'] ?? 'not identified'));
+            $this->line('Primary business entities: '.implode(', ', (array) ($domainIdentity['primary_entities'] ?? [])));
             $this->line('Models selected for direct generation: '.count($enabled));
             $this->line('Observer-derived models excluded from direct generation: '.count($derived));
             $this->line('Aggregate child models identified: '.count($aggregateChildren));

@@ -171,6 +171,7 @@ class DemoDataPersister
 
                     /** @var array<string, array<int, Model>> $created */
                     $created = [];
+                    $createdReferences = [];
                     $pendingSelfAggregateChildren = [];
 
                     foreach ($order as $modelClass) {
@@ -200,14 +201,54 @@ class DemoDataPersister
                                     );
                                 }
 
+                                $instanceReference = $payload['__demo_data_instance_ref'] ?? null;
+                                $workflowRelationReferences = (array) ($payload['__demo_data_relationship_references'] ?? []);
+                                if ($workflowRelationReferences !== []) {
+                                    throw new InvalidArgumentException(
+                                        "Model {$modelClass} uses an explicit Factory workflow and also has generated belongs-to selections. Resolve those relationships inside the application workflow instead of relying on package-managed Factory persistence.",
+                                    );
+                                }
+
+                                $trackedBefore = array_map(
+                                    static fn (Model $tracked): string => (string) $tracked->getKey(),
+                                    $context->createdModels($modelClass),
+                                );
+                                unset(
+                                    $payload['__demo_data_instance_ref'],
+                                    $payload['__demo_data_relationship_references'],
+                                    $payload['__demo_data_conditional_relations'],
+                                    $payload['__demo_data_conditional_context'],
+                                );
                                 $workflow->persist($payload, $context);
                                 $created = $this->mergeTrackedModels($created, $context);
+
+                                if (is_string($instanceReference) && $instanceReference !== '') {
+                                    $newWorkflowModels = array_values(array_filter(
+                                        $context->createdModels($modelClass),
+                                        static fn (Model $tracked): bool => ! in_array((string) $tracked->getKey(), $trackedBefore, true),
+                                    ));
+
+                                    if (count($newWorkflowModels) !== 1) {
+                                        throw new InvalidArgumentException(
+                                            "Explicit workflow for {$modelClass} must create exactly one tracked model per generated catalog entry so related models can reference it safely.",
+                                        );
+                                    }
+
+                                    $createdReferences[$modelClass][$instanceReference] = $newWorkflowModels[0];
+                                }
 
                                 continue;
                             }
 
                             $conditionalRelationReferences = (array) ($payload['__demo_data_conditional_relations'] ?? []);
-                            unset($payload['__demo_data_conditional_relations'], $payload['__demo_data_conditional_context']);
+                            $generatedRelationReferences = (array) ($payload['__demo_data_relationship_references'] ?? []);
+                            $instanceReference = $payload['__demo_data_instance_ref'] ?? null;
+                            unset(
+                                $payload['__demo_data_conditional_relations'],
+                                $payload['__demo_data_conditional_context'],
+                                $payload['__demo_data_relationship_references'],
+                                $payload['__demo_data_instance_ref'],
+                            );
 
                             $aggregateItems = [];
                             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $definition) {
@@ -222,6 +263,8 @@ class DemoDataPersister
                                 $created,
                                 $connectionName,
                                 $conditionalRelationReferences,
+                                $generatedRelationReferences,
+                                $createdReferences,
                             );
 
                             $attributes = $this->resolveHasManyParentAttributes(
@@ -242,6 +285,13 @@ class DemoDataPersister
                             }
 
                             $created[$modelClass][] = $model;
+                            if (is_string($instanceReference) && $instanceReference !== '') {
+                                if (isset($createdReferences[$modelClass][$instanceReference])) {
+                                    throw new InvalidArgumentException("Duplicate internal catalog reference '{$instanceReference}' for {$modelClass}.");
+                                }
+
+                                $createdReferences[$modelClass][$instanceReference] = $model;
+                            }
                             $created = $this->mergeTrackedModels($created, $context);
                             $hasSelfCatalogReference = false;
                             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $definition) {
@@ -628,6 +678,8 @@ class DemoDataPersister
         array $created,
         string $connectionName,
         array $conditionalRelationReferences = [],
+        array $generatedRelationReferences = [],
+        array $createdReferences = [],
     ): array {
         $model = new $modelClass();
         $model->setConnection($connectionName);
@@ -648,8 +700,17 @@ class DemoDataPersister
             }
 
             $relatedClass = (string) ($hint['model'] ?? $relation->getRelated()::class);
+            $generatedReference = $generatedRelationReferences[$name] ?? null;
             $conditionalReference = $conditionalRelationReferences[$name] ?? null;
-            if (is_array($conditionalReference)) {
+
+            if (is_string($generatedReference) && $generatedReference !== '') {
+                $related = $createdReferences[$relatedClass][$generatedReference] ?? null;
+                if (! $related instanceof Model) {
+                    throw new InvalidArgumentException(
+                        "The semantic catalog reference for {$modelClass}::{$name} did not resolve to an exact generated {$relatedClass} record.",
+                    );
+                }
+            } elseif (is_array($conditionalReference)) {
                 if (($conditionalReference['related_model'] ?? null) !== $relatedClass
                     || ! is_string($conditionalReference['field'] ?? null)
                     || ! array_key_exists('value', $conditionalReference)) {
@@ -679,6 +740,10 @@ class DemoDataPersister
                 // value. It may intentionally be non-matching: the parent record's
                 // condition is enforced independently before aggregate persistence.
                 $related = $candidates[0];
+            } elseif ($type === 'belongs_to' && ($hint['strategy'] ?? 'auto') === 'generated') {
+                throw new InvalidArgumentException(
+                    "Generated belongs-to relationship {$modelClass}::{$name} is missing its exact semantic catalog reference. Random relationship fallback is not allowed.",
+                );
             } else {
                 $related = $this->chooseRelatedModel(
                     $relatedClass,

@@ -96,6 +96,16 @@ class DemoDataPersistenceTest extends TestCase
                 $record = [];
 
                 foreach ($properties as $name => $definition) {
+                    if (str_starts_with($name, '__demo_data_relation_')
+                        && is_array($definition['enum'] ?? null)) {
+                        $allowedReferences = array_values(array_filter(
+                            $definition['enum'],
+                            static fn (mixed $value): bool => is_string($value) && $value !== '__NO_MATCH__',
+                        ));
+                        $record[$name] = $allowedReferences[0] ?? '__NO_MATCH__';
+                        continue;
+                    }
+
                     $record[$name] = match ($definition['type'] ?? 'STRING') {
                         'INTEGER' => $index + 1,
                         'NUMBER' => 12.50 + $index,

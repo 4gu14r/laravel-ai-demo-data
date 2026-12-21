@@ -69,13 +69,14 @@ The default factory-first command:
 4. Builds a bounded, read-only PHP source map across app/, routes/, bootstrap/, database/, tests/, and config/, and identifies observer-derived and aggregate-owned models.
 5. Collects sanitized, evidence-referenced source excerpts plus safe literal config arrays and selected project documentation.
 6. Asks Gemini to interpret business rules, model roles, conditional relationships, dependencies, and uncertainties; then select useful factory-backed models and conservative record counts.
-7. Validates every returned evidence reference, model, field, allowed value, and relationship before writing config/demo-data-profile.php.
+7. Produces a domain identity with an industry, application purpose, business model, primary entities, vocabulary, confidence, and evidence references.
+8. Validates every returned evidence reference, model, field, allowed value, and relationship before writing config/demo-data-profile.php.
 
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
 ### What is sent to Gemini
 
-The default mode sends model/schema/Factory/Enum/relationship metadata together with bounded, sanitized source evidence from relevant Laravel layers. The evidence is labeled with stable IDs, relative paths, source layers, and line ranges. The package also reads config PHP only when it is a static literal array; files that depend on env(), config(), closures, function calls, or computed values are skipped.
+The default mode sends model/schema/Factory/Enum/relationship metadata together with bounded, sanitized source evidence from relevant Laravel layers and selected project documentation. The evidence is labeled with stable IDs, relative paths, source layers, and line ranges. Gemini uses these sources to describe the project's domain identity; the profile records its confidence and supporting evidence IDs. The package also reads config PHP only when it is a static literal array; files that depend on env(), config(), closures, function calls, or computed values are skipped.
 
 Code scanning is static: consumer classes are not autoloaded, instantiated, or executed. Comments, free-form string literals, long numeric literals, sensitive config keys, .env contents, database records, Factory sample values, credentials, and excluded personal/contact fields are not sent. The scanner has fixed limits on file count, file size, total source bytes, excerpt count, and prompt characters. See [Project-wide source analysis](project-source-analysis.md) for exact boundaries.
 
@@ -129,7 +130,7 @@ When the preview is acceptable:
 php artisan demo-data:generate
 ~~~
 
-The package asks Gemini for fictitious values, validates them, and persists records through the application's existing Laravel Factories. Factory callbacks, Eloquent events, and observers continue to run.
+The package asks Gemini for fictitious values, validates them, and persists records through the application's existing Laravel Factories. For generated belongs-to relations, Gemini chooses from the exact related catalog records generated earlier in the run; the package resolves the returned opaque reference to the matching Eloquent model locally. It never asks Gemini to invent foreign keys and does not randomly choose among generated catalog records. Factory callbacks, Eloquent events, and observers continue to run.
 
 ## 7. Review or remove a run
 
