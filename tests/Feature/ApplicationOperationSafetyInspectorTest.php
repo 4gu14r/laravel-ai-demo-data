@@ -144,7 +144,7 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
             [],
         );
 
-        $this->assertContains($requestClass.'::validated', $result['checked_methods']);
+        $this->assertSame('App\\Services\\ProductService::create', $result['entrypoint']);
     }
 
     public function test_it_does_not_allow_form_request_lifecycle_methods_just_because_they_are_inherited(): void
@@ -172,7 +172,7 @@ class ApplicationOperationSafetyInspectorTest extends TestCase
         ]);
 
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('no source evidence or safe framework allowlist entry');
+        $this->expectExceptionMessage('unverified dependency');
 
         app(ApplicationOperationSafetyInspector::class)->assertExecutable(
             $this->operation(),
