@@ -23,6 +23,11 @@ class AggregateProduct extends Model
     {
         return AggregateProductFactory::new();
     }
+
+    public function components(): HasMany
+    {
+        return $this->hasMany(AggregateProductComponent::class, 'product_id');
+    }
 }
 
 enum AggregateOrderType: string
@@ -36,6 +41,37 @@ enum AggregateOrderLineDirectionEnum: string
 {
     case IN = 'IN';
     case OUT = 'OUT';
+}
+
+
+/**
+ * A relationship-owned combo component intentionally has no Laravel Factory.
+ */
+class AggregateProductComponent extends Model
+{
+    protected $connection = 'sqlite';
+    protected $table = 'aggregate_product_components';
+    public $timestamps = false;
+
+    protected $fillable = [
+        'product_id',
+        'component_id',
+        'quantity',
+    ];
+
+    protected $casts = [
+        'quantity' => 'integer',
+    ];
+
+    public function combo(): BelongsTo
+    {
+        return $this->belongsTo(AggregateProduct::class, 'product_id');
+    }
+
+    public function component(): BelongsTo
+    {
+        return $this->belongsTo(AggregateProduct::class, 'component_id');
+    }
 }
 
 class AggregateOrder extends Model
