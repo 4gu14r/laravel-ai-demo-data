@@ -32,6 +32,10 @@ class PackageConsumerIntegrationTest extends TestCase
             $count = preg_match('/Generate exactly (\\d+) realistic/', $prompt, $matches) === 1
                 ? (int) $matches[1]
                 : 1;
+            $isCategory = str_contains($prompt, Category::class);
+            $isProduct = str_contains($prompt, Product::class);
+            $categoryNames = ['Alimentos', 'Bebidas', 'Produtos de Limpeza'];
+            $productNames = ['Arroz Agulhinha 5kg', 'Refrigerante de Cola 2L', 'Detergente Neutro 500ml'];
             $records = [];
 
             for ($index = 0; $index < $count; $index++) {
@@ -40,9 +44,24 @@ class PackageConsumerIntegrationTest extends TestCase
                 foreach ($properties as $name => $definition) {
                     if (is_array($definition['enum'] ?? null) && $definition['enum'] !== []) {
                         $values = $definition['enum'];
-                        $record[$name] = $name === 'direction'
-                            ? $values[count($values) - 1]
-                            : $values[0];
+
+                        if (str_starts_with($name, '__demo_data_relation_')) {
+                            $record[$name] = $values[$index % count($values)];
+                        } elseif ($name === 'direction') {
+                            $record[$name] = $values[count($values) - 1];
+                        } else {
+                            $record[$name] = $values[0];
+                        }
+                        continue;
+                    }
+
+                    if ($name === 'name' && $isCategory) {
+                        $record[$name] = $categoryNames[$index % count($categoryNames)];
+                        continue;
+                    }
+
+                    if ($name === 'name' && $isProduct) {
+                        $record[$name] = $productNames[$index % count($productNames)];
                         continue;
                     }
 
@@ -170,14 +189,24 @@ class PackageConsumerIntegrationTest extends TestCase
 
         Http::assertSent(function (Request $request): bool {
             $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+            $prompt = (string) $request['contents'][0]['parts'][0]['text'];
+            $relationshipField = $properties['__demo_data_relation_category'] ?? [];
 
             return ($properties['type']['enum'] ?? null) === ['GOODS', 'SERVICES']
-                && ($properties['direction']['enum'] ?? null) === ['IN', 'OUT'];
+                && ($properties['direction']['enum'] ?? null) === ['IN', 'OUT']
+                && ($relationshipField['enum'] ?? []) !== []
+                && str_contains($prompt, 'SEMANTIC RELATIONSHIP SELECTION')
+                && str_contains($prompt, '"name":"Alimentos"')
+                && str_contains($prompt, '"name":"Bebidas"')
+                && str_contains($prompt, '"name":"Produtos de Limpeza"');
         });
 
-        foreach (Product::query()->get() as $product) {
-            $this->assertNotNull($product->category);
-        }
+        $products = Product::query()->with('category')->orderBy('id')->get();
+        $this->assertSame(
+            ['Alimentos', 'Bebidas', 'Produtos de Limpeza'],
+            $products->map(fn (Product $product): string => $product->category->name)->all(),
+            'Each product must be linked to the exact semantically selected generated category, not a random category.',
+        );
 
         $this->artisan('demo-data:generate')->assertExitCode(1);
 
