@@ -18,6 +18,8 @@ class ApplicationCodeEvidenceCollector
     private const DEFAULT_MAX_METHODS = 32;
     private const DEFAULT_MAX_METHOD_CHARS = 2400;
     private const DEFAULT_MAX_TOTAL_CHARS = 36000;
+    private const MAX_SCANNED_METHODS = 15000;
+    private const MAX_COLLECTION_SECONDS = 8;
 
     /**
      * @param array<string, mixed> $graph
@@ -49,18 +51,34 @@ class ApplicationCodeEvidenceCollector
         $candidates = [];
         $warnings = [];
         $scannedMethods = 0;
+        $deadline = microtime(true) + self::MAX_COLLECTION_SECONDS;
+        $analysisTruncated = false;
 
         if ($root === false || ! is_dir($root)) {
             return $this->result(0, [], ['The application source root could not be resolved.']);
         }
 
         foreach (($graph['symbols'] ?? []) as $class => $symbol) {
+            if ($analysisTruncated || microtime(true) >= $deadline) {
+                $analysisTruncated = true;
+                break;
+            }
+
             if (! is_string($class) || ! is_array($symbol)) {
                 continue;
             }
 
             $relativeFile = str_replace('\\', '/', (string) ($symbol['file'] ?? ''));
-            if (! str_starts_with($relativeFile, 'app/')) {
+            $allowedSourceDirectories = ['app/', 'routes/', 'bootstrap/', 'database/', 'tests/', 'config/'];
+            $isAllowedSource = false;
+            foreach ($allowedSourceDirectories as $prefix) {
+                if (str_starts_with($relativeFile, $prefix)) {
+                    $isAllowedSource = true;
+                    break;
+                }
+            }
+
+            if (! $isAllowedSource) {
                 continue;
             }
 
@@ -85,6 +103,11 @@ class ApplicationCodeEvidenceCollector
             }
 
             foreach (($symbol['methods'] ?? []) as $methodName => $method) {
+                if ($scannedMethods >= self::MAX_SCANNED_METHODS || microtime(true) >= $deadline) {
+                    $analysisTruncated = true;
+                    break 2;
+                }
+
                 if (! is_string($methodName) || ! is_array($method)) {
                     continue;
                 }
@@ -124,6 +147,7 @@ class ApplicationCodeEvidenceCollector
                     'class' => $class,
                     'method' => $methodName,
                     'file' => $relativeFile,
+                    'source_layer' => $this->sourceLayer($relativeFile),
                     'start_line' => $start,
                     'end_line' => $end,
                     'source_hash' => (string) ($method['source_hash'] ?? ''),
@@ -142,6 +166,121 @@ class ApplicationCodeEvidenceCollector
             }
         }
 
+        if ($analysisTruncated) {
+            $warnings[] = 'Source evidence collection reached its 15,000-method or 8-second processing limit. Lower-priority source methods were not inspected.';
+        }
+
+        // Safe literal business constants are evidence too. They are extracted
+        // from parsed AST nodes, not scraped from arbitrary string literals.
+        // Their evidence IDs let Gemini cite the exact discovered allowed values.
+        foreach (($graph['symbols'] ?? []) as $class => $symbol) {
+            if (! is_string($class) || ! is_array($symbol)) {
+                continue;
+            }
+
+            $relativeFile = str_replace('\\', '/', (string) ($symbol['file'] ?? ''));
+            $absoluteFile = realpath($root.DIRECTORY_SEPARATOR.$relativeFile);
+            if ($absoluteFile === false
+                || ! str_starts_with($absoluteFile, $root.DIRECTORY_SEPARATOR)
+                || ! is_file($absoluteFile)) {
+                continue;
+            }
+
+            foreach ((array) ($symbol['literal_constants'] ?? []) as $constantName => $values) {
+                if (! is_string($constantName) || ! is_array($values) || $values === []) {
+                    continue;
+                }
+
+                $safeValues = array_values(array_filter($values, static fn (mixed $value): bool => is_string($value) && $value !== ''));
+                if ($safeValues === []) {
+                    continue;
+                }
+
+                $excerpt = 'Static literal constant '.$constantName.' = '
+                    .json_encode($safeValues, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $evidenceId = 'ev_'.substr(hash('sha256', $class.'::'.$constantName.'|'.$relativeFile), 0, 14);
+                $candidates[] = [
+                    'id' => $evidenceId,
+                    'symbol' => $class.'::'.$constantName,
+                    'class' => $class,
+                    'method' => '__constant__',
+                    'file' => $relativeFile,
+                    'source_layer' => $this->sourceLayer($relativeFile),
+                    'start_line' => (int) ($symbol['line'] ?? 1),
+                    'end_line' => (int) ($symbol['line'] ?? 1),
+                    'source_hash' => hash('sha256', $excerpt),
+                    'visibility' => 'constant',
+                    'parameters' => [],
+                    'return_type' => null,
+                    'calls' => [],
+                    'excerpt' => $excerpt,
+                    '_score' => 18,
+                ];
+            }
+        }
+
+        // Route files and bootstrap registration are often procedural rather
+        // than class methods. Include their bounded structure as file-level
+        // evidence so HTTP entry points are not invisible to the analysis.
+        foreach ((array) ($graph['files'] ?? []) as $relativeFile) {
+            if ($analysisTruncated || microtime(true) >= $deadline) {
+                $analysisTruncated = true;
+                break;
+            }
+
+            if (! is_string($relativeFile)
+                || (! str_starts_with($relativeFile, 'routes/') && ! str_starts_with($relativeFile, 'bootstrap/'))) {
+                continue;
+            }
+
+            $absoluteFile = realpath($root.DIRECTORY_SEPARATOR.$relativeFile);
+            if ($absoluteFile === false
+                || ! str_starts_with($absoluteFile, $root.DIRECTORY_SEPARATOR)
+                || ! is_file($absoluteFile)) {
+                continue;
+            }
+
+            try {
+                $raw = file_get_contents($absoluteFile);
+            } catch (Throwable) {
+                continue;
+            }
+
+            if (! is_string($raw) || trim($raw) === '') {
+                continue;
+            }
+
+            $raw = preg_replace('/^\\s*<\\?php/', '', $raw, 1) ?? $raw;
+            $excerpt = $this->sanitizeSource($raw, $allowedTokens);
+            if ($excerpt === '') {
+                continue;
+            }
+
+            if (mb_strlen($excerpt) > 1800) {
+                $excerpt = mb_substr($excerpt, 0, 1800)."\n/* excerpt truncated */";
+            }
+
+            $lines = substr_count($raw, "\n") + 1;
+            $evidenceId = 'ev_'.substr(hash('sha256', $relativeFile.'|file-entrypoint'), 0, 14);
+            $candidates[] = [
+                'id' => $evidenceId,
+                'symbol' => $relativeFile.'::<file entry points>',
+                'class' => null,
+                'method' => '__file__',
+                'file' => $relativeFile,
+                'source_layer' => str_starts_with($relativeFile, 'routes/') ? 'routes' : 'bootstrap',
+                'start_line' => 1,
+                'end_line' => $lines,
+                'source_hash' => hash('sha256', $raw),
+                'visibility' => 'file',
+                'parameters' => [],
+                'return_type' => null,
+                'calls' => [],
+                'excerpt' => $excerpt,
+                '_score' => 40,
+            ];
+        }
+
         usort($candidates, static fn (array $a, array $b): int => [
             -(int) $a['_score'],
             $a['file'],
@@ -156,7 +295,7 @@ class ApplicationCodeEvidenceCollector
 
         $selected = [];
         $usedChars = 0;
-        $truncated = false;
+        $truncated = $analysisTruncated;
 
         foreach ($candidates as $candidate) {
             $size = mb_strlen((string) $candidate['excerpt']);
@@ -201,6 +340,23 @@ class ApplicationCodeEvidenceCollector
 
         if (str_contains($file, '/Providers/')) {
             $score -= 2;
+        }
+
+        // Business-layer implementation is the strongest source. Migrations,
+        // factories, seeders, and tests provide supporting evidence but must not
+        // override the application code when their examples disagree.
+        if (str_starts_with($file, 'app/')) {
+            $score += 3;
+        } elseif (str_starts_with($file, 'database/factories/')) {
+            $score += 2;
+        } elseif (str_starts_with($file, 'database/seeders/')) {
+            $score += 1;
+        } elseif (str_starts_with($file, 'database/migrations/')) {
+            $score += 1;
+        } elseif (str_starts_with($file, 'tests/')) {
+            $score -= 1;
+        } elseif (str_starts_with($file, 'config/')) {
+            $score += 1;
         }
 
         return $score;
@@ -269,10 +425,38 @@ class ApplicationCodeEvidenceCollector
                 continue;
             }
 
+            if (in_array($type, [T_LNUMBER, T_DNUMBER], true)) {
+                $digits = preg_replace('/\\D/', '', $text) ?? '';
+                $output .= strlen($digits) >= 7 ? '0' : $text;
+                continue;
+            }
+
             $output .= $text;
         }
 
         return trim(preg_replace('/[ \t]+\n/', "\n", $output) ?? $output);
+    }
+
+    private function sourceLayer(string $file): string
+    {
+        return match (true) {
+            str_starts_with($file, 'app/Models/') => 'models',
+            str_starts_with($file, 'app/Http/Requests/') => 'validation',
+            str_starts_with($file, 'app/Http/Controllers/') => 'controllers',
+            str_starts_with($file, 'app/Services/'),
+            str_starts_with($file, 'app/Actions/') => 'business_logic',
+            str_starts_with($file, 'app/Observers/') => 'observers',
+            str_starts_with($file, 'app/Events/'),
+            str_starts_with($file, 'app/Listeners/') => 'events',
+            str_starts_with($file, 'routes/') => 'routes',
+            str_starts_with($file, 'bootstrap/') => 'bootstrap',
+            str_starts_with($file, 'database/factories/') => 'factories',
+            str_starts_with($file, 'database/seeders/') => 'seeders',
+            str_starts_with($file, 'database/migrations/') => 'migrations',
+            str_starts_with($file, 'tests/') => 'tests',
+            str_starts_with($file, 'config/') => 'configuration',
+            default => 'application',
+        };
     }
 
     private function result(int $scanned, array $evidence, array $warnings, bool $truncated = false): array

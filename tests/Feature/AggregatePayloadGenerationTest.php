@@ -16,6 +16,7 @@ use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrder;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLineDirectionEnum;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderType;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLine;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateCategory;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProduct;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProductComponent;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateStock;
@@ -35,6 +36,7 @@ class AggregatePayloadGenerationTest extends TestCase
     {
         parent::setUp();
 
+        class_exists(AggregateCategory::class);
         class_exists(AggregateProduct::class);
         class_exists(AggregateOrder::class);
         class_exists(AggregateOrderLine::class);
@@ -50,10 +52,16 @@ class AggregatePayloadGenerationTest extends TestCase
 
         $schema = Schema::connection('sqlite');
 
+        $schema->create('aggregate_categories', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name')->unique();
+        });
+
         $schema->create('aggregate_products', function (Blueprint $table): void {
             $table->id();
             $table->string('name')->unique();
             $table->decimal('sale_price', 10, 2);
+            $table->foreignId('category_id')->nullable()->constrained('aggregate_categories');
         });
 
         $schema->create('aggregate_product_components', function (Blueprint $table): void {
@@ -197,6 +205,157 @@ class AggregatePayloadGenerationTest extends TestCase
         $this->assertSame('cleaned', $run->fresh()->status);
         $this->assertSame(0, AggregateProduct::query()->count());
         $this->assertSame(0, AggregateProductComponent::query()->count());
+    }
+
+    public function test_it_generates_and_persists_children_only_when_a_discovered_belongs_to_condition_matches(): void
+    {
+        $profile = $this->profileWithConditionalFactorylessChildren();
+
+        $fakeGemini = static function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+
+            if (isset($properties['__demo_data_parent_reference'])) {
+                $records = [
+                    [
+                        '__demo_data_parent_reference' => 'Assembly parent',
+                        'components' => [[
+                            'quantity' => 2,
+                            'component_reference' => 'Regular item',
+                        ]],
+                    ],
+                    [
+                        '__demo_data_parent_reference' => 'Regular item',
+                        'components' => [],
+                    ],
+                ];
+            } elseif (isset($properties['sale_price'])) {
+                $records = [
+                    ['name' => 'Assembly parent', 'sale_price' => 20.00],
+                    ['name' => 'Regular item', 'sale_price' => 5.00],
+                ];
+            } else {
+                $records = [
+                    ['name' => 'Assembly'],
+                    ['name' => 'Standard'],
+                ];
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        };
+
+        Http::fake($fakeGemini);
+
+        $plan = app(DataGenerationService::class)->generateProfile($profile);
+        $products = $plan['payloads'][AggregateProduct::class];
+
+        $this->assertCount(2, $products);
+        $this->assertCount(1, $products[0]['components']);
+        $this->assertSame('Regular item', $products[0]['components'][0]['component_reference']);
+        $this->assertSame([], $products[1]['components']);
+
+        Http::assertSentCount(3);
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'SECOND-PHASE AGGREGATE-ONLY TASK')
+                && str_contains($prompt, '"matches":true')
+                && str_contains($prompt, '"matches":false');
+        });
+
+        Http::fake($fakeGemini);
+
+        $run = app(DemoDataPersister::class)->generate($profile);
+
+        $this->assertSame('completed', $run->status);
+        $this->assertSame(2, AggregateCategory::query()->count());
+        $this->assertSame(2, AggregateProduct::query()->count());
+        $this->assertSame(1, AggregateProductComponent::query()->count());
+
+        $assembly = AggregateProduct::query()->where('name', 'Assembly parent')->firstOrFail();
+        $regular = AggregateProduct::query()->where('name', 'Regular item')->firstOrFail();
+
+        $this->assertSame('Assembly', $assembly->category->name);
+        $this->assertSame('Standard', $regular->category->name);
+        $this->assertDatabaseHas('aggregate_product_components', [
+            'product_id' => $assembly->getKey(),
+            'component_id' => $regular->getKey(),
+            'quantity' => 2,
+        ], 'sqlite');
+        $this->assertDatabaseMissing('aggregate_product_components', [
+            'product_id' => $regular->getKey(),
+        ], 'sqlite');
+        $this->assertSame(1, $run->items()->where('model_class', AggregateProductComponent::class)->count());
+
+        app(DemoDataCleanupService::class)->cleanup($run);
+
+        $this->assertSame(0, AggregateCategory::query()->count());
+        $this->assertSame(0, AggregateProduct::query()->count());
+        $this->assertSame(0, AggregateProductComponent::query()->count());
+    }
+
+    public function test_it_rejects_children_when_the_discovered_condition_does_not_match(): void
+    {
+        $profile = $this->profileWithConditionalFactorylessChildren();
+
+        Http::fake(function (Request $request) {
+            $properties = $request['generationConfig']['responseSchema']['properties']['records']['items']['properties'] ?? [];
+
+            if (isset($properties['__demo_data_parent_reference'])) {
+                $records = [
+                    [
+                        '__demo_data_parent_reference' => 'Assembly parent',
+                        'components' => [[
+                            'quantity' => 1,
+                            'component_reference' => 'Regular item',
+                        ]],
+                    ],
+                    [
+                        '__demo_data_parent_reference' => 'Regular item',
+                        'components' => [[
+                            'quantity' => 1,
+                            'component_reference' => 'Assembly parent',
+                        ]],
+                    ],
+                ];
+            } elseif (isset($properties['sale_price'])) {
+                $records = [
+                    ['name' => 'Assembly parent', 'sale_price' => 20.00],
+                    ['name' => 'Regular item', 'sale_price' => 5.00],
+                ];
+            } else {
+                $records = [
+                    ['name' => 'Assembly'],
+                    ['name' => 'Standard'],
+                ];
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['records' => $records], JSON_THROW_ON_ERROR),
+                    ]]],
+                ]],
+            ]);
+        });
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('its discovered condition does not match');
+
+        try {
+            app(DataGenerationService::class)->generateProfile($profile);
+        } finally {
+            $this->assertSame(0, AggregateCategory::query()->count());
+            $this->assertSame(0, AggregateProduct::query()->count());
+            $this->assertSame(0, AggregateProductComponent::query()->count());
+        }
     }
 
     public function test_it_rejects_required_self_referential_aggregate_child_relationships(): void
@@ -951,6 +1110,70 @@ class AggregatePayloadGenerationTest extends TestCase
         app(DataGenerationService::class)->generate($profile, AggregateOrder::class, [
             'aggregate_references' => ['lines' => ['product' => ['records' => $products]]],
         ]);
+    }
+
+    /**
+     * A business-neutral fixture: aggregate children exist only when the
+     * parent's generated belongs-to category matches an exact literal value.
+     *
+     * @return array<string, mixed>
+     */
+    private function profileWithConditionalFactorylessChildren(): array
+    {
+        $profile = $this->profileWithFactorylessProductComponents();
+
+        $profile['models'][AggregateCategory::class] = [
+            'enabled' => true,
+            'count' => 2,
+            'generation_mode' => 'direct',
+            'fixed' => [],
+            'exclude' => [],
+            'factory_states' => [],
+            'relationships' => [],
+            'discovered_relationships' => [],
+        ];
+
+        $profile['models'][AggregateProduct::class]['relationships']['category'] = [
+            'type' => 'belongs_to',
+            'model' => AggregateCategory::class,
+            'strategy' => 'generated',
+            'required' => true,
+        ];
+        $profile['models'][AggregateProduct::class]['discovered_relationships'] = [
+            [
+                'name' => 'category',
+                'type' => 'belongs_to',
+                'related_model' => AggregateCategory::class,
+                'foreign_key' => 'category_id',
+                'local_key' => 'id',
+            ],
+            [
+                'name' => 'components',
+                'type' => 'has_many',
+                'related_model' => AggregateProductComponent::class,
+                'foreign_key' => 'product_id',
+                'local_key' => 'id',
+            ],
+        ];
+
+        $profile['workflow_analysis']['conditional_relationships'] = [[
+            'parent_model' => AggregateProduct::class,
+            'aggregate_relationship' => AggregateProduct::class.'::components',
+            'child_model' => AggregateProductComponent::class,
+            'condition' => [
+                'relation' => 'category',
+                'related_model' => AggregateCategory::class,
+                'field' => 'name',
+                'operator' => 'in',
+                'values' => ['assembly'],
+                'normalizer' => 'lower-trim',
+            ],
+            'evidence_ids' => ['fixture-evidence'],
+            'confidence' => 'high',
+            'verified_source_rule' => true,
+        ]];
+
+        return $profile;
     }
 
     /**

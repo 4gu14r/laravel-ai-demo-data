@@ -10,6 +10,21 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+class AggregateCategory extends Model
+{
+    use HasFactory;
+
+    protected $connection = 'sqlite';
+    protected $table = 'aggregate_categories';
+    public $timestamps = false;
+    protected $guarded = [];
+
+    protected static function newFactory(): Factory
+    {
+        return AggregateCategoryFactory::new();
+    }
+}
+
 class AggregateProduct extends Model
 {
     use HasFactory;
@@ -22,6 +37,11 @@ class AggregateProduct extends Model
     protected static function newFactory(): Factory
     {
         return AggregateProductFactory::new();
+    }
+
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(AggregateCategory::class, 'category_id');
     }
 
     public function components(): HasMany
@@ -130,6 +150,18 @@ class AggregateStock extends Model
     protected $table = 'aggregate_stocks';
     protected $guarded = [];
 }
+class AggregateCategoryFactory extends Factory
+{
+    protected $model = AggregateCategory::class;
+
+    public function definition(): array
+    {
+        return [
+            'name' => fake()->unique()->word(),
+        ];
+    }
+}
+
 class AggregateProductFactory extends Factory
 {
     protected $model = AggregateProduct::class;

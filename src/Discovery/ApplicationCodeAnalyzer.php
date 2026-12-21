@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\File;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Stmt\ClassConst;
 use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
@@ -28,6 +30,7 @@ use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
+use Symfony\Component\Finder\Finder;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionUnionType;
@@ -42,7 +45,14 @@ use Throwable;
  */
 class ApplicationCodeAnalyzer
 {
-    private const SOURCE_DIRECTORIES = ['app', 'routes', 'bootstrap'];
+    private const SOURCE_DIRECTORIES = ['app', 'routes', 'bootstrap', 'database', 'tests', 'config'];
+
+    private const MAX_SOURCE_FILES = 2500;
+    private const MAX_SOURCE_FILE_BYTES = 524288;
+    private const MAX_TOTAL_SOURCE_BYTES = 31457280;
+    private const MAX_SCAN_SECONDS = 12;
+    private const SAFE_LITERAL_CONSTANT_PATTERN = '/(?:_CATEGORIES|_CATEGORY_NAMES|_STATUSES|_STATUS|_TYPES|_TYPE|_ROLES|_ROLE|_KINDS|_KIND|_MODES|_MODE|_VALUES|_DIRECTIONS|_STATES|_CONVERSIONS)$/i';
+    private const SENSITIVE_LITERAL_CONSTANT_PATTERN = '/(?:PASSWORD|SECRET|TOKEN|CREDENTIAL|API|PRIVATE|EMAIL|PHONE|ADDRESS|CUSTOMER|USER|PERSON|WEBHOOK|PAYMENT|CARD|BANK|ACCOUNT|KEY)/i';
 
     public function discover(?string $applicationRoot = null): array
     {
@@ -55,11 +65,19 @@ class ApplicationCodeAnalyzer
         $parsedFiles = [];
         $parsedClasses = [];
         $applicationClassHierarchy = [];
+        $deadline = microtime(true) + self::MAX_SCAN_SECONDS;
+        $scanBudgetExceeded = false;
 
         // Parse every application file before analyzing calls. This gives the
         // return-type resolver source-only inheritance metadata without loading
         // or instantiating application classes.
         foreach ($files as $file) {
+            if (microtime(true) >= $deadline) {
+                $scanBudgetExceeded = true;
+                $warnings[] = 'Static PHP analysis reached its 12-second processing limit. Remaining files and methods were not inspected.';
+                break;
+            }
+
             try {
                 $source = File::get($file);
                 $errorHandler = new Collecting();
@@ -109,6 +127,12 @@ class ApplicationCodeAnalyzer
         }
 
         foreach ($parsedClasses as $parsedClass) {
+            if (microtime(true) >= $deadline) {
+                $scanBudgetExceeded = true;
+                $warnings[] = 'Static PHP analysis reached its 12-second processing limit while building the call graph. The graph may be incomplete.';
+                break;
+            }
+
             /** @var ClassLike $classNode */
             $classNode = $parsedClass['class'];
             $className = $parsedClass['class_name'];
@@ -160,6 +184,7 @@ class ApplicationCodeAnalyzer
             'source_directories' => self::SOURCE_DIRECTORIES,
             'scanned_files' => count($files),
             'parsed_files' => count($parsedFiles),
+            'scan_truncated' => $scanBudgetExceeded,
             'files' => $parsedFiles,
             'symbols' => $symbols,
             'edges' => $edges,
@@ -334,6 +359,7 @@ class ApplicationCodeAnalyzer
         ksort($methods);
         $dependencyList = array_keys($dependencies);
         sort($dependencyList);
+        $literalConstants = $this->safeLiteralConstants($class);
 
         return [
             'kind' => match (true) {
@@ -349,16 +375,65 @@ class ApplicationCodeAnalyzer
             'implements' => $implements,
             'traits' => array_values(array_unique($traits)),
             'dependencies' => $dependencyList,
+            'literal_constants' => $literalConstants,
             'methods' => $methods,
         ];
     }
 
     /**
-     * Infer simple local variables assigned directly from \`new Class\` or
-     * \`Class::factory/query/create/firstOrCreate\` expressions.
+     * Extract short static arrays of business-like literal values from named
+     * constants. This can expose domain values used by guards without sending
+     * arbitrary application string literals to Gemini.
      *
      * @return array<string, array<int, string>>
      */
+    private function safeLiteralConstants(ClassLike $class): array
+    {
+        $constants = [];
+
+        foreach ($class->stmts ?? [] as $statement) {
+            if (! $statement instanceof ClassConst) {
+                continue;
+            }
+
+            foreach ($statement->consts as $constant) {
+                $name = $constant->name->toString();
+                if (preg_match(self::SAFE_LITERAL_CONSTANT_PATTERN, $name) !== 1
+                    || preg_match(self::SENSITIVE_LITERAL_CONSTANT_PATTERN, $name) === 1
+                    || ! $constant->value instanceof Array_) {
+                    continue;
+                }
+
+                $values = [];
+                $valid = true;
+                foreach ($constant->value->items as $item) {
+                    if ($item === null || ! $item->value instanceof String_) {
+                        $valid = false;
+                        break;
+                    }
+
+                    $value = trim($item->value->value);
+                    if ($value === ''
+                        || mb_strlen($value) > 80
+                        || preg_match('/(?:https?:\\/\\/|mailto:|@|-----BEGIN|^[0-9]{7,}$|[A-Za-z0-9+\\/]{48,})/i', $value) === 1) {
+                        $valid = false;
+                        break;
+                    }
+
+                    $values[] = $value;
+                }
+
+                if ($valid && $values !== [] && count($values) <= 50) {
+                    $constants[$name] = array_values(array_unique($values));
+                }
+            }
+        }
+
+        ksort($constants);
+
+        return $constants;
+    }
+
     private function assignedVariableTypes(ClassMethod $method): array
     {
         if ($method->stmts === null) {
@@ -992,7 +1067,8 @@ class ApplicationCodeAnalyzer
 
     private function sourceFiles(string $root): array
     {
-        $files = [];
+        $selected = [];
+        $totalBytes = 0;
 
         foreach (self::SOURCE_DIRECTORIES as $directory) {
             $path = $root.DIRECTORY_SEPARATOR.$directory;
@@ -1000,17 +1076,37 @@ class ApplicationCodeAnalyzer
                 continue;
             }
 
-            foreach (File::allFiles($path) as $file) {
-                if (strtolower($file->getExtension()) === 'php') {
-                    $files[] = $file->getPathname();
+            $finder = (new Finder())
+                ->files()
+                ->name('/\\.php$/i')
+                ->ignoreVCS(true)
+                ->sortByName()
+                ->in($path);
+
+            foreach ($finder as $file) {
+                $filePath = $file->getPathname();
+                if (is_link($filePath)) {
+                    continue;
                 }
+
+                $size = $file->getSize();
+                if ($size < 1 || $size > self::MAX_SOURCE_FILE_BYTES) {
+                    continue;
+                }
+
+                if (count($selected) >= self::MAX_SOURCE_FILES
+                    || $totalBytes + $size > self::MAX_TOTAL_SOURCE_BYTES) {
+                    break 2;
+                }
+
+                $selected[] = $filePath;
+                $totalBytes += $size;
             }
         }
 
-        $files = array_values(array_unique($files));
-        sort($files);
+        sort($selected);
 
-        return $files;
+        return $selected;
     }
 
     private function relativePath(string $root, string $file): string

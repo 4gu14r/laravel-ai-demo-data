@@ -66,19 +66,20 @@ The default factory-first command:
 1. Discovers existing Eloquent models and their database tables.
 2. Inspects Laravel Factory definitions without creating records or expanding nested factories.
 3. Reads safe column metadata, model casts, backed Enums, and existing Eloquent relationships.
-4. Performs a narrow, read-only observer scan so models created as Eloquent lifecycle side effects are not selected for duplicate direct generation.
-5. Asks Gemini to infer the application context, select useful factory-backed models, recommend conservative record counts, and choose valid relationships.
-6. Validates the recommendations against the discovered models, fields, allowed values, and relationship allowlists, then writes config/demo-data-profile.php.
+4. Builds a bounded, read-only PHP source map across app/, routes/, bootstrap/, database/, tests/, and config/, and identifies observer-derived and aggregate-owned models.
+5. Collects sanitized, evidence-referenced source excerpts plus safe literal config arrays and selected project documentation.
+6. Asks Gemini to interpret business rules, model roles, conditional relationships, dependencies, and uncertainties; then select useful factory-backed models and conservative record counts.
+7. Validates every returned evidence reference, model, field, allowed value, and relationship before writing config/demo-data-profile.php.
 
 You do not need to list fields, choose their types, write field instructions, declare relationship hints, or create a custom Factory schema for ordinary model generation.
 
 ### What is sent to Gemini
 
-In the default mode, Gemini receives structural metadata: model/table names, safe column and Factory attribute metadata, casts, allowed Enum values, and discovered relationships. It does not receive Controller, FormRequest, or Service source code. Database records, Factory sample values, .env contents, credentials, and excluded personal/contact fields are not sent.
+The default mode sends model/schema/Factory/Enum/relationship metadata together with bounded, sanitized source evidence from relevant Laravel layers. The evidence is labeled with stable IDs, relative paths, source layers, and line ranges. The package also reads config PHP only when it is a static literal array; files that depend on env(), config(), closures, function calls, or computed values are skipped.
 
-The observer scanner reads application source locally only to identify registered Eloquent observers and their direct model-write effects. It does not instantiate application classes or execute their methods.
+Code scanning is static: consumer classes are not autoloaded, instantiated, or executed. Comments, free-form string literals, long numeric literals, sensitive config keys, .env contents, database records, Factory sample values, credentials, and excluded personal/contact fields are not sent. The scanner has fixed limits on file count, file size, total source bytes, excerpt count, and prompt characters. See [Project-wide source analysis](project-source-analysis.md) for exact boundaries.
 
-Advanced automatic domain-workflow analysis is optional and disabled by default. Set DEMO_DATA_DOMAIN_WORKFLOWS=true in the consuming application's .env only when you deliberately want the package to inspect and execute source-grounded application service/controller operations. That mode sends bounded, sanitized method excerpts to Gemini and may reject dynamic calls or unsupported input parameters. It is not needed for normal Factory-based generation.
+DEMO_DATA_DOMAIN_WORKFLOWS=true remains optional. It enables planning and invoking verified application operations after a separate safety review; it does not enable source scanning, because source scanning is already part of normal configuration.
 
 ### How workflow-aware selection works
 

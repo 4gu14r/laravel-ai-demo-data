@@ -75,7 +75,7 @@ The command infers:
 
 The package validates every recommendation against the actual model and relationship allowlists before writing the profile. It does not ask you to copy fields, declare field types, write per-field instructions, or configure ordinary relationships by hand.
 
-The analysis request contains structural metadata only. It never includes database records, Factory sample values, credentials, excluded personal/contact fields, API keys, or the application's .env contents. No application records are created or modified during analysis.
+The analysis request contains discovered structural metadata and bounded, sanitized source evidence from relevant Laravel layers. It never includes database records, Factory sample values, credentials, excluded personal/contact fields, API keys, or the application's .env contents. Source analysis is read-only; no application operations or records are created or modified during configuration. See [Project-wide source analysis](project-source-analysis.md).
 
 Models without a usable Factory are reported but not enabled. The package does not invent or execute application code to make them appear supported.
 
@@ -161,6 +161,7 @@ Check the API key, selected model, and current model quota in Google AI Studio. 
 - [Installation and configuration](installation.md)
 - [Gemini generation and response cache](providers.md)
 - [Factory-driven profiles and relationships](profiles.md)
+- [Project-wide source analysis](project-source-analysis.md)
 - [Run history, safety, and cleanup](safety-and-cleanup.md)
 - [Application domain workflows and aggregate generation](domain-workflows.md)
 - [Laravel database seeding integration](laravel-seeding.md)

@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use JsonException;
@@ -205,6 +206,9 @@ class DemoDataPersister
                                 continue;
                             }
 
+                            $conditionalRelationReferences = (array) ($payload['__demo_data_conditional_relations'] ?? []);
+                            unset($payload['__demo_data_conditional_relations'], $payload['__demo_data_conditional_context']);
+
                             $aggregateItems = [];
                             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $definition) {
                                 $aggregateItems[$relationshipName] = $payload[$relationshipName] ?? [];
@@ -217,6 +221,7 @@ class DemoDataPersister
                                 $settings['relationships'] ?? [],
                                 $created,
                                 $connectionName,
+                                $conditionalRelationReferences,
                             );
 
                             $attributes = $this->resolveHasManyParentAttributes(
@@ -338,6 +343,22 @@ class DemoDataPersister
             $items = $itemsByRelationship[$relationshipName] ?? [];
             if (! is_array($items)) {
                 throw new InvalidArgumentException("Aggregate payload '{$relationshipName}' must be an array.");
+            }
+
+            $conditionalRule = $definition['conditional_rule'] ?? null;
+            if (is_array($conditionalRule)) {
+                $parentClass = $parent::class;
+                $matches = $this->evaluatePersistedCondition($parent, (array) ($conditionalRule['condition'] ?? []));
+                if ($matches && $items === []) {
+                    throw new InvalidArgumentException(
+                        "The persisted parent {$parentClass} satisfies the discovered condition for {$relationshipName}, but no aggregate children were generated.",
+                    );
+                }
+                if (! $matches && $items !== []) {
+                    throw new InvalidArgumentException(
+                        "The persisted parent {$parentClass} does not satisfy the discovered condition for {$relationshipName}, but aggregate children were generated.",
+                    );
+                }
             }
 
             $relation = $parent->{$relationshipName}();
@@ -606,6 +627,7 @@ class DemoDataPersister
         array $hints,
         array $created,
         string $connectionName,
+        array $conditionalRelationReferences = [],
     ): array {
         $model = new $modelClass();
         $model->setConnection($connectionName);
@@ -626,12 +648,45 @@ class DemoDataPersister
             }
 
             $relatedClass = (string) ($hint['model'] ?? $relation->getRelated()::class);
-            $related = $this->chooseRelatedModel(
-                $relatedClass,
-                (string) ($hint['strategy'] ?? 'auto'),
-                $created,
-                $connectionName,
-            );
+            $conditionalReference = $conditionalRelationReferences[$name] ?? null;
+            if (is_array($conditionalReference)) {
+                if (($conditionalReference['related_model'] ?? null) !== $relatedClass
+                    || ! is_string($conditionalReference['field'] ?? null)
+                    || ! array_key_exists('value', $conditionalReference)) {
+                    throw new InvalidArgumentException("Conditional belongs-to reference for {$modelClass}::{$name} does not match its discovered relationship.");
+                }
+
+                $referenceCondition = (array) ($conditionalReference['condition'] ?? []);
+                $referenceValue = $conditionalReference['value'];
+                $candidates = array_values(array_filter(
+                    $created[$relatedClass] ?? [],
+                    fn (Model $candidate): bool => $this->normalizeConditionValue(
+                        $candidate->getAttribute($conditionalReference['field']),
+                        (string) ($referenceCondition['normalizer'] ?? 'none'),
+                    ) === $this->normalizeConditionValue(
+                        $referenceValue,
+                        (string) ($referenceCondition['normalizer'] ?? 'none'),
+                    ),
+                ));
+
+                if (count($candidates) !== 1) {
+                    throw new InvalidArgumentException(
+                        "The conditional catalog value for {$modelClass}::{$name} resolved to ".count($candidates)." generated {$relatedClass} records; exactly one is required.",
+                    );
+                }
+
+                // The selected related row must equal the exact generated catalog
+                // value. It may intentionally be non-matching: the parent record's
+                // condition is enforced independently before aggregate persistence.
+                $related = $candidates[0];
+            } else {
+                $related = $this->chooseRelatedModel(
+                    $relatedClass,
+                    (string) ($hint['strategy'] ?? 'auto'),
+                    $created,
+                    $connectionName,
+                );
+            }
 
             if (! $related instanceof Model) {
                 if (($hint['required'] ?? true) === false) {
@@ -649,6 +704,86 @@ class DemoDataPersister
         }
 
         return $attributes;
+    }
+
+    /**
+     * Re-evaluate a verified scalar condition using the actual persisted parent
+     * or belongs-to catalog record. Query-builder reads avoid firing retrieved
+     * events during this safety check.
+     *
+     * @param array<string, mixed> $condition
+     */
+    private function evaluatePersistedCondition(Model $parent, array $condition): bool
+    {
+        $parentClass = $parent::class;
+        $field = $condition['field'] ?? null;
+        if (! is_string($field) || $field === '') {
+            throw new InvalidArgumentException('A persisted conditional aggregate has no valid condition field.');
+        }
+
+        $relationName = $condition['relation'] ?? null;
+        if ($relationName === null) {
+            $actualValue = $parent->getAttribute($field);
+        } else {
+            if (! is_string($relationName)) {
+                throw new InvalidArgumentException('A persisted conditional aggregate has an invalid belongs-to relation name.');
+            }
+
+            $relation = $parent->{$relationName}();
+            if (! $relation instanceof BelongsTo) {
+                throw new InvalidArgumentException("Conditional relation {$parentClass}::{$relationName} is no longer a belongs-to relation.");
+            }
+
+            $foreignValue = $parent->getAttribute($relation->getForeignKeyName());
+            if ($foreignValue === null) {
+                return false;
+            }
+
+            $relatedClass = $condition['related_model'] ?? null;
+            if (! is_string($relatedClass) || $relation->getRelated()::class !== $relatedClass) {
+                throw new InvalidArgumentException("Conditional relation {$parentClass}::{$relationName} no longer matches its discovered model.");
+            }
+
+            $actualValue = $parent->getConnection()
+                ->table($relation->getRelated()->getTable())
+                ->where($relation->getOwnerKeyName(), $foreignValue)
+                ->value($field);
+        }
+
+        return $this->conditionMatchesValue($actualValue, $condition);
+    }
+
+    private function conditionMatchesValue(mixed $actualValue, array $condition): bool
+    {
+        if (! is_scalar($actualValue)) {
+            return false;
+        }
+
+        $normalizer = (string) ($condition['normalizer'] ?? 'none');
+        $actual = $this->normalizeConditionValue($actualValue, $normalizer);
+        $values = array_values(array_filter((array) ($condition['values'] ?? []), 'is_scalar'));
+        $normalizedValues = array_map(
+            fn (mixed $value): string => $this->normalizeConditionValue($value, $normalizer),
+            $values,
+        );
+        $contains = in_array($actual, $normalizedValues, true);
+
+        return match ($condition['operator'] ?? 'in') {
+            'in', 'equals' => $contains,
+            'not_in', 'not_equals' => ! $contains,
+            default => false,
+        };
+    }
+
+    private function normalizeConditionValue(mixed $value, string $normalizer): string
+    {
+        $string = (string) $value;
+
+        return match ($normalizer) {
+            'lower-trim' => mb_strtolower(trim($string)),
+            'ascii-lower-trim' => mb_strtolower(Str::ascii(trim($string))),
+            default => $string,
+        };
     }
 
     /**

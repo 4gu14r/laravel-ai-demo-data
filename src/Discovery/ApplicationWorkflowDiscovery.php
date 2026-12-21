@@ -219,12 +219,11 @@ class ApplicationWorkflowDiscovery
             'aggregate_children' => $this->aggregateChildren($models),
         ];
 
-        // Full application call-graph analysis is reserved for the opt-in
-        // domain-workflow mode. Factory-first generation needs only observer
-        // and aggregate metadata to avoid duplicate derived records.
-        if ((bool) config('demo-data.generation.domain_workflows', false)) {
-            $result['code_graph'] = $this->codeAnalyzer->discover($root);
-        }
+        // A read-only source map is part of normal profile configuration.
+        // It informs Gemini about domain rules without executing Controllers,
+        // Services, Actions, Jobs, or other consumer application code.
+        // The opt-in domain-workflow flag controls execution planning only.
+        $result['code_graph'] = $this->codeAnalyzer->discover($root);
 
         return $result;
     }
