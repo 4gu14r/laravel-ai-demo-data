@@ -106,15 +106,6 @@ class ProjectContextDiscovery
             $scores[$path] = 1000 - ($index * 10);
         }
 
-        foreach (File::allFiles($root) as $file) {
-            $relative = ltrim(str_replace('\\', '/', substr($file->getPathname(), strlen($root))), '/');
-            if (str_contains($relative, '/') || strtolower(pathinfo($relative, PATHINFO_EXTENSION)) !== 'md') {
-                continue;
-            }
-
-            $scores[$relative] ??= 0;
-        }
-
         $docsRoot = $root.DIRECTORY_SEPARATOR.'docs';
         if (is_dir($docsRoot)) {
             foreach (File::allFiles($docsRoot) as $file) {
