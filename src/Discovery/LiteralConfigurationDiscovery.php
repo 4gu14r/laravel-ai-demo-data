@@ -25,7 +25,7 @@ class LiteralConfigurationDiscovery
     private const MAX_TOTAL_CHARS = 40000;
     private const MAX_DEPTH = 8;
     private const MAX_ITEMS = 500;
-    private const SENSITIVE_KEY_PATTERN = '/(?:password|secret|token|credential|private[_-]?key|api[_-]?key|authorization|webhook|dsn|connection|string|host|username|database)/i';
+    private const SENSITIVE_KEY_PATTERN = '/(?:password|secret|token|credential|private[_-]?key|api[_-]?key|access[_-]?key|authorization|webhook|dsn|connection|string|host|username|database)/i';
 
     /**
      * @return array{files: array<string, array<string, mixed>>, sources: array<int, string>, skipped: array<int, string>}
