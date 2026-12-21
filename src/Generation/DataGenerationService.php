@@ -79,8 +79,38 @@ class DataGenerationService
             $catalogReferenceFields[$relatedClass] = array_values(array_unique($fields));
         }
 
+        // A relationship with a discovered condition, or a child reference
+        // to the parent catalog itself, is generated in a second phase. This
+        // guarantees that Gemini sees every real catalog value and that the
+        // package can enforce the condition for each exact parent record.
+        $conditionalRules = (array) data_get($profile, 'workflow_analysis.conditional_relationships', []);
+        $requiredConditionValues = [];
+        foreach ($conditionalRules as $rule) {
+            if (! is_array($rule)) {
+                continue;
+            }
+
+            $condition = (array) ($rule['condition'] ?? []);
+            $conditionModel = is_string($condition['related_model'] ?? null)
+                ? $condition['related_model']
+                : ($rule['parent_model'] ?? null);
+            $field = $condition['field'] ?? null;
+            $parentCount = (int) data_get($profile, 'models.'.($rule['parent_model'] ?? '').'.count', 0);
+
+            if (! is_string($conditionModel) || ! is_string($field) || $field === '') {
+                continue;
+            }
+
+            $requiredConditionValues[$conditionModel][$field][] = [
+                'operator' => $condition['operator'] ?? 'in',
+                'values' => (array) ($condition['values'] ?? []),
+                'normalizer' => $condition['normalizer'] ?? 'none',
+                'require_non_matching' => $parentCount > 1,
+            ];
+        }
+
         $payloads = [];
-        $deferredSelfReferences = [];
+        $deferredAggregateRelationships = [];
 
         foreach ($order as $modelClass) {
             $modelOptions = $options;
@@ -89,27 +119,38 @@ class DataGenerationService
                 $modelOptions['unique_reference_fields'] = $catalogReferenceFields[$modelClass];
             }
 
+            if (isset($requiredConditionValues[$modelClass])) {
+                $modelOptions['required_condition_values'] = $requiredConditionValues[$modelClass];
+            }
+
             $aggregateReferences = [];
             $deferredRelationships = [];
 
             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $relationship) {
-                foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
-                    $relatedClass = $reference['related_model'];
+                $mustDefer = isset($relationship['conditional_rule']);
 
-                    if (! array_key_exists($relatedClass, $profile['models'] ?? [])) {
+                foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
+                    $relatedClass = $reference['related_model'] ?? null;
+
+                    if (! is_string($relatedClass)
+                        || ! array_key_exists($relatedClass, $profile['models'] ?? [])) {
                         throw new InvalidArgumentException(
-                            "Aggregate {$modelClass}::{$relationshipName} requires {$relatedClass}, but that model is not included in this generation profile. Generate the catalog model together with the aggregate.",
+                            "Aggregate {$modelClass}::{$relationshipName} requires a discovered related model. Check the profile relationships.",
                         );
                     }
 
-                    // A self-referencing catalog cannot be supplied until all
-                    // parent records have been generated. Generate its aggregate
-                    // children in a second pass using the completed catalog.
                     if ($relatedClass === $modelClass) {
-                        $deferredRelationships[$relationshipName] = true;
-                        continue;
+                        $mustDefer = true;
                     }
+                }
 
+                if ($mustDefer) {
+                    $deferredRelationships[$relationshipName] = true;
+                    continue;
+                }
+
+                foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
+                    $relatedClass = $reference['related_model'];
                     $relatedRecords = $payloads[$relatedClass] ?? [];
 
                     if ($relatedRecords === []) {
@@ -130,61 +171,76 @@ class DataGenerationService
 
             if ($deferredRelationships !== []) {
                 $modelOptions['excluded_aggregate_relationships'] = array_keys($deferredRelationships);
-                $deferredSelfReferences[$modelClass] = array_keys($deferredRelationships);
+                $deferredAggregateRelationships[$modelClass] = array_keys($deferredRelationships);
             }
 
             $payloads[$modelClass] = $this->generate($profile, $modelClass, $modelOptions);
         }
 
-        // Now that every model catalog exists, ask Gemini for aggregate child
-        // collections using exact, locally discovered references. This avoids
-        // guessing IDs or allowing a child to reference a not-yet-created model.
-        foreach ($deferredSelfReferences as $modelClass => $relationshipNames) {
+        // Choose exact generated belongs-to catalog records for each parent.
+        // The decision is deterministic and independent of business names:
+        // the first parent satisfies the condition; later parents use a
+        // non-matching record when the dataset contains multiple parents.
+        $payloads = $this->assignConditionalRelationshipCatalogs($profile, $payloads);
+
+        // Ask Gemini for every deferred aggregate only after the complete
+        // parent and related catalogs exist. Synthetic parent references keep
+        // this mapping independent of any particular model's natural-key name.
+        foreach ($deferredAggregateRelationships as $modelClass => $relationshipNames) {
             $parentRecords = $payloads[$modelClass] ?? [];
             if ($parentRecords === []) {
-                throw new InvalidArgumentException("Self-referencing aggregate {$modelClass} has no generated parent catalog.");
+                throw new InvalidArgumentException("Deferred aggregate {$modelClass} has no generated parent catalog.");
             }
 
             $aggregateReferences = [];
-            $referenceField = null;
-
             foreach ($relationshipNames as $relationshipName) {
                 $relationship = $aggregateDefinitions[$modelClass]['relationships'][$relationshipName] ?? [];
 
                 foreach (($relationship['references'] ?? []) as $childRelationship => $reference) {
-                    if (($reference['related_model'] ?? null) !== $modelClass) {
-                        continue;
+                    $relatedClass = $reference['related_model'] ?? null;
+                    if (! is_string($relatedClass)) {
+                        throw new InvalidArgumentException("Aggregate {$modelClass}::{$relationshipName} has an invalid related model reference.");
                     }
 
-                    $currentReferenceField = $reference['reference_field'] ?? null;
-                    if (! is_string($currentReferenceField)) {
-                        continue;
-                    }
+                    $relatedRecords = $relatedClass === $modelClass
+                        ? $parentRecords
+                        : ($payloads[$relatedClass] ?? []);
 
-                    if ($referenceField !== null && $referenceField !== $currentReferenceField) {
+                    if ($relatedRecords === []) {
                         throw new InvalidArgumentException(
-                            "Self-referencing aggregate {$modelClass} uses multiple natural-key fields. The package cannot map child collections unambiguously.",
+                            "Deferred aggregate {$modelClass}::{$relationshipName} requires generated {$relatedClass} catalog records.",
                         );
                     }
 
-                    $referenceField = $currentReferenceField;
                     $aggregateReferences[$relationshipName][$childRelationship] = [
-                        'records' => $parentRecords,
+                        'records' => $relatedRecords,
                     ];
                 }
             }
 
-            if (! is_string($referenceField)) {
-                throw new InvalidArgumentException("Self-referencing aggregate {$modelClass} has no safe generated catalog reference.");
-            }
+            $parentReferenceField = '__demo_data_parent_reference';
+            $parentReferences = array_map(
+                static fn (int $index): string => 'parent_'.$index,
+                array_keys($parentRecords),
+            );
 
-            $parentReferences = array_values(array_map(
-                static fn (array $record): string => trim((string) ($record[$referenceField] ?? '')),
-                $parentRecords,
-            ));
+            $aggregateOnlyParentRecords = [];
+            foreach ($parentRecords as $index => $record) {
+                $context = [];
+                foreach ($record as $field => $value) {
+                    if (! is_string($field)
+                        || str_starts_with($field, '__demo_data_')
+                        || preg_match('/(?:password|secret|token|credential|api[_-]?key|email|phone|address)/i', $field) === 1
+                        || ! is_scalar($value)) {
+                        continue;
+                    }
 
-            if (in_array('', $parentReferences, true) || count(array_unique($parentReferences)) !== count($parentReferences)) {
-                throw new InvalidArgumentException("Self-referencing aggregate {$modelClass} requires unique, non-empty '{$referenceField}' values.");
+                    $context[$field] = $value;
+                }
+
+                $context[$parentReferenceField] = $parentReferences[$index];
+                $context['_conditional_relationships'] = (array) ($record['__demo_data_conditional_context'] ?? []);
+                $aggregateOnlyParentRecords[] = $context;
             }
 
             $excluded = array_values(array_diff(
@@ -197,27 +253,19 @@ class DataGenerationService
                 'aggregate_only' => true,
                 'aggregate_references' => $aggregateReferences,
                 'excluded_aggregate_relationships' => $excluded,
-                'aggregate_only_parent_reference_field' => '__demo_data_parent_reference',
+                'aggregate_only_parent_reference_field' => $parentReferenceField,
                 'aggregate_only_parent_reference_values' => $parentReferences,
-                'aggregate_only_parent_reference_name' => $referenceField,
-                'aggregate_only_parent_records' => array_map(
-                    static fn (array $record): array => array_filter(
-                        $record,
-                        static fn (mixed $value, string|int $key): bool => is_scalar($value)
-                            && in_array((string) $key, [$referenceField, 'name', 'sale_price', 'price'], true),
-                        ARRAY_FILTER_USE_BOTH,
-                    ),
-                    $parentRecords,
-                ),
+                'aggregate_only_parent_reference_name' => 'the exact synthetic parent reference',
+                'aggregate_only_parent_records' => $aggregateOnlyParentRecords,
             ]);
 
             $parentIndexByReference = array_flip($parentReferences);
             $seenParents = [];
 
             foreach ($aggregateOnlyPayloads as $aggregateRecord) {
-                $parentReference = $aggregateRecord['__demo_data_parent_reference'] ?? null;
+                $parentReference = $aggregateRecord[$parentReferenceField] ?? null;
                 if (! is_string($parentReference) || ! array_key_exists($parentReference, $parentIndexByReference)) {
-                    throw new InvalidArgumentException("Gemini returned an unknown parent reference for self-referencing aggregate {$modelClass}.");
+                    throw new InvalidArgumentException("Gemini returned an unknown parent reference for deferred aggregate {$modelClass}.");
                 }
 
                 if (isset($seenParents[$parentReference])) {
@@ -226,25 +274,60 @@ class DataGenerationService
 
                 $seenParents[$parentReference] = true;
                 $parentIndex = $parentIndexByReference[$parentReference];
+                $parentPayload = $payloads[$modelClass][$parentIndex];
 
                 foreach ($relationshipNames as $relationshipName) {
-                    $payloads[$modelClass][$parentIndex][$relationshipName] = $aggregateRecord[$relationshipName] ?? [];
+                    $items = $aggregateRecord[$relationshipName] ?? [];
+                    if (! is_array($items)) {
+                        throw new InvalidArgumentException("Deferred aggregate {$modelClass}::{$relationshipName} must be an array.");
+                    }
+
+                    $conditionalRule = $aggregateDefinitions[$modelClass]['relationships'][$relationshipName]['conditional_rule'] ?? null;
+                    if (is_array($conditionalRule)) {
+                        $conditionContext = $parentPayload['__demo_data_conditional_context'][$relationshipName] ?? null;
+                        if (! is_array($conditionContext) || ! is_bool($conditionContext['matches'] ?? null)) {
+                            throw new InvalidArgumentException("The locally evaluated condition for {$modelClass}::{$relationshipName} is missing.");
+                        }
+
+                        if ($conditionContext['matches'] && $items === []) {
+                            throw new InvalidArgumentException(
+                                "Gemini omitted required children for {$modelClass}::{$relationshipName} even though its discovered condition matches.",
+                            );
+                        }
+
+                        if (! $conditionContext['matches'] && $items !== []) {
+                            throw new InvalidArgumentException(
+                                "Gemini generated children for {$modelClass}::{$relationshipName} even though its discovered condition does not match.",
+                            );
+                        }
+                    }
+
                     foreach (($aggregateDefinitions[$modelClass]['relationships'][$relationshipName]['references'] ?? []) as $childRelationship => $reference) {
                         if (($reference['related_model'] ?? null) !== $modelClass) {
                             continue;
                         }
 
                         $payloadField = $reference['payload_field'];
-                        foreach (($aggregateRecord[$relationshipName] ?? []) as $itemIndex => $item) {
+                        $referenceField = $reference['reference_field'];
+                        $parentIdentity = (string) ($parentPayload[$referenceField] ?? '');
+
+                        foreach ($items as $itemIndex => $item) {
                             $componentReference = $item[$payloadField] ?? null;
-                            if (is_string($componentReference) && $componentReference === $parentReference) {
+                            if (is_string($componentReference) && $componentReference === $parentIdentity) {
                                 throw new InvalidArgumentException(
-                                    "Aggregate {$relationshipName}[{$itemIndex}] for '{$parentReference}' cannot reference the parent record as its own component.",
+                                    "Aggregate {$relationshipName}[{$itemIndex}] for '{$parentIdentity}' cannot reference the parent record as its own component.",
                                 );
                             }
                         }
                     }
+
+                    $payloads[$modelClass][$parentIndex][$relationshipName] = $items;
                 }
+
+                unset(
+                    $payloads[$modelClass][$parentIndex][$parentReferenceField],
+                    $payloads[$modelClass][$parentIndex]['__demo_data_conditional_context'],
+                );
             }
 
             if (count($seenParents) !== count($parentRecords)) {
