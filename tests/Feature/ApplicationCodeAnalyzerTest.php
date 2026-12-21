@@ -214,6 +214,57 @@ PHP);
         }
     }
 
+    public function test_it_tracks_inherited_form_request_calls_on_application_subclasses(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-form-request-'.bin2hex(random_bytes(8));
+        $request = $root.'/app/Http/Requests/Product/StoreProductRequest.php';
+        $controller = $root.'/app/Http/Controllers/ProductController.php';
+
+        File::ensureDirectoryExists(dirname($request));
+        File::ensureDirectoryExists(dirname($controller));
+
+        File::put($request, <<<'PHP'
+<?php
+
+namespace App\Http\Requests\Product;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreProductRequest extends FormRequest
+{
+}
+PHP);
+
+        File::put($controller, <<<'PHP'
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\Product\StoreProductRequest;
+
+class ProductController
+{
+    public function store(StoreProductRequest $request): void
+    {
+        $request->validated();
+    }
+}
+PHP);
+
+        try {
+            $graph = app(ApplicationCodeAnalyzer::class)->discover($root);
+
+            $this->assertTrue($this->hasEdge(
+                $graph['edges'],
+                'App\\Http\\Controllers\\ProductController::store',
+                'App\\Http\\Requests\\Product\\StoreProductRequest::validated',
+                'method_call',
+            ));
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_it_reports_invalid_php_without_failing_the_complete_discovery(): void
     {
         $root = sys_get_temp_dir().'/demo-data-code-graph-invalid-'.bin2hex(random_bytes(8));
