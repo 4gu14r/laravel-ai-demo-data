@@ -20,6 +20,7 @@ use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryAllowedValuesInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelFieldEnumInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\LiteralConfigurationDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ProjectContextDiscovery;
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationExecutor;
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
