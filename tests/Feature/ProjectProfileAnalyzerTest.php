@@ -214,6 +214,25 @@ PHP);
             $evidence = app(ApplicationCodeEvidenceCollector::class)->collect($codeGraph);
             $evidenceId = $evidence['evidence'][0]['id'];
             $recommendation = $this->validRecommendation();
+            $recommendation['project_understanding'] = [
+                'summary' => 'A product catalog with source-grounded creation rules.',
+                'business_rules' => [[
+                    'category' => 'business_rule',
+                    'description' => 'Products are created through the discovered service before persistence.',
+                    'affected_models' => [ProjectProduct::class],
+                    'evidence_ids' => [$evidenceId],
+                    'confidence' => 'high',
+                ]],
+                'model_guidance' => [[
+                    'class' => ProjectProduct::class,
+                    'purpose' => 'Represents a sellable catalog item.',
+                    'generation_guidance' => 'Create plausible fictitious catalog items.',
+                    'constraints' => ['Keep names and prices coherent.'],
+                    'depends_on' => [ProjectCategory::class],
+                    'evidence_ids' => [$evidenceId],
+                ]],
+                'uncertainties' => [],
+            ];
             $recommendation['domain_understanding'] = [
                 'operations' => [[
                     'name' => 'Create product',
@@ -258,6 +277,9 @@ PHP);
             $this->assertSame('validated', $result['profile']['workflow_analysis']['scenario_plan']['status']);
             $this->assertSame('Create product', $result['profile']['workflow_analysis']['scenario_plan']['steps'][0]['operation']);
             $this->assertSame($evidenceId, $result['profile']['workflow_analysis']['source_evidence'][0]['id']);
+            $this->assertSame('A product catalog with source-grounded creation rules.', $result['profile']['workflow_analysis']['project_understanding']['summary']);
+            $this->assertSame($evidenceId, $result['profile']['workflow_analysis']['project_understanding']['business_rules'][0]['evidence_ids'][0]);
+            $this->assertSame('Create plausible fictitious catalog items.', $result['profile']['models'][ProjectProduct::class]['source_guidance']['generation_guidance']);
 
             Http::assertSent(function (Request $request): bool {
                 $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
@@ -350,7 +372,7 @@ PHP);
         }
     }
 
-    public function test_factory_first_configuration_skips_application_call_graph_analysis_by_default(): void
+    public function test_factory_first_configuration_analyzes_source_by_default_without_enabling_workflow_execution(): void
     {
         config()->set('demo-data.generation.domain_workflows', false);
         $this->fakeGemini($this->validRecommendation());
@@ -372,15 +394,19 @@ PHP);
         $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
 
         $this->assertSame([], $result['profile']['workflow_analysis']['domain_understanding'] ?? []);
-        $this->assertArrayNotHasKey('source_evidence', $result['profile']['workflow_analysis']);
-        $this->assertArrayNotHasKey('code_graph', $result['profile']['workflow_analysis']);
+        $this->assertArrayHasKey('source_evidence', $result['profile']['workflow_analysis']);
+        $this->assertArrayHasKey('code_graph', $result['profile']['workflow_analysis']);
+        $this->assertSame(50, $result['scanned_files']);
         $this->assertSame(0, $result['workflow_operation_count']);
         $this->assertSame(0, $result['workflow_step_count']);
+        $this->assertArrayHasKey('project_understanding', $result['profile']['workflow_analysis']);
         Http::assertSentCount(1);
         Http::assertSent(function (Request $request): bool {
             $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
 
-            return ! str_contains($prompt, '_application_code_evidence');
+            return str_contains($prompt, '_application_code_evidence')
+                && str_contains($prompt, 'Always interpret the supplied bounded source evidence')
+                && ! str_contains($prompt, 'source_root');
         });
     }
 
@@ -562,6 +588,12 @@ PHP);
     {
         return [
             'project_context' => 'A fictitious Brazilian retail catalog.',
+            'project_understanding' => [
+                'summary' => 'A fictitious retail application.',
+                'business_rules' => [],
+                'model_guidance' => [],
+                'uncertainties' => [],
+            ],
             'models' => [
                 [
                     'class' => ProjectCategory::class,
