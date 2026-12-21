@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\File;
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Stmt\ClassConst;
 use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
@@ -362,12 +364,6 @@ class ApplicationCodeAnalyzer
     }
 
     /**
-     * Infer simple local variables assigned directly from \`new Class\` or
-     * \`Class::factory/query/create/firstOrCreate\` expressions.
-     *
-     * @return array<string, array<int, string>>
-     */
-    /**
      * Extract short static arrays of business-like literal values from named
      * constants. This can expose domain values used by guards without sending
      * arbitrary application string literals to Gemini.
@@ -379,7 +375,7 @@ class ApplicationCodeAnalyzer
         $constants = [];
 
         foreach ($class->stmts ?? [] as $statement) {
-            if (! $statement instanceof Node\\Stmt\\ClassConst) {
+            if (! $statement instanceof ClassConst) {
                 continue;
             }
 
@@ -387,7 +383,7 @@ class ApplicationCodeAnalyzer
                 $name = $constant->name->toString();
                 if (preg_match(self::SAFE_LITERAL_CONSTANT_PATTERN, $name) !== 1
                     || preg_match(self::SENSITIVE_LITERAL_CONSTANT_PATTERN, $name) === 1
-                    || ! $constant->value instanceof Node\\Expr\\Array_) {
+                    || ! $constant->value instanceof Array_) {
                     continue;
                 }
 
