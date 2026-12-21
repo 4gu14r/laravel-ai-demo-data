@@ -65,6 +65,30 @@ class ProjectProfileAnalyzer
         ];
 
         $safeEnumTokens = [];
+        $safeLiteralConstants = [];
+        foreach ((array) data_get($workflow, 'code_graph.symbols', []) as $symbolClass => $symbolMetadata) {
+            if (! is_string($symbolClass) || ! is_array($symbolMetadata)) {
+                continue;
+            }
+
+            foreach ((array) ($symbolMetadata['literal_constants'] ?? []) as $constantName => $values) {
+                if (! is_string($constantName) || ! is_array($values)) {
+                    continue;
+                }
+
+                $safeLiteralConstants[$symbolClass][$constantName] = array_values(array_filter($values, 'is_string'));
+                foreach ($values as $value) {
+                    if (is_string($value)) {
+                        $safeEnumTokens[] = $value;
+                    }
+                }
+            }
+        }
+
+        if ($safeLiteralConstants !== []) {
+            $structure['_application_literal_constants'] = $safeLiteralConstants;
+        }
+
         foreach ((array) ($discovery['models'] ?? []) as $modelMetadata) {
             foreach ((array) ($modelMetadata['factory']['attributes'] ?? []) as $attribute) {
                 foreach ((array) ($attribute['allowed_values'] ?? []) as $allowedValue) {
