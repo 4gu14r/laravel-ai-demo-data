@@ -288,7 +288,11 @@ class ProjectProfileAnalyzer
             )
             : ['operations' => []];
 
-        $warnings = array_merge($recommendations['warnings'], $sourceEvidence['warnings']);
+        $warnings = array_merge(
+            $recommendations['warnings'],
+            $sourceEvidence['warnings'],
+            (array) ($projectUnderstanding['warnings'] ?? []),
+        );
 
         if ($sourceEvidence['included_methods'] === 0 && ! empty($workflow['code_graph'])) {
             $warnings[] = 'The source map found no safe method excerpts. Gemini used model/schema/Factory metadata, documentation, and any eligible static literal configuration discovered.';
@@ -832,6 +836,26 @@ class ProjectProfileAnalyzer
         array $discovery,
         array $conditionalCatalog,
     ): array {
+        if ($raw === null) {
+            return [
+                'summary' => 'Gemini did not return an evidence-backed project interpretation. Use discovered Laravel structure and validated metadata only.',
+                'business_rules' => [],
+                'model_guidance' => [],
+                'conditional_relationships' => [],
+                'uncertainties' => [[
+                    'description' => 'No structured evidence-backed project understanding was returned. Conditional rules remain inactive; generation must rely on discovered schema, factories, enums, and relationships.',
+                    'evidence_ids' => [],
+                ]],
+                'warnings' => ['Gemini did not return the optional project-understanding structure. The profile used the safe structural fallback; no conditional relationships were activated.'],
+                'coverage' => [
+                    'scanned_methods' => (int) ($sourceEvidence['scanned_methods'] ?? 0),
+                    'included_methods' => (int) ($sourceEvidence['included_methods'] ?? 0),
+                    'truncated' => (bool) ($sourceEvidence['truncated'] ?? false),
+                    'warnings' => array_slice((array) ($sourceEvidence['warnings'] ?? []), 0, 50),
+                ],
+            ];
+        }
+
         if (! is_array($raw)
             || ! is_string($raw['summary'] ?? null)
             || ! is_array($raw['business_rules'] ?? null)
