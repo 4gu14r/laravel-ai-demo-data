@@ -27,7 +27,15 @@ cd laravel-ai-demo-data
 composer install
 ~~~
 
-This repository is a Composer library, so its root `composer.lock` is intentionally ignored. Composer resolves development dependencies from `composer.json` when you install them locally.
+This repository is a Composer library, so its root `composer.lock` is intentionally ignored. A fresh clone resolves development dependencies from `composer.json` when you run `composer install`.
+
+When dependencies change in `composer.json`, an existing local clone can still have an older ignored `composer.lock`. If Composer warns that a required package is missing from the lock file or that the lock is out of date, refresh the local resolution with:
+
+~~~bash
+composer update --with-all-dependencies
+~~~
+
+This generates or refreshes your local ignored lock file and installs the current dependencies. You do not need to commit `composer.lock` for this library.
 
 The repository enforces LF line endings for text files through `.gitattributes`. Keep the existing `.editorconfig` enabled in your editor so newly created files follow the same convention.
 

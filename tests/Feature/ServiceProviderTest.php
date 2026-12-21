@@ -12,7 +12,12 @@ class ServiceProviderTest extends TestCase
 {
     public function test_package_configuration_is_merged(): void
     {
-        $this->assertNull(config('demo-data.provider'));
+        // The package does not choose a provider by default. Inspect its
+        // own defaults rather than the fully merged application config,
+        // which may legitimately contain a consumer-defined provider value.
+        $packageConfig = require dirname(__DIR__, 2).'/config/demo-data.php';
+
+        $this->assertArrayNotHasKey('provider', $packageConfig);
         $this->assertSame('gemini-3.8-flash', config('demo-data.gemini.model'));
         $this->assertSame(['local', 'testing'], config('demo-data.safety.allowed_environments'));
         $this->assertFalse(config('demo-data.seeding.enabled'));
