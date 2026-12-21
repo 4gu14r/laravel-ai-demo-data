@@ -211,7 +211,6 @@ class GeminiProviderTest extends TestCase
         Http::assertSentCount(2);
     }
 
-
     public function test_it_parses_http_date_retry_after_headers(): void
     {
         config()->set('demo-data.generation.max_retries', 1);
