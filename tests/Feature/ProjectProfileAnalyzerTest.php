@@ -437,6 +437,33 @@ PHP);
         }
     }
 
+    public function test_it_splits_model_recommendations_into_configurable_batches(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+        config()->set('demo-data.analysis.model_batch_size', 1);
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($this->discover());
+        $metrics = $result['analysis_metrics'];
+
+        $this->assertSame(4, $metrics['request_count']);
+        $this->assertSame(2, $metrics['model_batches']);
+        $this->assertSame(1, $metrics['relationship_batches']);
+        $this->assertSame(2, $metrics['models']);
+        $this->assertGreaterThan(0, $metrics['largest_prompt_characters']);
+        $this->assertTrue($result['profile']['models'][ProjectCategory::class]['enabled']);
+        $this->assertTrue($result['profile']['models'][ProjectProduct::class]['enabled']);
+
+        Http::assertSent(function (Request $request): bool {
+            $schema = (array) data_get($request->data(), 'generationConfig.responseSchema', []);
+            $properties = (array) ($schema['properties'] ?? []);
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return array_key_exists('models', $properties)
+                && str_contains($prompt, 'models_in_this_batch')
+                && ! str_contains($prompt, '_application_code_evidence');
+        });
+    }
+
     public function test_factory_first_configuration_analyzes_source_by_default_without_enabling_workflow_execution(): void
     {
         config()->set('demo-data.generation.domain_workflows', false);
@@ -840,4 +867,5 @@ PHP);
                 return Http::response($response($recommendation));
             },
         ]);
-    }}
+    }
+}
