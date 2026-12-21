@@ -32,8 +32,8 @@ class PackageConsumerIntegrationTest extends TestCase
             $count = preg_match('/Generate exactly (\\d+) realistic/', $prompt, $matches) === 1
                 ? (int) $matches[1]
                 : 1;
-            $isCategory = str_contains($prompt, Category::class);
-            $isProduct = str_contains($prompt, Product::class);
+            $isCategory = str_contains($prompt, 'model '.Category::class.'.');
+            $isProduct = str_contains($prompt, 'model '.Product::class.'.');
             $categoryNames = ['Alimentos', 'Bebidas', 'Produtos de Limpeza'];
             $productNames = ['Arroz Agulhinha 5kg', 'Refrigerante de Cola 2L', 'Detergente Neutro 500ml'];
             $records = [];
@@ -125,6 +125,19 @@ class PackageConsumerIntegrationTest extends TestCase
         $profile = [
             'name' => 'consumer-catalog',
             'context' => 'A small fictitious retail catalog for a consumer application integration test.',
+            'workflow_analysis' => [
+                'project_understanding' => [
+                    'domain_identity' => [
+                        'industry' => 'Grocery retail',
+                        'application_purpose' => 'Manage a small grocery product catalog.',
+                        'business_model' => 'Retail product sales.',
+                        'primary_entities' => ['Products', 'Categories'],
+                        'domain_vocabulary' => ['groceries', 'beverages', 'cleaning products'],
+                        'evidence_ids' => [],
+                        'confidence' => 'high',
+                    ],
+                ],
+            ],
             'models' => [
                 Category::class => [
                     'count' => 3,
@@ -198,12 +211,13 @@ class PackageConsumerIntegrationTest extends TestCase
                 && str_contains($prompt, 'SEMANTIC RELATIONSHIP SELECTION')
                 && str_contains($prompt, '"name":"Alimentos"')
                 && str_contains($prompt, '"name":"Bebidas"')
-                && str_contains($prompt, '"name":"Produtos de Limpeza"');
+                && str_contains($prompt, '"name":"Produtos de Limpeza"')
+                && str_contains($prompt, 'Grocery retail');
         });
 
         $products = Product::query()->with('category')->orderBy('id')->get();
         $this->assertSame(
-            ['Alimentos', 'Bebidas', 'Produtos de Limpeza'],
+            ['Alimentos', 'Bebidas', 'Produtos de Limpeza', 'Alimentos', 'Bebidas'],
             $products->map(fn (Product $product): string => $product->category->name)->all(),
             'Each product must be linked to the exact semantically selected generated category, not a random category.',
         );
