@@ -24,7 +24,7 @@ class ApplicationOperationSafetyInspector
         'restore', 'restorequietly', 'push', 'pushquietly',
         'savequietly', 'updatequietly', 'incrementquietly', 'decrementquietly', 'touchquietly',
         'dispatch', 'dispatchsync', 'dispatchafterresponse', 'notify',
-        'charge', 'pay', 'refund', 'capture', 'authorize', 'void',
+        'charge', 'pay', 'refund', 'capture', 'void',
         'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen',
         'file_put_contents', 'unlink', 'rename', 'copy', 'move_uploaded_file',
         'putfile', 'putfileas', 'attach', 'sync', 'syncwithoutdetaching', 'detach',
@@ -37,6 +37,10 @@ class ApplicationOperationSafetyInspector
     private const FORBIDDEN_QUERY_BUILDER_METHODS = [
         'insert', 'insertgetid', 'insertorignore', 'insertusing',
         'update', 'updateorinsert', 'upsert', 'increment', 'decrement',
+    ];
+
+    private const SAFE_GATE_METHODS = [
+        'authorize', 'allows', 'denies', 'check', 'any', 'none', 'inspect',
     ];
 
     private const SAFE_FORM_REQUEST_METHODS = [
@@ -642,6 +646,14 @@ class ApplicationOperationSafetyInspector
 
         if ($this->isSafeFormRequestCall($class, $method)) {
             return true;
+        }
+
+        if (in_array($class, [
+            'Illuminate\\Support\\Facades\\Gate',
+            'Illuminate\\Contracts\\Auth\\Access\\Gate',
+            'Illuminate\\Auth\\Access\\Gate',
+        ], true)) {
+            return in_array($method, self::SAFE_GATE_METHODS, true);
         }
 
         if ($class === 'Illuminate\\Support\\Facades\\DB') {
