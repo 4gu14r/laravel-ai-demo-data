@@ -152,6 +152,55 @@ class ApplicationCodeEvidenceCollector
             }
         }
 
+        // Safe literal business constants are evidence too. They are extracted
+        // from parsed AST nodes, not scraped from arbitrary string literals.
+        // Their evidence IDs let Gemini cite the exact discovered allowed values.
+        foreach (($graph['symbols'] ?? []) as $class => $symbol) {
+            if (! is_string($class) || ! is_array($symbol)) {
+                continue;
+            }
+
+            $relativeFile = str_replace('\\', '/', (string) ($symbol['file'] ?? ''));
+            $absoluteFile = realpath($root.DIRECTORY_SEPARATOR.$relativeFile);
+            if ($absoluteFile === false
+                || ! str_starts_with($absoluteFile, $root.DIRECTORY_SEPARATOR)
+                || ! is_file($absoluteFile)) {
+                continue;
+            }
+
+            foreach ((array) ($symbol['literal_constants'] ?? []) as $constantName => $values) {
+                if (! is_string($constantName) || ! is_array($values) || $values === []) {
+                    continue;
+                }
+
+                $safeValues = array_values(array_filter($values, static fn (mixed $value): bool => is_string($value) && $value !== ''));
+                if ($safeValues === []) {
+                    continue;
+                }
+
+                $excerpt = 'Static literal constant '.$constantName.' = '
+                    .json_encode($safeValues, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $evidenceId = 'ev_'.substr(hash('sha256', $class.'::'.$constantName.'|'.$relativeFile), 0, 14);
+                $candidates[] = [
+                    'id' => $evidenceId,
+                    'symbol' => $class.'::'.$constantName,
+                    'class' => $class,
+                    'method' => '__constant__',
+                    'file' => $relativeFile,
+                    'source_layer' => $this->sourceLayer($relativeFile),
+                    'start_line' => (int) ($symbol['line'] ?? 1),
+                    'end_line' => (int) ($symbol['line'] ?? 1),
+                    'source_hash' => hash('sha256', $excerpt),
+                    'visibility' => 'constant',
+                    'parameters' => [],
+                    'return_type' => null,
+                    'calls' => [],
+                    'excerpt' => $excerpt,
+                    '_score' => 18,
+                ];
+            }
+        }
+
         // Route files and bootstrap registration are often procedural rather
         // than class methods. Include their bounded structure as file-level
         // evidence so HTTP entry points are not invisible to the analysis.
