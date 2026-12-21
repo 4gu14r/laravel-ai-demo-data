@@ -265,6 +265,39 @@ PHP);
         }
     }
 
+    public function test_it_exposes_only_safe_literal_business_constants_as_domain_tokens(): void
+    {
+        $root = sys_get_temp_dir().'/demo-data-safe-literal-constants-'.bin2hex(random_bytes(8));
+        $model = $root.'/app/Models/Order.php';
+        File::ensureDirectoryExists(dirname($model));
+
+        File::put($model, <<<'PHP'
+<?php
+
+namespace App\Models;
+
+class Order
+{
+    public const ORDER_STATUSES = ['draft', 'confirmed', 'cancelled'];
+    public const API_KEY_VALUES = ['must-not-be-exposed'];
+    public const PAYMENT_TYPES = ['card', 'bank_transfer'];
+    public const RANDOM_VALUES = ['not-included'];
+}
+PHP);
+
+        try {
+            $graph = app(ApplicationCodeAnalyzer::class)->discover($root);
+            $constants = $graph['symbols']['App\\Models\\Order']['literal_constants'];
+
+            $this->assertSame(['cancelled', 'confirmed', 'draft'], $constants['ORDER_STATUSES']);
+            $this->assertArrayNotHasKey('API_KEY_VALUES', $constants);
+            $this->assertArrayNotHasKey('PAYMENT_TYPES', $constants);
+            $this->assertArrayNotHasKey('RANDOM_VALUES', $constants);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_it_reports_invalid_php_without_failing_the_complete_discovery(): void
     {
         $root = sys_get_temp_dir().'/demo-data-code-graph-invalid-'.bin2hex(random_bytes(8));
