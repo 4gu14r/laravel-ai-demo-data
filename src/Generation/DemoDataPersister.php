@@ -401,7 +401,8 @@ class DemoDataPersister
                     $child = $relation->create($attributes);
 
                     if (! $child instanceof Model || $child::class !== $childClass) {
-                        throw new InvalidArgumentException("The Eloquent relationship {$parent::class}::{$relationshipName} did not create the expected aggregate child model.");
+                        $parentClass = $parent::class;
+                        throw new InvalidArgumentException("The Eloquent relationship {$parentClass}::{$relationshipName} did not create the expected aggregate child model.");
                     }
                 }
 
