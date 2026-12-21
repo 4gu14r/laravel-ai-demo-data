@@ -217,14 +217,14 @@ class AggregatePayloadGenerationTest extends TestCase
             if (isset($properties['__demo_data_parent_reference'])) {
                 $records = [
                     [
-                        '__demo_data_parent_reference' => 'parent_0',
+                        '__demo_data_parent_reference' => 'Assembly parent',
                         'components' => [[
                             'quantity' => 2,
                             'component_reference' => 'Regular item',
                         ]],
                     ],
                     [
-                        '__demo_data_parent_reference' => 'parent_1',
+                        '__demo_data_parent_reference' => 'Regular item',
                         'components' => [],
                     ],
                 ];
@@ -310,14 +310,14 @@ class AggregatePayloadGenerationTest extends TestCase
             if (isset($properties['__demo_data_parent_reference'])) {
                 $records = [
                     [
-                        '__demo_data_parent_reference' => 'parent_0',
+                        '__demo_data_parent_reference' => 'Assembly parent',
                         'components' => [[
                             'quantity' => 1,
                             'component_reference' => 'Regular item',
                         ]],
                     ],
                     [
-                        '__demo_data_parent_reference' => 'parent_1',
+                        '__demo_data_parent_reference' => 'Regular item',
                         'components' => [[
                             'quantity' => 1,
                             'component_reference' => 'Assembly parent',
