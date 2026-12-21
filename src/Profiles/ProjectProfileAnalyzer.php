@@ -151,7 +151,6 @@ class ProjectProfileAnalyzer
                 'excerpt' => 'Sanitized static literal configuration: '.$excerpt,
             ];
         }
-        $sourceEvidence['included_methods'] = count($sourceEvidence['evidence']);
         $structure['_application_code_evidence'] = [
             'scanned_methods' => $sourceEvidence['scanned_methods'],
             'included_methods' => $sourceEvidence['included_methods'],
@@ -236,7 +235,7 @@ class ProjectProfileAnalyzer
         $warnings = array_merge($recommendations['warnings'], $sourceEvidence['warnings']);
 
         if ($sourceEvidence['included_methods'] === 0 && ! empty($workflow['code_graph'])) {
-            $warnings[] = 'The source map found no safe method excerpts. Gemini used model, schema, Factory, relationship, and documentation metadata only.';
+            $warnings[] = 'The source map found no safe method excerpts. Gemini used model/schema/Factory metadata, documentation, and any eligible static literal configuration discovered.';
         }
         if (($sourceEvidence['truncated'] ?? false) === true) {
             $warnings[] = 'Source evidence reached the configured analysis budget. The highest-priority methods were included; review the source analysis coverage before generation.';
@@ -927,6 +926,7 @@ class ProjectProfileAnalyzer
         );
 
         $conditionalRules = [];
+        $conditionalRuleUncertainties = [];
         $seenConditionalRelationships = [];
         if (count($raw['conditional_relationships']) > 30) {
             throw new InvalidArgumentException('Gemini returned too many conditional aggregate rules. No profile was written.');
@@ -1046,7 +1046,8 @@ class ProjectProfileAnalyzer
                 $relationAccess = $conditionRelationName === null
                     || $conditionRelationName === ''
                     || str_contains($excerpt, '->'.$conditionRelationName)
-                    || str_contains($excerpt, $conditionRelationName.'()');
+                    || str_contains($excerpt, $conditionRelationName.'()')
+                    || str_contains($excerpt, '$'.$conditionRelationName);
 
                 if ($fieldAccess && $relationAccess) {
                     $hasConditionFieldEvidence = true;
@@ -1062,7 +1063,10 @@ class ProjectProfileAnalyzer
             if (! $hasGuardedAggregateWriter
                 || ! $hasConditionFieldEvidence
                 || in_array(false, $valuesHaveCitedEvidence, true)) {
-                $warnings[] = "Conditional aggregate {$aggregateKey} was not activated: cited source evidence must show a guarded create on '{$relationName}', access to '{$rule['condition_field']}', and every allowed condition value.";
+                $conditionalRuleUncertainties[] = [
+                    'description' => "Conditional aggregate {$aggregateKey} was not activated because the cited source does not prove the guarded relationship write, related field access, and all exact condition values.",
+                    'evidence_ids' => $evidence,
+                ];
                 continue;
             }
 
@@ -1075,6 +1079,10 @@ class ProjectProfileAnalyzer
             // A medium/low-confidence interpretation remains advisory and is
             // not activated as persistence behavior.
             if ($rule['confidence'] !== 'high') {
+                $conditionalRuleUncertainties[] = [
+                    'description' => "Conditional aggregate {$aggregateKey} was not activated because Gemini confidence was {$rule['confidence']}, not high.",
+                    'evidence_ids' => $evidence,
+                ];
                 continue;
             }
 
@@ -1112,6 +1120,10 @@ class ProjectProfileAnalyzer
                 'description' => trim($item['description']),
                 'evidence_ids' => $validateEvidence($item['evidence_ids'] ?? null, "uncertainty {$index}", false),
             ];
+        }
+
+        foreach ($conditionalRuleUncertainties as $conditionalUncertainty) {
+            $uncertainties[] = $conditionalUncertainty;
         }
 
         return [
