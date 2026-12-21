@@ -47,6 +47,8 @@ class ApplicationCodeAnalyzer
     private const MAX_SOURCE_FILES = 2500;
     private const MAX_SOURCE_FILE_BYTES = 524288;
     private const MAX_TOTAL_SOURCE_BYTES = 31457280;
+    private const SAFE_LITERAL_CONSTANT_PATTERN = '/(?:_CATEGORIES|_CATEGORY_NAMES|_STATUSES|_STATUS|_TYPES|_TYPE|_ROLES|_ROLE|_KINDS|_KIND|_MODES|_MODE|_VALUES|_DIRECTIONS|_STATES|_CONVERSIONS)$/i';
+    private const SENSITIVE_LITERAL_CONSTANT_PATTERN = '/(?:PASSWORD|SECRET|TOKEN|CREDENTIAL|API|PRIVATE|EMAIL|PHONE|ADDRESS|CUSTOMER|USER|PERSON|WEBHOOK|KEY)/i';
 
     public function discover(?string $applicationRoot = null): array
     {
@@ -338,6 +340,7 @@ class ApplicationCodeAnalyzer
         ksort($methods);
         $dependencyList = array_keys($dependencies);
         sort($dependencyList);
+        $literalConstants = $this->safeLiteralConstants($class);
 
         return [
             'kind' => match (true) {
@@ -353,6 +356,7 @@ class ApplicationCodeAnalyzer
             'implements' => $implements,
             'traits' => array_values(array_unique($traits)),
             'dependencies' => $dependencyList,
+            'literal_constants' => $literalConstants,
             'methods' => $methods,
         ];
     }
@@ -363,6 +367,60 @@ class ApplicationCodeAnalyzer
      *
      * @return array<string, array<int, string>>
      */
+    /**
+     * Extract short static arrays of business-like literal values from named
+     * constants. This can expose domain values used by guards without sending
+     * arbitrary application string literals to Gemini.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private function safeLiteralConstants(ClassLike $class): array
+    {
+        $constants = [];
+
+        foreach ($class->stmts ?? [] as $statement) {
+            if (! $statement instanceof Node\\Stmt\\ClassConst) {
+                continue;
+            }
+
+            foreach ($statement->consts as $constant) {
+                $name = $constant->name->toString();
+                if (preg_match(self::SAFE_LITERAL_CONSTANT_PATTERN, $name) !== 1
+                    || preg_match(self::SENSITIVE_LITERAL_CONSTANT_PATTERN, $name) === 1
+                    || ! $constant->value instanceof Node\\Expr\\Array_) {
+                    continue;
+                }
+
+                $values = [];
+                $valid = true;
+                foreach ($constant->value->items as $item) {
+                    if ($item === null || ! $item->value instanceof String_) {
+                        $valid = false;
+                        break;
+                    }
+
+                    $value = trim($item->value->value);
+                    if ($value === ''
+                        || mb_strlen($value) > 80
+                        || preg_match('/(?:https?:\\/\\/|mailto:|@|-----BEGIN|^[0-9]{7,}$|[A-Za-z0-9+\\/]{48,})/i', $value) === 1) {
+                        $valid = false;
+                        break;
+                    }
+
+                    $values[] = $value;
+                }
+
+                if ($valid && $values !== [] && count($values) <= 50) {
+                    $constants[$name] = array_values(array_unique($values));
+                }
+            }
+        }
+
+        ksort($constants);
+
+        return $constants;
+    }
+
     private function assignedVariableTypes(ClassMethod $method): array
     {
         if ($method->stmts === null) {
