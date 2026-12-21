@@ -25,6 +25,7 @@ GEMINI_API_KEY=secret-from-code-block
 ~~~
 
 API_KEY=secret-inline-assignment
+BOT_TOKEN=secret-from-token
 MARKDOWN);
 
         File::put($root.'/docs/BUSINESS_RULES.md', <<<'MARKDOWN'
@@ -32,6 +33,7 @@ MARKDOWN);
 
 A purchase increases product stock. A sale decreases product stock. Returns add accepted goods back into inventory.
 MARKDOWN);
+        File::put($root.'/docs/ARCHITECTURE.md', "# Application architecture\nThe Laravel backend manages the distributor's inventory and sales workflows.\n");
 
         File::put($root.'/.env', "GEMINI_API_KEY=secret-from-env\n");
         File::put($root.'/composer.json', json_encode([
@@ -49,13 +51,14 @@ MARKDOWN);
             $this->assertSame('Example Distribution', $result['application_name']);
             $this->assertSame('example/distribution-app', $result['composer']['name']);
             $this->assertSame(
-                ['README.md', 'docs/BUSINESS_RULES.md'],
+                ['README.md', 'docs/BUSINESS_RULES.md', 'docs/ARCHITECTURE.md'],
                 $result['sources'],
             );
             $this->assertStringContainsString('fictional beverage distributor', $combined);
             $this->assertStringContainsString('A purchase increases product stock', $combined);
             $this->assertStringNotContainsString('secret-from-code-block', $combined);
             $this->assertStringNotContainsString('secret-inline-assignment', $combined);
+            $this->assertStringNotContainsString('secret-from-token', $combined);
             $this->assertStringNotContainsString('secret-from-env', $combined);
         } finally {
             File::deleteDirectory($root);
