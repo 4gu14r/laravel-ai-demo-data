@@ -17,6 +17,7 @@ use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLineDirectio
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderType;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateOrderLine;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProduct;
+use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateProductComponent;
 use Aguiar\LaravelAiDemoData\Tests\Fixtures\Aggregate\AggregateStock;
 use Aguiar\LaravelAiDemoData\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
@@ -53,6 +54,14 @@ class AggregatePayloadGenerationTest extends TestCase
             $table->id();
             $table->string('name')->unique();
             $table->decimal('sale_price', 10, 2);
+        });
+
+        $schema->create('aggregate_product_components', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('product_id')->constrained('aggregate_products');
+            $table->foreignId('component_id')->constrained('aggregate_products');
+            $table->unsignedInteger('quantity')->default(1);
+            $table->unique(['product_id', 'component_id']);
         });
 
         $schema->create('aggregate_orders', function (Blueprint $table): void {
