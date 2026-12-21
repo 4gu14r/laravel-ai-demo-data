@@ -53,6 +53,9 @@ return [
     ],
 
     'analysis' => [
+        // Configuration analysis uses smaller, independently retried requests.
+        'model_batch_size' => (int) env('DEMO_DATA_ANALYSIS_MODEL_BATCH_SIZE', 4),
+        'max_retries' => (int) env('DEMO_DATA_ANALYSIS_MAX_RETRIES', 1),
         'max_evidence_methods' => (int) env('DEMO_DATA_MAX_EVIDENCE_METHODS', 32),
         'max_method_chars' => (int) env('DEMO_DATA_MAX_METHOD_CHARS', 2400),
         'max_total_chars' => (int) env('DEMO_DATA_MAX_TOTAL_EVIDENCE_CHARS', 36000),
