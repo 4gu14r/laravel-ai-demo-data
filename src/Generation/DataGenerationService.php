@@ -75,6 +75,28 @@ class DataGenerationService
             }
         }
 
+        $conditionalRules = (array) data_get($profile, 'workflow_analysis.conditional_relationships', []);
+        foreach ($conditionalRules as $rule) {
+            if (! is_array($rule)) {
+                continue;
+            }
+
+            $condition = (array) ($rule['condition'] ?? []);
+            $relatedClass = $condition['related_model'] ?? null;
+            $relationName = $condition['relation'] ?? null;
+            $field = $condition['field'] ?? null;
+
+            if (is_string($relatedClass)
+                && is_string($relationName)
+                && $relationName !== ''
+                && is_string($field)
+                && $field !== '') {
+                // Conditional belongs-to resolution must select one exact
+                // generated catalog row, not an arbitrary duplicate value.
+                $catalogReferenceFields[$relatedClass][] = $field;
+            }
+        }
+
         foreach ($catalogReferenceFields as $relatedClass => $fields) {
             $catalogReferenceFields[$relatedClass] = array_values(array_unique($fields));
         }
@@ -83,7 +105,6 @@ class DataGenerationService
         // to the parent catalog itself, is generated in a second phase. This
         // guarantees that Gemini sees every real catalog value and that the
         // package can enforce the condition for each exact parent record.
-        $conditionalRules = (array) data_get($profile, 'workflow_analysis.conditional_relationships', []);
         $requiredConditionValues = [];
         foreach ($conditionalRules as $rule) {
             if (! is_array($rule)) {
