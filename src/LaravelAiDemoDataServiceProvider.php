@@ -58,6 +58,7 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(ApplicationCodeAnalyzer::class);
         $this->app->singleton(ApplicationCodeEvidenceCollector::class);
         $this->app->singleton(ApplicationWorkflowDiscovery::class);
+        $this->app->singleton(LiteralConfigurationDiscovery::class);
         $this->app->singleton(ProfileManager::class);
         $this->app->singleton(DomainScenarioPlanner::class);
         $this->app->singleton(ProjectProfileAnalyzer::class);
