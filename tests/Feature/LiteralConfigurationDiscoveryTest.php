@@ -25,6 +25,7 @@ return [
         'six_pack' => 6,
     ],
     'api_key' => 'must-not-be-included',
+    'access_key' => 'also-must-not-be-included',
     'nested' => [
         'password' => 'also-secret',
         'business_rule' => 'A case contains twelve units.',
@@ -41,6 +42,7 @@ PHP);
             $this->assertSame('A case contains twelve units.', $result['files']['config/catalog.php']['nested']['business_rule']);
             $encoded = json_encode($result, JSON_THROW_ON_ERROR);
             $this->assertStringNotContainsString('must-not-be-included', $encoded);
+            $this->assertStringNotContainsString('also-must-not-be-included', $encoded);
             $this->assertStringNotContainsString('also-secret', $encoded);
 
             File::put($root.'/config/services.php', "<?php return ['payment_gateway' => 'private endpoint'];");
