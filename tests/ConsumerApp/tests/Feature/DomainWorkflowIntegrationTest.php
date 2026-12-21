@@ -33,6 +33,7 @@ class DomainWorkflowIntegrationTest extends TestCase
     {
         parent::setUp();
 
+        config()->set('demo-data.generation.domain_workflows', true);
         config()->set('demo-data.gemini.api_key', 'consumer-test-key');
         config()->set('demo-data.gemini.model', 'gemini-consumer-test');
         config()->set('demo-data.generation.cache', false);
