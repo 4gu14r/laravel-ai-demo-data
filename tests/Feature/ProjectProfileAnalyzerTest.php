@@ -832,10 +832,11 @@ PHP);
 
                 if (array_key_exists('models', $properties)) {
                     $allowed = (array) data_get($schema, 'properties.models.items.properties.class.enum', []);
-                    $hasUnknown = collect($recommendation['models'] ?? [])
-                        ->contains(static fn (array $model): bool => ! in_array($model['class'] ?? null, $allowed, true));
-                    $models = $hasUnknown
-                        ? (array) ($recommendation['models'] ?? [])
+                    $knownClasses = [ProjectCategory::class, ProjectProduct::class];
+                    $unknownModel = collect($recommendation['models'] ?? [])
+                        ->first(static fn (array $model): bool => ! in_array($model['class'] ?? null, $knownClasses, true));
+                    $models = is_array($unknownModel)
+                        ? [$unknownModel]
                         : array_values(array_filter(
                             (array) ($recommendation['models'] ?? []),
                             static fn (array $model): bool => in_array($model['class'] ?? null, $allowed, true),
