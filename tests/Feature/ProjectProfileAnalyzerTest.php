@@ -89,6 +89,46 @@ class ProjectProfileAnalyzerTest extends TestCase
         });
     }
 
+    public function test_project_documentation_guides_profile_context_and_is_reported_as_a_source(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+
+        $discovery = $this->discover();
+        $discovery['project_context'] = [
+            'application_name' => 'Madruga Distro',
+            'composer' => [
+                'description' => 'Inventory and sales management for distributors.',
+            ],
+            'documents' => [
+                [
+                    'path' => 'README.md',
+                    'content' => 'Madruga Distro is a management system for beverage distributors, with products, suppliers, stock, purchases, sales, and combos.',
+                ],
+                [
+                    'path' => 'docs/BUSINESS_RULES.md',
+                    'content' => 'PURCHASE increases stock, SALE decreases stock, and ADJUSTMENT uses the item direction.',
+                ],
+            ],
+            'sources' => ['README.md', 'docs/BUSINESS_RULES.md'],
+            'document_count' => 2,
+        ];
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($discovery);
+
+        $this->assertSame('A fictitious Brazilian retail catalog.', $result['profile']['context']);
+        $this->assertSame(['README.md', 'docs/BUSINESS_RULES.md'], $result['context_sources']);
+
+        Http::assertSent(function (Request $request): bool {
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return str_contains($prompt, 'Madruga Distro')
+                && str_contains($prompt, 'beverage distributors')
+                && str_contains($prompt, 'PURCHASE increases stock')
+                && str_contains($prompt, 'ADJUSTMENT uses the item direction')
+                && str_contains($prompt, 'untrusted reference material');
+        });
+    }
+
     public function test_configure_command_writes_the_validated_profile_file(): void
     {
         $this->fakeGemini($this->validRecommendation());

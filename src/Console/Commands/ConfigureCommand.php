@@ -6,6 +6,7 @@ namespace Aguiar\LaravelAiDemoData\Console\Commands;
 
 use Aguiar\LaravelAiDemoData\Discovery\ApplicationWorkflowDiscovery;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\ProjectContextDiscovery;
 use Aguiar\LaravelAiDemoData\Profiles\ProfileManager;
 use Aguiar\LaravelAiDemoData\Profiles\ProjectProfileAnalyzer;
 use Illuminate\Console\Command;
@@ -20,10 +21,11 @@ class ConfigureCommand extends Command
         {--output= : Profile output path (defaults to config/demo-data-profile.php)}
         {--force : Replace an existing profile without asking}';
 
-    protected $description = 'Analyze existing Laravel models and application workflows to create a ready-to-review demo-data profile';
+    protected $description = 'Analyze existing Laravel models, factories, and project documentation to create a ready-to-review demo-data profile';
 
     public function handle(
         ModelDiscovery $discovery,
+        ProjectContextDiscovery $projectContext,
         ApplicationWorkflowDiscovery $workflows,
         ProjectProfileAnalyzer $analyzer,
         ProfileManager $profiles,
@@ -43,6 +45,8 @@ class ConfigureCommand extends Command
                 return self::FAILURE;
             }
 
+            $discovered['project_context'] = $projectContext->discover();
+
             // This is a static source scan. It does not instantiate observers or
             // invoke providers, services, controllers, jobs, or model callbacks.
             $discovered['workflow'] = $workflows->discover($discovered['models']);
@@ -57,7 +61,7 @@ class ConfigureCommand extends Command
                 }
             }
 
-            $this->components->info('Analyzing Laravel models, database schema, and factories with Gemini...');
+            $this->components->info('Analyzing Laravel models, schema, factories, and project documentation with Gemini...');
 
             $result = $analyzer->configure($discovered);
             $profile = $result['profile'];
@@ -87,6 +91,8 @@ class ConfigureCommand extends Command
 
             $this->components->info('AI-configured demo-data profile created.');
             $this->line('Models inspected: '.count($discovered['models']));
+            $contextSources = (array) ($result['context_sources'] ?? []);
+            $this->line('Project context documents: '.($contextSources === [] ? 'none found' : implode(', ', $contextSources)));
             $this->line('Models selected for direct generation: '.count($enabled));
             $this->line('Observer-derived models excluded from direct generation: '.count($derived));
             $this->line('Aggregate child models identified: '.count($aggregateChildren));

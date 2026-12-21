@@ -29,6 +29,13 @@ return [
         'aggregate_price_sanity_ratio' => (float) env('DEMO_DATA_AGGREGATE_PRICE_SANITY_RATIO', 10),
     ],
 
+    'context' => [
+        // Only bounded, selected Markdown documentation is used for domain context.
+        'max_documents' => (int) env('DEMO_DATA_CONTEXT_MAX_DOCUMENTS', 8),
+        'max_file_chars' => (int) env('DEMO_DATA_CONTEXT_MAX_FILE_CHARS', 10000),
+        'max_total_chars' => (int) env('DEMO_DATA_CONTEXT_MAX_TOTAL_CHARS', 24000),
+    ],
+
     'seeding' => [
         'enabled' => (bool) env('DEMO_DATA_SEEDING_ENABLED', false),
     ],

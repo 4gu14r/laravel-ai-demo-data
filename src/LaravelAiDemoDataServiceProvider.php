@@ -20,6 +20,7 @@ use Aguiar\LaravelAiDemoData\Discovery\FactoryDefinitionInspector;
 use Aguiar\LaravelAiDemoData\Discovery\FactoryAllowedValuesInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelFieldEnumInspector;
 use Aguiar\LaravelAiDemoData\Discovery\ModelDiscovery;
+use Aguiar\LaravelAiDemoData\Discovery\ProjectContextDiscovery;
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationExecutor;
 use Aguiar\LaravelAiDemoData\Generation\ApplicationOperationSafetyInspector;
 use Aguiar\LaravelAiDemoData\Generation\DataGenerationService;
@@ -53,6 +54,7 @@ class LaravelAiDemoDataServiceProvider extends ServiceProvider
         $this->app->singleton(ModelFieldEnumInspector::class);
         $this->app->singleton(FactoryDefinitionInspector::class);
         $this->app->singleton(ModelDiscovery::class);
+        $this->app->singleton(ProjectContextDiscovery::class);
         $this->app->singleton(ApplicationCodeAnalyzer::class);
         $this->app->singleton(ApplicationCodeEvidenceCollector::class);
         $this->app->singleton(ApplicationWorkflowDiscovery::class);
