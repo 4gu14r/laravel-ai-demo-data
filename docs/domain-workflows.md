@@ -1,6 +1,6 @@
 # Application domain workflows and aggregate generation
 
-The default generation path is factory-first: the package reads the application's Models, database schema, Enums, Factory definitions, and Eloquent relationships, asks Gemini for compatible fictitious values, and persists them through Laravel's normal Factory lifecycle. Controllers, FormRequests, and Services are not analyzed or invoked in this mode.
+The default generation path is factory-first: the package reads the application's Models, database schema, Enums, Factory definitions, and Eloquent relationships, and also performs bounded, read-only source analysis across relevant Laravel layers so Gemini can understand business rules. It persists through Laravel's normal Factory lifecycle. Controllers, FormRequests, Services, and other consumer operations are never invoked in this mode.
 
 Advanced automatic domain-workflow analysis is optional and disabled by default. To enable it deliberately, set this value in the consuming application's .env:
 
@@ -8,17 +8,17 @@ Advanced automatic domain-workflow analysis is optional and disabled by default.
 DEMO_DATA_DOMAIN_WORKFLOWS=true
 ~~~
 
-With that option enabled, the package builds a static PHP AST graph, asks Gemini to identify source-grounded operations, plans a coherent scenario, validates dependencies, and may invoke the selected application methods after safety checks. This mode is intended only for applications that genuinely need to create records through business services rather than ordinary Factories. It remains conservative and can reject dynamic dispatch, unsupported parameters, or unresolved dependencies. Turning it off makes generation use the Factory path and ignore any previously saved automatic scenario plan.
+Static source analysis and sanitized evidence collection happen in both modes. With this option enabled, the package additionally asks Gemini to identify source-grounded operations, plans a coherent scenario, validates dependencies, and may invoke the selected application methods after safety checks. This mode is intended only for applications that genuinely need to create records through business services rather than ordinary Factories. It remains conservative and can reject dynamic dispatch, unsupported parameters, or unresolved dependencies. Turning it off makes generation use the Factory path and ignore any previously saved automatic scenario plan.
 
 An explicit DemoDataWorkflow attached to a Factory remains a separate opt-in extension for custom persistence and cleanup that cannot be represented by the Factory itself.
 
 **First time using the package?** Start with the [first-time setup guide](first-time-domain-workflow.md). It uses the application's existing Models and Factories and does not require application service/controller integration.
 
-## Source-grounded analysis (optional)
+## Source-grounded operation planning (optional)
 
-This section applies only when DEMO_DATA_DOMAIN_WORKFLOWS=true. During demo-data:configure, method excerpts are selected from the local AST graph, sanitized, and sent to Gemini with stable evidence IDs. The response must use those IDs and discovered Eloquent model classes; unknown methods and models are rejected. The package stores source references rather than raw excerpts in the profile, validates operation dependencies, and builds a topologically ordered scenario. During a real generation run, each selected operation is rechecked against the current source graph and invoked only after the safety inspector accepts its call chain and prepared inputs.
+Project-wide static source analysis is always part of demo-data:configure; its scanning scope, redaction, limits, and uncertainty behavior are documented in [Project-wide source analysis](project-source-analysis.md). This optional section concerns only the extra operation-planning/execution feature when DEMO_DATA_DOMAIN_WORKFLOWS=true. The response must cite discovered evidence IDs and known application/model classes; invented references are rejected. The package stores source references rather than raw excerpts in the profile, validates operation dependencies, and builds a topologically ordered scenario. During a real generation run, each selected operation is rechecked against the current source graph and invoked only after the safety inspector accepts its call chain and prepared inputs.
 
-Keep this mode disabled for ordinary Factory-based data generation. The default path does not inspect Controller/Service method signatures, does not request synthetic HTTP inputs, and does not execute discovered business operations.
+Keep this mode disabled for ordinary Factory-based data generation. The default path may inspect sanitized application source to understand the domain, but it does not request synthetic HTTP inputs or execute discovered business operations.
 
 ## 1. Default Factory lifecycle
 
