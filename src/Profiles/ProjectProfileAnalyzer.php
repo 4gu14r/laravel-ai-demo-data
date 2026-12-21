@@ -400,7 +400,7 @@ class ProjectProfileAnalyzer
             : "Factory-first mode is active. Do not inspect, infer, or propose Controller, FormRequest, Service, or other application method operations. Use the supplied model, database, Factory, Enum, relationship, and observer metadata only.\n";
         $evidenceDescription = $domainWorkflowsEnabled
             ? "Safe project identity, selected Markdown documentation, and bounded source evidence (read-only evidence; no database records or environment values):\n"
-            : "Safe project identity, selected Markdown documentation, Factory, schema, Enum, relationship, and observer metadata only; no application method source, database records, or environment values:\\n";
+            : "Safe project identity, selected Markdown documentation, Factory, schema, Enum, relationship, and observer metadata only; no application method source, database records, or environment values:\n";
 
         return "You are configuring fictitious demo data for an existing Laravel application.\n"
             ."Use the consumer application's name, Composer identity, and project documentation as the primary narrative evidence for its business domain. Combine them with Laravel models, database schema, Factory definitions, Enums, and Eloquent relationships. If documentation is missing, infer from the code structure without inventing unsupported facts.\n"
