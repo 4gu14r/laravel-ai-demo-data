@@ -171,6 +171,7 @@ class DemoDataPersister
 
                     /** @var array<string, array<int, Model>> $created */
                     $created = [];
+                    $createdReferences = [];
                     $pendingSelfAggregateChildren = [];
 
                     foreach ($order as $modelClass) {
@@ -200,6 +201,12 @@ class DemoDataPersister
                                     );
                                 }
 
+                                unset(
+                                    $payload['__demo_data_instance_ref'],
+                                    $payload['__demo_data_relationship_references'],
+                                    $payload['__demo_data_conditional_relations'],
+                                    $payload['__demo_data_conditional_context'],
+                                );
                                 $workflow->persist($payload, $context);
                                 $created = $this->mergeTrackedModels($created, $context);
 
@@ -207,7 +214,14 @@ class DemoDataPersister
                             }
 
                             $conditionalRelationReferences = (array) ($payload['__demo_data_conditional_relations'] ?? []);
-                            unset($payload['__demo_data_conditional_relations'], $payload['__demo_data_conditional_context']);
+                            $generatedRelationReferences = (array) ($payload['__demo_data_relationship_references'] ?? []);
+                            $instanceReference = $payload['__demo_data_instance_ref'] ?? null;
+                            unset(
+                                $payload['__demo_data_conditional_relations'],
+                                $payload['__demo_data_conditional_context'],
+                                $payload['__demo_data_relationship_references'],
+                                $payload['__demo_data_instance_ref'],
+                            );
 
                             $aggregateItems = [];
                             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $relationshipName => $definition) {
@@ -222,6 +236,8 @@ class DemoDataPersister
                                 $created,
                                 $connectionName,
                                 $conditionalRelationReferences,
+                                $generatedRelationReferences,
+                                $createdReferences,
                             );
 
                             $attributes = $this->resolveHasManyParentAttributes(
@@ -242,6 +258,13 @@ class DemoDataPersister
                             }
 
                             $created[$modelClass][] = $model;
+                            if (is_string($instanceReference) && $instanceReference !== '') {
+                                if (isset($createdReferences[$modelClass][$instanceReference])) {
+                                    throw new InvalidArgumentException("Duplicate internal catalog reference '{$instanceReference}' for {$modelClass}.");
+                                }
+
+                                $createdReferences[$modelClass][$instanceReference] = $model;
+                            }
                             $created = $this->mergeTrackedModels($created, $context);
                             $hasSelfCatalogReference = false;
                             foreach (($aggregateDefinitions[$modelClass]['relationships'] ?? []) as $definition) {
@@ -628,6 +651,8 @@ class DemoDataPersister
         array $created,
         string $connectionName,
         array $conditionalRelationReferences = [],
+        array $generatedRelationReferences = [],
+        array $createdReferences = [],
     ): array {
         $model = new $modelClass();
         $model->setConnection($connectionName);
@@ -648,8 +673,17 @@ class DemoDataPersister
             }
 
             $relatedClass = (string) ($hint['model'] ?? $relation->getRelated()::class);
+            $generatedReference = $generatedRelationReferences[$name] ?? null;
             $conditionalReference = $conditionalRelationReferences[$name] ?? null;
-            if (is_array($conditionalReference)) {
+
+            if (is_string($generatedReference) && $generatedReference !== '') {
+                $related = $createdReferences[$relatedClass][$generatedReference] ?? null;
+                if (! $related instanceof Model) {
+                    throw new InvalidArgumentException(
+                        "The semantic catalog reference for {$modelClass}::{$name} did not resolve to an exact generated {$relatedClass} record.",
+                    );
+                }
+            } elseif (is_array($conditionalReference)) {
                 if (($conditionalReference['related_model'] ?? null) !== $relatedClass
                     || ! is_string($conditionalReference['field'] ?? null)
                     || ! array_key_exists('value', $conditionalReference)) {
