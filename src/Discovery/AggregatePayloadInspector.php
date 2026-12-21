@@ -82,6 +82,45 @@ class AggregatePayloadInspector
     }
 
     /**
+     * An operation-selected parent is created through its application workflow.
+     * Its nested children must not also be synthesized as Factory aggregates.
+     *
+     * @param array<string, mixed> $profile
+     */
+    private function isProducedBySelectedDomainOperation(array $profile, string $modelClass): bool
+    {
+        if (! (bool) config('demo-data.generation.domain_workflows', false)) {
+            return false;
+        }
+
+        $analysis = (array) ($profile['workflow_analysis'] ?? []);
+        $operations = (array) data_get($analysis, 'domain_understanding.operations', []);
+        $steps = (array) data_get($analysis, 'scenario_plan.steps', []);
+
+        if ($operations === [] || $steps === []) {
+            return false;
+        }
+
+        $selectedNames = array_fill_keys(array_filter(array_map(
+            static fn (array $step): string => is_string($step['operation'] ?? null) ? $step['operation'] : '',
+            $steps,
+        )), true);
+
+        foreach ($operations as $operation) {
+            if (! is_array($operation)
+                || ! isset($selectedNames[$operation['name'] ?? ''])) {
+                continue;
+            }
+
+            if (in_array($modelClass, (array) ($operation['produces_models'] ?? []), true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Build safe scalar payload fields for an aggregate child.
      *
      * A child without a Factory can still be created through its verified
@@ -196,6 +235,12 @@ class AggregatePayloadInspector
             || ($parentFactory['workflow_class'] ?? null) !== null) {
             // An explicit application workflow owns this aggregate. Do not
             // create a second, package-managed representation of its children.
+            return $empty;
+        }
+
+        if ($this->isProducedBySelectedDomainOperation($profile, $parentClass)) {
+            // A selected operation creates this parent through the real business
+            // lifecycle, which also owns its nested child creation.
             return $empty;
         }
 
