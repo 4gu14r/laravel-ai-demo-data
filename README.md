@@ -16,7 +16,7 @@ Run these commands from the Laravel application root:
 
 ~~~bash
 composer config repositories.laravel-ai-demo-data vcs https://github.com/4gu14r/laravel-ai-demo-data.git
-composer require --dev 4gu14r/laravel-ai-demo-data:dev-develop
+composer require --dev 4gu14r/laravel-ai-demo-data:dev-main
 ~~~
 
 ### 2. Configure Gemini
@@ -40,7 +40,7 @@ php artisan migrate
 php artisan demo-data:configure
 ~~~
 
-This command analyzes the existing Laravel structure and writes config/demo-data-profile.php. Gemini infers the project context, selects useful factory-backed models, recommends conservative record counts, and chooses valid relationships.
+This command analyzes the existing Laravel structure and writes config/demo-data-profile.php. It reads a bounded selection of project documentation (such as README.md, docs/BUSINESS_RULES.md, and docs/ARCHITECTURE.md), combines it with the discovered models, schema, Enums, Factories, and relationships, then asks Gemini to configure a domain-specific profile. Code blocks are omitted; .env files, database records, and factory sample values are never read or sent.
 
 The package validates all AI recommendations against models and relationships discovered in the application. It never asks Gemini to invent PHP classes or execute generated application code.
 
@@ -59,6 +59,7 @@ For the complete first-use instructions, see the **[First-time setup guide](docs
 ## How it works
 
 - **Laravel describes the data structure.** The package discovers Eloquent models, database columns and constraints, Factory attributes, casts, backed Enums, and relationships. A narrow observer scan identifies models created as lifecycle side effects so they are not generated twice.
+- **Project documentation supplies the business context.** A bounded selection of README and relevant Markdown documents explains what the application does and how its business rules work. This context guides Gemini's language, examples, and model-specific content; schema and Factory metadata still strictly constrain fields and values.
 - **Gemini configures and generates.** It uses discovered model and Factory metadata to select useful models, choose conservative counts and relationships, and generate fictitious values that match the exact fields and allowed values. It cannot invent model classes, columns, enum values, or foreign-key IDs.
 - **Database, enum, and Factory rules constrain generated fields.** Finite allowed values from supported database CHECK/ENUM definitions, PHP backed-enum casts, conventional model-field enum names, and Factory `randomElement()` expressions are intersected and passed to Gemini as strict enums. Bounded string-column lengths are also supplied and enforced. Values are validated again before persistence; complex CHECK expressions are not guessed.
 - **The package validates the profile.** Unknown models, duplicate or missing model entries, invalid counts, unknown relationships, and relationships to disabled models are rejected before a profile is written. Generated values are checked again against Factory attributes, column constraints, and finite allowed-value sets before persistence.
