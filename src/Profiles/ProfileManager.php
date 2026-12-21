@@ -51,6 +51,16 @@ class ProfileManager
             }
 
             $isDirectTarget = $factoryAvailable && ! $isDerived && ! $isAggregateChild;
+            if (! $factoryAvailable && $isAggregateChild) {
+                $parentNames = array_map(
+                    static fn (array $parent): string => class_basename((string) ($parent['model'] ?? 'Unknown')).'::'.(string) ($parent['relationship'] ?? 'relationship'),
+                    (array) ($aggregateEvidence['parents'] ?? []),
+                );
+                $withoutFactory[$class] = 'No Laravel factory is available. Discovered as an aggregate child via '
+                    .implode(', ', $parentNames)
+                    .'; this is not an independent generation target and is created through its parent Eloquent relationship.';
+            }
+
             $excludedFields = array_values(array_unique(array_merge(
                 array_keys($metadata['excluded_fields'] ?? []),
                 array_keys($factory['skipped_attributes'] ?? []),
