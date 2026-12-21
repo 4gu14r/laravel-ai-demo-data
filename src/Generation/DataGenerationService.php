@@ -240,10 +240,44 @@ class DataGenerationService
             }
 
             $parentReferenceField = '__demo_data_parent_reference';
-            $parentReferences = array_map(
-                static fn (int $index): string => 'parent_'.$index,
-                array_keys($parentRecords),
-            );
+            $selfReferenceFields = [];
+
+            foreach ($relationshipNames as $relationshipName) {
+                foreach (($aggregateDefinitions[$modelClass]['relationships'][$relationshipName]['references'] ?? []) as $reference) {
+                    if (($reference['related_model'] ?? null) === $modelClass
+                        && is_string($reference['reference_field'] ?? null)) {
+                        $selfReferenceFields[] = $reference['reference_field'];
+                    }
+                }
+            }
+
+            $selfReferenceFields = array_values(array_unique($selfReferenceFields));
+            if (count($selfReferenceFields) > 1) {
+                throw new InvalidArgumentException(
+                    "Deferred self-referencing aggregates for {$modelClass} use multiple catalog identity fields; a single exact parent reference cannot be selected safely.",
+                );
+            }
+
+            if ($selfReferenceFields !== []) {
+                $parentReferenceName = $selfReferenceFields[0];
+                $parentReferences = array_map(
+                    static fn (array $record): string => trim((string) ($record[$parentReferenceName] ?? '')),
+                    $parentRecords,
+                );
+            } else {
+                $parentReferenceName = 'the exact synthetic parent reference';
+                $parentReferences = array_map(
+                    static fn (int $index): string => 'parent_'.$index,
+                    array_keys($parentRecords),
+                );
+            }
+
+            if (in_array('', $parentReferences, true)
+                || count(array_unique($parentReferences)) !== count($parentReferences)) {
+                throw new InvalidArgumentException(
+                    "Deferred aggregate {$modelClass} requires one unique, non-empty parent reference for every generated record.",
+                );
+            }
 
             $aggregateOnlyParentRecords = [];
             foreach ($parentRecords as $index => $record) {
@@ -276,7 +310,7 @@ class DataGenerationService
                 'excluded_aggregate_relationships' => $excluded,
                 'aggregate_only_parent_reference_field' => $parentReferenceField,
                 'aggregate_only_parent_reference_values' => $parentReferences,
-                'aggregate_only_parent_reference_name' => 'the exact synthetic parent reference',
+                'aggregate_only_parent_reference_name' => $parentReferenceName,
                 'aggregate_only_parent_records' => $aggregateOnlyParentRecords,
             ]);
 
