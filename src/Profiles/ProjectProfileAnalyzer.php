@@ -666,12 +666,18 @@ class ProjectProfileAnalyzer
      * @param array<int, string> $modelClasses
      * @return array<string, mixed>
      */
-    private function validateProjectUnderstanding(mixed $raw, array $sourceEvidence, array $modelClasses): array
-    {
+    private function validateProjectUnderstanding(
+        mixed $raw,
+        array $sourceEvidence,
+        array $modelClasses,
+        array $discovery,
+        array $conditionalCatalog,
+    ): array {
         if (! is_array($raw)
             || ! is_string($raw['summary'] ?? null)
             || ! is_array($raw['business_rules'] ?? null)
             || ! is_array($raw['model_guidance'] ?? null)
+            || ! is_array($raw['conditional_relationships'] ?? null)
             || ! is_array($raw['uncertainties'] ?? null)) {
             throw new InvalidArgumentException('Gemini returned an invalid project understanding structure. No profile was written.');
         }
@@ -770,6 +776,156 @@ class ProjectProfileAnalyzer
             ];
         }
 
+        $knownConditionValues = [];
+        foreach ((array) ($discovery['models'] ?? []) as $modelMetadata) {
+            if (! is_array($modelMetadata)) {
+                continue;
+            }
+
+            foreach ((array) ($modelMetadata['factory']['attributes'] ?? []) as $attribute) {
+                foreach ((array) ($attribute['allowed_values'] ?? []) as $value) {
+                    if (is_string($value)) {
+                        $knownConditionValues[$value] = true;
+                    }
+                }
+            }
+
+            foreach ((array) ($modelMetadata['columns'] ?? []) as $column) {
+                foreach ((array) ($column['allowed_values'] ?? []) as $value) {
+                    if (is_string($value)) {
+                        $knownConditionValues[$value] = true;
+                    }
+                }
+            }
+        }
+
+        foreach ((array) data_get($discovery, 'workflow.code_graph.symbols', []) as $symbol) {
+            foreach ((array) ($symbol['literal_constants'] ?? []) as $values) {
+                foreach ((array) $values as $value) {
+                    if (is_string($value)) {
+                        $knownConditionValues[$value] = true;
+                    }
+                }
+            }
+        }
+
+        $conditionalRules = [];
+        $seenConditionalRelationships = [];
+        if (count($raw['conditional_relationships']) > 30) {
+            throw new InvalidArgumentException('Gemini returned too many conditional aggregate rules. No profile was written.');
+        }
+
+        $aggregateCatalogByKey = [];
+        foreach ($conditionalCatalog as $catalogEntry) {
+            if (is_array($catalogEntry) && is_string($catalogEntry['aggregate_relationship'] ?? null)) {
+                $aggregateCatalogByKey[$catalogEntry['aggregate_relationship']] = $catalogEntry;
+            }
+        }
+
+        foreach ($raw['conditional_relationships'] as $index => $rule) {
+            if (! is_array($rule)
+                || ! is_string($rule['parent_model'] ?? null)
+                || ! in_array($rule['parent_model'], $modelClasses, true)
+                || ! is_string($rule['aggregate_relationship'] ?? null)
+                || ! is_string($rule['condition_relation'] ?? null)
+                || ! is_string($rule['condition_field'] ?? null)
+                || ! in_array($rule['operator'] ?? null, ['in', 'equals', 'not_in', 'not_equals'], true)
+                || ! is_array($rule['values'] ?? null)
+                || ! in_array($rule['normalizer'] ?? null, ['none', 'lower-trim', 'ascii-lower-trim'], true)
+                || ! in_array($rule['confidence'] ?? null, ['high', 'medium', 'low'], true)) {
+                throw new InvalidArgumentException("Gemini returned an invalid conditional aggregate rule at index {$index}. No profile was written.");
+            }
+
+            $aggregateKey = $rule['aggregate_relationship'];
+            $catalogEntry = $aggregateCatalogByKey[$aggregateKey] ?? null;
+            if (! is_array($catalogEntry) || ($catalogEntry['parent_model'] ?? null) !== $rule['parent_model']) {
+                throw new InvalidArgumentException("Conditional aggregate rule {$index} references an undiscovered parent relationship. No profile was written.");
+            }
+
+            if (! in_array($rule['condition_relation'], (array) ($catalogEntry['condition_relationship'] ?? []), true)) {
+                throw new InvalidArgumentException("Conditional aggregate rule {$index} references an undiscovered condition relationship. No profile was written.");
+            }
+
+            $conditionModel = $rule['parent_model'];
+            $conditionRelationName = null;
+            if ($rule['condition_relation'] !== '__parent__') {
+                [$relationOwner, $conditionRelationName] = array_pad(explode('::', $rule['condition_relation'], 2), 2, null);
+                if ($relationOwner !== $rule['parent_model'] || ! is_string($conditionRelationName)) {
+                    throw new InvalidArgumentException("Conditional aggregate rule {$index} has an invalid belongs-to relation reference. No profile was written.");
+                }
+
+                $relationMetadata = null;
+                foreach ((array) data_get($discovery, 'models.'.$rule['parent_model'].'.relationships', []) as $candidate) {
+                    if (is_array($candidate) && ($candidate['name'] ?? null) === $conditionRelationName) {
+                        $relationMetadata = $candidate;
+                        break;
+                    }
+                }
+
+                if (! is_array($relationMetadata)
+                    || ($relationMetadata['type'] ?? null) !== 'belongs_to'
+                    || ! is_string($relationMetadata['related_model'] ?? null)
+                    || ! isset($discovery['models'][$relationMetadata['related_model']])) {
+                    throw new InvalidArgumentException("Conditional aggregate rule {$index} is not backed by a discovered belongs-to relation. No profile was written.");
+                }
+
+                $conditionModel = $relationMetadata['related_model'];
+            }
+
+            $column = $discovery['models'][$conditionModel]['columns'][$rule['condition_field']] ?? null;
+            if (! is_array($column) || ($column['excluded_reason'] ?? null) !== null) {
+                throw new InvalidArgumentException("Conditional aggregate rule {$index} references an unknown or excluded condition field. No profile was written.");
+            }
+
+            $values = array_values(array_unique($rule['values']));
+            if ($values === [] || count($values) > 50 || count($values) !== count(array_filter(
+                $values,
+                static fn (mixed $value): bool => is_string($value) && trim($value) !== '' && mb_strlen($value) <= 80,
+            ))) {
+                throw new InvalidArgumentException("Conditional aggregate rule {$index} contains invalid literal values. No profile was written.");
+            }
+
+            if (in_array($rule['operator'], ['equals', 'not_equals'], true) && count($values) !== 1) {
+                throw new InvalidArgumentException("Conditional aggregate rule {$index} uses an equality operator with multiple values. No profile was written.");
+            }
+
+            foreach ($values as $value) {
+                if (! isset($knownConditionValues[$value])) {
+                    throw new InvalidArgumentException("Conditional aggregate rule {$index} contains a value not found in the discovered enum or safe literal source evidence. No profile was written.");
+                }
+            }
+
+            $evidence = $validateEvidence($rule['evidence_ids'] ?? null, "conditional aggregate rule {$index}");
+            $uniqueKey = $aggregateKey.'|'.$rule['condition_relation'].'|'.$rule['condition_field'];
+            if (isset($seenConditionalRelationships[$uniqueKey])) {
+                throw new InvalidArgumentException("Gemini returned duplicate conditional aggregate rules for {$aggregateKey}. No profile was written.");
+            }
+            $seenConditionalRelationships[$uniqueKey] = true;
+
+            // A medium/low-confidence interpretation remains advisory and is
+            // not activated as persistence behavior.
+            if ($rule['confidence'] !== 'high') {
+                continue;
+            }
+
+            $conditionalRules[] = [
+                'parent_model' => $rule['parent_model'],
+                'aggregate_relationship' => $aggregateKey,
+                'child_model' => $catalogEntry['child_model'],
+                'condition' => [
+                    'relation' => $conditionRelationName,
+                    'related_model' => $conditionModel,
+                    'field' => $rule['condition_field'],
+                    'operator' => $rule['operator'],
+                    'values' => $values,
+                    'normalizer' => $rule['normalizer'],
+                ],
+                'evidence_ids' => $evidence,
+                'confidence' => 'high',
+                'verified_source_rule' => true,
+            ];
+        }
+
         $uncertainties = [];
         if (count($raw['uncertainties']) > 50) {
             throw new InvalidArgumentException('Gemini returned too many project uncertainties. No profile was written.');
@@ -792,6 +948,7 @@ class ProjectProfileAnalyzer
             'summary' => $summary,
             'business_rules' => $rules,
             'model_guidance' => $guidance,
+            'conditional_relationships' => $conditionalRules,
             'uncertainties' => $uncertainties,
             'coverage' => [
                 'scanned_methods' => (int) ($sourceEvidence['scanned_methods'] ?? 0),
