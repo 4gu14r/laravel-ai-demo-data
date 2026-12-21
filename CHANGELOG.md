@@ -4,6 +4,8 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+- Improve Gemini temporary server-error diagnostics, respect bounded `Retry-After` hints, and add jittered exponential backoff.
+
 - Discover finite allowed values from PostgreSQL/SQLite CHECK constraints, PostgreSQL native enum types, MySQL/MariaDB CHECK constraints and native ENUM columns, and SQL Server CHECK constraints.
 - Statically discover conventional Factory enum selections through `fake()->randomElement(Enum::cases())` and `Enum::selectableValues()` without invoking application enum methods.
 - Discover backed enums named after a model and field in conventional sibling `Enums` namespaces, including fields whose Factory contains only a literal default and whose model has no Eloquent enum cast.
