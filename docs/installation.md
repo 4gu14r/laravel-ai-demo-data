@@ -72,6 +72,8 @@ php artisan vendor:publish --tag=demo-data-config
 | `DEMO_DATA_GEMINI_TIMEOUT` | Request timeout in seconds | `60` |
 | `DEMO_DATA_BATCH_SIZE` | Records per Gemini request | `10` |
 | `DEMO_DATA_MAX_RETRIES` | Retries for temporary errors | `2` |
+| `DEMO_DATA_ANALYSIS_MODEL_BATCH_SIZE` | Factory-backed models analyzed in each configuration batch | `4` |
+| `DEMO_DATA_ANALYSIS_MAX_RETRIES` | Retries for each bounded configuration-analysis request (0–5) | `1` |
 | `DEMO_DATA_RETRY_DELAY_MS` | Initial retry delay | `250` |
 | `DEMO_DATA_AGGREGATE_BALANCE_RETRIES` | Correction attempts for aggregate scenarios rejected by the per-product inventory-balance validator (maximum `3`) | `1` |
 | `DEMO_DATA_MAX_RETRY_DELAY_MS` | Maximum retry delay | `2000` |
@@ -87,5 +89,7 @@ php artisan vendor:publish --tag=demo-data-config
 | `DEMO_DATA_PROFILE_PATH` | Default profile path | `config/demo-data-profile.php` |
 | `DEMO_DATA_SEEDING_ENABLED` | Allow the package seeder to generate data when called from `DatabaseSeeder` | `false` |
 | `DEMO_DATA_ALLOW_PRODUCTION` | Explicitly allow non-local execution | `false` |
+
+Gemini profile configuration is split into a project-understanding request, bounded model-decision batches, and relationship batches that run only after all model enablement decisions are known. The default model batch size is four. `DEMO_DATA_ANALYSIS_MAX_RETRIES` applies to these configuration-analysis requests; `DEMO_DATA_MAX_RETRIES` continues to control generation requests. A successful `demo-data:test-connection` confirms only that a small request works; it does not guarantee that Gemini is currently available for larger project analysis. When Google reports HTTP 503 due to high demand, the package now uses smaller stages and bounded retries, but temporary provider capacity remains outside the package's control.
 
 Gemini free-tier availability and quotas depend on Google's current account eligibility, model access, region, and policies. Usage is not unlimited. This package does not enable billing or silently switch to paid usage.

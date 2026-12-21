@@ -437,6 +437,33 @@ PHP);
         }
     }
 
+    public function test_it_splits_model_recommendations_into_configurable_batches(): void
+    {
+        $this->fakeGemini($this->validRecommendation());
+        config()->set('demo-data.analysis.model_batch_size', 1);
+
+        $result = app(ProjectProfileAnalyzer::class)->configure($this->discover());
+        $metrics = $result['analysis_metrics'];
+
+        $this->assertSame(4, $metrics['request_count']);
+        $this->assertSame(2, $metrics['model_batches']);
+        $this->assertSame(1, $metrics['relationship_batches']);
+        $this->assertSame(2, $metrics['models']);
+        $this->assertGreaterThan(0, $metrics['largest_prompt_characters']);
+        $this->assertTrue($result['profile']['models'][ProjectCategory::class]['enabled']);
+        $this->assertTrue($result['profile']['models'][ProjectProduct::class]['enabled']);
+
+        Http::assertSent(function (Request $request): bool {
+            $schema = (array) data_get($request->data(), 'generationConfig.responseSchema', []);
+            $properties = (array) ($schema['properties'] ?? []);
+            $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
+
+            return array_key_exists('models', $properties)
+                && str_contains($prompt, 'models_in_this_batch')
+                && ! str_contains($prompt, '_application_code_evidence');
+        });
+    }
+
     public function test_factory_first_configuration_analyzes_source_by_default_without_enabling_workflow_execution(): void
     {
         config()->set('demo-data.generation.domain_workflows', false);
@@ -465,7 +492,7 @@ PHP);
         $this->assertSame(0, $result['workflow_operation_count']);
         $this->assertSame(0, $result['workflow_step_count']);
         $this->assertArrayHasKey('project_understanding', $result['profile']['workflow_analysis']);
-        Http::assertSentCount(1);
+        Http::assertSentCount(3);
         Http::assertSent(function (Request $request): bool {
             $prompt = (string) data_get($request->data(), 'contents.0.parts.0.text');
 
@@ -663,7 +690,7 @@ PHP);
         app(ProjectProfileAnalyzer::class)->configure($this->discover());
     }
 
-    public function test_it_rejects_a_relationship_when_its_target_model_is_disabled(): void
+    public function test_it_does_not_select_a_relationship_when_its_target_model_is_disabled(): void
     {
         $recommendation = $this->validRecommendation();
 
@@ -677,10 +704,11 @@ PHP);
 
         $this->fakeGemini($recommendation);
 
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('target model is disabled');
+        $result = app(ProjectProfileAnalyzer::class)->configure($this->discover());
 
-        app(ProjectProfileAnalyzer::class)->configure($this->discover());
+        $this->assertFalse($result['profile']['models'][ProjectCategory::class]['enabled']);
+        $this->assertSame([], $result['profile']['models'][ProjectProduct::class]['relationships']);
+        $this->assertSame(0, $result['relationship_count']);
     }
 
     public function test_it_rejects_incomplete_recommendations_before_a_profile_can_be_written(): void
@@ -765,6 +793,8 @@ PHP);
         config()->set('demo-data.gemini.api_key', 'test-gemini-key');
         config()->set('demo-data.gemini.model', 'gemini-3.8-flash');
         config()->set('demo-data.generation.max_retries', 0);
+        config()->set('demo-data.analysis.max_retries', 0);
+        config()->set('demo-data.analysis.model_batch_size', 4);
         config()->set('demo-data.generation.cache', false);
 
         $response = static fn (array $data): array => [
@@ -779,17 +809,65 @@ PHP);
             ]],
         ];
 
-        if ($scenario !== null) {
-            $sequence = Http::sequence()
-                ->push($response($recommendation))
-                ->push($response($scenario));
-            Http::fake(['generativelanguage.googleapis.com/*' => $sequence]);
-
-            return;
-        }
-
         Http::fake([
-            'generativelanguage.googleapis.com/*' => Http::response($response($recommendation)),
+            'generativelanguage.googleapis.com/*' => function (Request $request) use ($recommendation, $scenario, $response) {
+                $schema = (array) data_get($request->data(), 'generationConfig.responseSchema', []);
+                $properties = (array) ($schema['properties'] ?? []);
+
+                if (array_key_exists('scenario_name', $properties)) {
+                    return Http::response($response($scenario ?? []));
+                }
+
+                if (array_key_exists('project_understanding', $properties)) {
+                    $data = [
+                        'project_context' => $recommendation['project_context'],
+                        'project_understanding' => $recommendation['project_understanding'],
+                    ];
+                    if (array_key_exists('domain_understanding', $recommendation)) {
+                        $data['domain_understanding'] = $recommendation['domain_understanding'];
+                    }
+
+                    return Http::response($response($data));
+                }
+
+                if (array_key_exists('models', $properties)) {
+                    $allowed = (array) data_get($schema, 'properties.models.items.properties.class.enum', []);
+                    $knownClasses = [ProjectCategory::class, ProjectProduct::class];
+                    $unknownModel = collect($recommendation['models'] ?? [])
+                        ->first(static fn (array $model): bool => ! in_array($model['class'] ?? null, $knownClasses, true));
+                    $models = is_array($unknownModel)
+                        ? [$unknownModel]
+                        : array_values(array_filter(
+                            (array) ($recommendation['models'] ?? []),
+                            static fn (array $model): bool => in_array($model['class'] ?? null, $allowed, true),
+                        ));
+
+                    return Http::response($response(['models' => $models]));
+                }
+
+                if (array_key_exists('relationships', $properties)) {
+                    $allowed = (array) data_get($schema, 'properties.relationships.items.enum', []);
+                    $allRelationships = [];
+                    foreach ((array) ($recommendation['models'] ?? []) as $model) {
+                        foreach ((array) ($model['relationships'] ?? []) as $key) {
+                            $allRelationships[] = $key;
+                        }
+                    }
+
+                    $hasUnknown = collect($allRelationships)
+                        ->contains(static fn (mixed $key): bool => ! in_array($key, $allowed, true));
+                    $relationships = $hasUnknown
+                        ? $allRelationships
+                        : array_values(array_filter(
+                            $allRelationships,
+                            static fn (mixed $key): bool => in_array($key, $allowed, true),
+                        ));
+
+                    return Http::response($response(['relationships' => $relationships]));
+                }
+
+                return Http::response($response($recommendation));
+            },
         ]);
     }
 }

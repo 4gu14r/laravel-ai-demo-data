@@ -283,6 +283,28 @@ class GeminiProviderTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_per_request_retry_options_override_the_generation_retry_setting(): void
+    {
+        config()->set('demo-data.generation.max_retries', 5);
+
+        Http::fake([
+            '*' => Http::response([
+                'error' => ['message' => 'Service is overloaded.'],
+            ], 503),
+        ]);
+
+        try {
+            app(GeminiProvider::class)->generateStructured(
+                'Analyze one bounded batch.',
+                ['type' => 'OBJECT'],
+                ['max_retries' => 0],
+            );
+            $this->fail('Expected a server exception.');
+        } catch (ProviderServerException) {
+            Http::assertSentCount(1);
+        }
+    }
+
     public function test_it_rejects_malformed_json(): void
     {
         Http::fake([

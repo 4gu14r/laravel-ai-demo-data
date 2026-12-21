@@ -94,6 +94,11 @@ class ConfigureCommand extends Command
 
             $this->components->info('AI-configured demo-data profile created.');
             $this->line('Models inspected: '.count($discovered['models']));
+            $analysisMetrics = (array) ($result['analysis_metrics'] ?? []);
+            $this->line('Gemini analysis requests: '.(int) ($analysisMetrics['request_count'] ?? 0)
+                .' (model batches: '.(int) ($analysisMetrics['model_batches'] ?? 0)
+                .', relationship batches: '.(int) ($analysisMetrics['relationship_batches'] ?? 0).')');
+            $this->line('Largest Gemini prompt: '.(int) ($analysisMetrics['largest_prompt_characters'] ?? 0).' characters');
             $contextSources = (array) ($result['context_sources'] ?? []);
             $this->line('Project context documents: '.($contextSources === [] ? 'none found' : implode(', ', $contextSources)));
             $domainIdentity = (array) data_get($profile, 'workflow_analysis.project_understanding.domain_identity', []);
